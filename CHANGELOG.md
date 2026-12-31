@@ -4,6 +4,512 @@ All notable changes to Flightdeck are documented here.
 
 ## Unreleased
 
+## v0.12.2 — 2026-12-31
+
+Security fixes for stored credentials, for logs and for MCP policies, and
+fixes for the sensor, the Claude Code plugin, the server and the dashboard.
+Upgrade the sensor if you capture prompts and your agents give credentials
+to tools their provider runs, such as the token of a hosted MCP server: they
+were stored with the calls. Upgrade it with capture off too: an error's
+text, which can quote a prompt, could reach the application's log, and that
+of a failed custom directive was stored. Upgrade the server if such agents
+report over OpenTelemetry with capture on: a provider's error that quoted
+the credentials was stored. Upgrade the Claude Code plugin if you block MCP
+servers with a policy: an outage could switch the policy off in a running
+session. Upgrade the sensor, too, if a policy blocks or allowlists MCP
+servers for agents that use it: since v0.5.0 a blocked server could be
+reached, and no policy event recorded it. Compared with v0.12.1 the database
+schema is unchanged and no event field, endpoint or setting is added or
+removed, but `<redacted>` is stored in place of such a credential in the
+request that gives it and, for OpenTelemetry runs, of a provider's error
+that the server recognises; the result of a custom directive whose handler
+raised an exception names the exception's class only; an MCP policy event of
+the sensor can have the new `originating_call_context` value
+`other_request`; the sensor matches a policy entry for
+`named://unidentified/<name>` differently (see the upgrade notes); and the
+query API answers 400 for an id that is not a UUID in the form with hyphens.
+
+**Upgrade notes**
+
+- **Replace the credentials that stored calls may hold.** With prompt
+  capture on, what your agents gave to tools their provider runs, such as a
+  hosted MCP server's token or a search API's key, was stored with the
+  calls, and the database and its backups keep it. Update first, then
+  replace them: updating stops that, the sensor for the calls it reports and
+  the server for runs that arrive over OpenTelemetry, except in cases such
+  as those that Security names as still stored, and it clears nothing. The
+  full lists are in the sensor's README ("Not covered") and, for runs
+  received over OpenTelemetry, in `guides/opentelemetry.md`. Under Security
+  is what was stored and since which release, with statements that clear the
+  old rows of OpenTelemetry runs.
+- **If a policy blocks or allowlists MCP servers for agents that use the
+  sensor, expect it to apply in more places.** The new sensor recognises
+  servers, and checks requests, that the policy missed before: an agent that
+  got by on a blocked server now gets `MCPPolicyBlocked`, and a server
+  allowlisted by its URL or command is no longer refused because the sensor
+  did not know it. Look at past sessions too: the first entry under Security
+  says how to find those whose server went unrecognised. Requests that were
+  not checked left no trace.
+
+  **Entries for `named://unidentified/<name>`: check them before you update
+  the sensor.** Versions 0.12.0 and 0.12.1 showed servers under such an
+  address that the sensor now knows by their URL or command.
+  - *Deny entries keep blocking* and there is nothing you have to do first.
+    They now apply to every server that reports the name, so if you run
+    another server under the same name that agents may use, replace the
+    entry with one for the URL or command of the server you mean, once all
+    agents are updated and show it under that address. A flavor's allow
+    entry for the name stays its exception to a global deny entry for the
+    same name.
+  - *Allow entries no longer let a server past an allowlist* when its URL or
+    command is known, nor past a deny entry for that URL or command. In
+    allowlist mode add an allow entry for the server's URL
+    (`https://host/path`) or command first; it takes nothing away from
+    agents that run an older sensor. Otherwise the server is refused after
+    the update, with a `policy_mcp_block` event that shows the URL or
+    command to allow. In allowlist mode the same goes for a deny entry set
+    to warn: add one, also set to warn, for the URL or command.
+  - *Afterwards,* when all agents run the new sensor and the server appears
+    under its URL or command in their sessions, replace a deny entry for its
+    name by one for the URL or command, and remove an allow entry for its
+    name: a server can change the name it reports. The order matters in one
+    case. If a flavor's allow entry for the name is its exception to a
+    global deny entry, first give the flavor an allow entry for the URL or
+    command, then replace the global entry, and remove the flavor's entry
+    for the name last. Keep an entry for a name whose server still appears
+    as `named://unidentified/<name>`: one in the agent's own process, or one
+    on a connection the sensor cannot recognise (sensor/README.md lists
+    them).
+- **Update each part you use.** The sensor's fixes come with `pip install -U
+  flightdeck-sensor`, and the plugin's with `claude plugin update
+  flightdeck@flightdeck-plugins` and a restart of Claude Code (marketplace
+  installs do not update themselves); updating the server alone brings
+  neither. The order does not matter: the server, the sensor and the plugin
+  of this release each work with the others of v0.12.1.
+- **A client of your own has to send ids in the form the API returns them
+  in.** A session, agent, event, policy or token id that is not a UUID with
+  its hyphens is now answered with a 400. On Postgres some requests took one
+  without hyphens or in braces until now; on SQLite a malformed one mostly
+  read as not found.
+- **Coming from v0.12.0 or older, follow the upgrade notes of the releases
+  in between too.** From v0.11.0 or older the first start of this release
+  changes the database schema, so make a backup before it.
+
+### Security
+
+- **An MCP policy entry now applies to connections and requests it missed
+  before.** Both gaps exist since v0.5.0, the first release with the MCP
+  Protection Policy.
+
+  **A server could go unrecognised.** The sensor missed its address, and
+  then no entry for its URL or command matched: a server on the blocklist
+  was allowed, without a policy event, and one on the allowlist was blocked.
+  `mcp_block_on_uncertainty` did not help, since it is for a policy that
+  could not be fetched. Affected were:
+  - **mcp 2.x:** every connection through `streamable_http_client` or
+    `sse_client`, also inside a framework. A server given to `mcp.Client` by
+    its URL was not affected since v0.6.0.
+  - **mcp 1.x and 2.x:** a transport function imported by name before
+    `patch()`, as in a script with its imports at the top or in
+    `langchain-mcp-adapters`; `from mcp import stdio_client`, which the
+    OpenAI Agents SDK's `MCPServerStdio` uses; every server of a
+    `ClientSessionGroup`; and an application that uses the SDK's
+    `StreamableHTTPTransport` class itself.
+  - **mcp 1.x:** the OpenAI Agents SDK's `MCPServerStreamableHttp` with
+    `ignore_initialized_notification_failure`.
+
+  **Some requests were not checked.** Tool calls, the lists of tools,
+  resources and prompts, and reading a resource or a prompt were. On a
+  blocked server your agent could still call a tool as a task
+  (`session.experimental.call_tool_as_task`, mcp 1.x), list resource
+  templates, ask for completions, subscribe to a resource, set the log
+  level, and send a request it built itself with `send_request`. All of
+  these are now refused, or reported with a warning, as the policy says.
+  Their policy events have the new `originating_call_context` value
+  `other_request` where none of the others fits. The handshake, `ping` and
+  notifications are not held to the policy, so a session to a blocked server
+  opens, and is refused at its first request.
+
+  Where the sensor should know a server's address and does not, it logs a
+  warning: one for each server; for sessions opened before `patch()`, one
+  for all of them. Call the transport function after `patch()`: a session
+  opened earlier is not identified, nor is an `sse_client(...)`,
+  `stdio_client(...)` or `websocket_client(...)` object made earlier and
+  entered later, for which nothing is logged. Nor is a connection through a
+  transport that is not the SDK's, and nothing is logged for it either.
+  **Until you upgrade:** on mcp 2.x connect with
+  `mcp.Client("https://...")`, or stay on `mcp<2`, call `init()` and
+  `patch()` before the first import of mcp and of any framework that uses
+  it, and use none of `ClientSessionGroup`, `mcp.stdio_client`, the SDK's
+  `StreamableHTTPTransport` class itself, the OpenAI Agents SDK's
+  `MCPServerStdio`, and its `MCPServerStreamableHttp` with
+  `ignore_initialized_notification_failure`. No setting closes the second
+  gap: do not connect to a server you want blocked. **To see whether a
+  session was affected by the first,** open it in the dashboard: in its MCP
+  SERVERS panel an affected server has a dash for its transport (so has a
+  server in the agent's own process), and from v0.12.0 the API gives its
+  `server_url` as `named://unidentified/<name>`. After the upgrade such a
+  server appears under its URL or command, and your entries for that start
+  to apply. A deny entry you wrote for `named://unidentified/<name>` keeps
+  applying, now to every server that reports the name; an allow entry for it
+  no longer allows a server whose URL or command is known: see the upgrade
+  notes. The second gap left no trace in the events.
+- **The credentials a request gives to the tools its provider runs are no
+  longer stored with that request.** With `capture_prompts` on, the sensor
+  stored a request's tools as sent, and with them the credentials some tools
+  need to reach something: an MCP server's token, header values and the
+  password or key in its URL, an OpenAI container's `domain_secrets`, and
+  the API keys and tokens of Gemini's Exa and Parallel search, Google Maps
+  and external retrieval tools. Everyone who may read prompts could read
+  them. This held in every release up to v0.12.1 (at least since v0.5.0) for
+  OpenAI's `mcp` tool and containers, also through litellm and the OpenAI
+  Agents SDK, and for the MCP servers and Google Maps keys given to
+  Anthropic and Gemini through litellm; and from v0.12.0 on for Gemini's own
+  SDK. Now each is stored as `<redacted>`, and the URL such a tool connects
+  to without its user-info, query and fragment; the provider still gets them
+  as you wrote them. An error that quotes the request is stored without them
+  too; where the sensor cannot look into the arguments, for example when
+  Anthropic's `mcp_servers` is a generator, only the error's class is
+  stored. A key that is part of a URL's path is still stored, and so is one
+  among the plain `env` values of a Gemini interaction's environment, which
+  an answer can repeat. So is a credential that later content repeats, for
+  example when a provider's error quotes it and the text of that error is
+  put into a later call; some versions of the OpenAI Agents SDK do this by
+  themselves for an agent used as a tool. Calls already stored keep the
+  values: if your requests held such credentials, replace them.
+- **Credentials that agent frameworks send over OpenTelemetry are no longer
+  stored in a tool definition or in a provider's error that the server
+  recognises.** With `flightdeck.capture_prompts=true`, runs of Pydantic AI,
+  Strands Agents, the OpenAI Agents SDK and Google ADK were stored as
+  exported (v0.9.0 to v0.12.1). When a model call failed and the provider's
+  error quoted the request, that text, with an MCP server's token, header
+  values or the password or key in its URL, was kept with the failed agent
+  or tool, and for Strands also in the tool's result and the next call's
+  messages. Everyone who may read prompts could read it. Now such a run
+  shows its error class and `<redacted>` in place of the provider's text,
+  and so does a tool's result, there and in later calls' messages, when it
+  holds the sentence an SDK writes such a text in (`Error code: 400` and the
+  like), even if the result was a good one. A tool's own error keeps its
+  text, unless it was reported without an error class. Still stored: a
+  refusal without such a sentence that a tool catches and returns, or that
+  an error class of your own wraps, one a model repeats, and one that your
+  application or a person puts into a prompt. The same credentials in a tool
+  definition become `<redacted>`, and the server's URL loses its user-info,
+  query and fragment, as the sensor does it. A key that is part of a URL's
+  path is still stored. Runs already stored keep their text. If your agents
+  give hosted tools credentials, replace those credentials: that is what
+  ends the exposure, since backups hold the old rows too. To clear the old
+  rows as well, make a backup, then run the statements below.
+
+  Update the server first, and on SQLite stop Flightdeck. The backup will
+  hold the old values too. Put a part of each credential where the two
+  examples stand. Step 1 only lists. Step 2 clears the error text of every
+  failed agent and tool of an OpenTelemetry framework run (a tool's own
+  included) and what a failed sub-agent answered; it needs no credential.
+  Step 3 empties, in calls of such runs, only the content fields that hold a
+  part of a credential you name; the row and its other fields stay. Step 4
+  lists what still holds a part, a sensor's or plugin's call included, and
+  changes nothing. End with `ROLLBACK` to try them. Not reached: backups,
+  the message bus's file (72 hours by default) and the space the old rows
+  took, until you run `VACUUM FULL events, event_content` on Postgres or
+  `VACUUM` on SQLite.
+
+  <details>
+  <summary>The statements for Postgres</summary>
+
+  ```sql
+  BEGIN;
+  -- Part of each credential your agents gave a hosted tool: 8 or more letters and digits in a row.
+  CREATE TEMP TABLE part (text text NOT NULL);
+  INSERT INTO part VALUES ('PARTOFAKEY'), ('PARTOFATOKEN');
+
+  -- 1. Look first. Errors and sub-agents' answers, which 2 clears; calls' content, field by field, which 3 clears.
+  SELECT e.id, e.occurred_at, e.event_type, left(e.payload->'error'->>'message', 80) AS error,
+         e.payload->>'state' = 'error' AND e.payload ? 'outgoing_message' AS answer_too
+  FROM events e JOIN sessions s USING (session_id)
+  WHERE s.client_type = 'otlp' AND e.event_type IN ('tool_call', 'session_end')
+    AND (e.payload->'error'->>'message' NOT IN ('<redacted>', '<removed>')
+         OR (e.payload->>'state' = 'error' AND e.payload ? 'outgoing_message'));
+  SELECT c.event_id, f.field
+  FROM event_content c JOIN sessions s USING (session_id)
+  CROSS JOIN LATERAL (VALUES
+    ('system_prompt', c.system_prompt),
+    ('system_blocks', c.system_blocks::text),
+    ('messages', c.messages::text),
+    ('tools', c.tools::text),
+    ('response', c.response::text),
+    ('input', c.input::text),
+    ('tool_input', c.tool_input::text),
+    ('tool_output', c.tool_output::text),
+    ('embedding_output', c.embedding_output::text)
+  ) AS f(field, value)
+  WHERE s.client_type = 'otlp' AND EXISTS (SELECT 1 FROM part p WHERE strpos(f.value, p.text) > 0);
+
+  -- 2. The error text of failed agents and tools, and what a failed sub-agent answered.
+  UPDATE events e SET payload = jsonb_set(e.payload, '{error,message}', '"<removed>"')
+  FROM sessions s
+  WHERE s.session_id = e.session_id AND s.client_type = 'otlp'
+    AND e.event_type IN ('tool_call', 'session_end')
+    AND e.payload->'error'->>'message' NOT IN ('<redacted>', '<removed>');
+  UPDATE events e SET payload = e.payload - 'outgoing_message'
+  FROM sessions s
+  WHERE s.session_id = e.session_id AND s.client_type = 'otlp'
+    AND e.event_type = 'session_end' AND e.payload->>'state' = 'error'
+    AND e.payload ? 'outgoing_message';
+  UPDATE events e SET payload = e.payload - 'outgoing_message' - 'incoming_message'
+  FROM sessions s
+  WHERE s.session_id = e.session_id AND s.client_type = 'otlp' AND EXISTS (SELECT 1 FROM part p
+    WHERE strpos(concat(e.payload->'outgoing_message', e.payload->'incoming_message'), p.text) > 0);
+
+  -- 3. The fields of a call's content that hold a part. The row's other fields stay.
+  UPDATE event_content c SET system_prompt = NULL FROM sessions s
+  WHERE s.session_id = c.session_id AND s.client_type = 'otlp'
+    AND EXISTS (SELECT 1 FROM part p WHERE strpos(c.system_prompt, p.text) > 0);
+  UPDATE event_content c SET system_blocks = NULL FROM sessions s
+  WHERE s.session_id = c.session_id AND s.client_type = 'otlp'
+    AND EXISTS (SELECT 1 FROM part p WHERE strpos(c.system_blocks::text, p.text) > 0);
+  UPDATE event_content c SET messages = '[]' FROM sessions s
+  WHERE s.session_id = c.session_id AND s.client_type = 'otlp'
+    AND EXISTS (SELECT 1 FROM part p WHERE strpos(c.messages::text, p.text) > 0);
+  UPDATE event_content c SET tools = NULL FROM sessions s
+  WHERE s.session_id = c.session_id AND s.client_type = 'otlp'
+    AND EXISTS (SELECT 1 FROM part p WHERE strpos(c.tools::text, p.text) > 0);
+  UPDATE event_content c SET response = '{}' FROM sessions s
+  WHERE s.session_id = c.session_id AND s.client_type = 'otlp'
+    AND EXISTS (SELECT 1 FROM part p WHERE strpos(c.response::text, p.text) > 0);
+  UPDATE event_content c SET tool_input = NULL FROM sessions s
+  WHERE s.session_id = c.session_id AND s.client_type = 'otlp'
+    AND EXISTS (SELECT 1 FROM part p WHERE strpos(c.tool_input::text, p.text) > 0);
+  UPDATE event_content c SET tool_output = NULL FROM sessions s
+  WHERE s.session_id = c.session_id AND s.client_type = 'otlp'
+    AND EXISTS (SELECT 1 FROM part p WHERE strpos(c.tool_output::text, p.text) > 0);
+
+  -- 4. What still holds a part, in any session: nothing, or a call another client stored.
+  SELECT e.id, s.client_type, e.event_type FROM events e JOIN sessions s USING (session_id)
+  WHERE EXISTS (SELECT 1 FROM part p WHERE strpos(e.payload::text, p.text) > 0);
+  SELECT c.event_id, s.client_type FROM event_content c JOIN sessions s USING (session_id)
+  WHERE EXISTS (SELECT 1 FROM part p WHERE strpos(concat(c.system_prompt, c.system_blocks, c.messages, c.tools, c.response, c.input, c.tool_input, c.tool_output, c.embedding_output), p.text) > 0);
+  COMMIT;  -- or ROLLBACK;
+  ```
+
+  </details>
+
+  <details>
+  <summary>The statements for SQLite</summary>
+
+  ```sql
+  BEGIN;
+  -- Part of each credential your agents gave a hosted tool: 8 or more letters and digits in a row.
+  CREATE TEMP TABLE part (text TEXT NOT NULL);
+  INSERT INTO part VALUES ('PARTOFAKEY'), ('PARTOFATOKEN');
+
+  -- 1. Look first. Errors and sub-agents' answers, which 2 clears; calls' content, field by field, which 3 clears.
+  SELECT e.id, e.occurred_at, e.event_type, substr(json_extract(e.payload, '$.error.message'), 1, 80) AS error,
+         json_extract(e.payload, '$.state') = 'error' AND json_type(e.payload, '$.outgoing_message') IS NOT NULL AS answer_too
+  FROM events e JOIN sessions s USING (session_id)
+  WHERE s.client_type = 'otlp' AND e.event_type IN ('tool_call', 'session_end')
+    AND (json_extract(e.payload, '$.error.message') NOT IN ('<redacted>', '<removed>')
+         OR (json_extract(e.payload, '$.state') = 'error' AND json_type(e.payload, '$.outgoing_message') IS NOT NULL));
+  SELECT f.event_id, f.field
+  FROM (
+    SELECT event_id, session_id, 'system_prompt' AS field, system_prompt AS value FROM event_content
+    UNION ALL SELECT event_id, session_id, 'system_blocks' AS field, system_blocks AS value FROM event_content
+    UNION ALL SELECT event_id, session_id, 'messages' AS field, messages AS value FROM event_content
+    UNION ALL SELECT event_id, session_id, 'tools' AS field, tools AS value FROM event_content
+    UNION ALL SELECT event_id, session_id, 'response' AS field, response AS value FROM event_content
+    UNION ALL SELECT event_id, session_id, 'input' AS field, input AS value FROM event_content
+    UNION ALL SELECT event_id, session_id, 'tool_input' AS field, tool_input AS value FROM event_content
+    UNION ALL SELECT event_id, session_id, 'tool_output' AS field, tool_output AS value FROM event_content
+    UNION ALL SELECT event_id, session_id, 'embedding_output' AS field, embedding_output AS value FROM event_content
+  ) f JOIN sessions s USING (session_id)
+  WHERE s.client_type = 'otlp' AND EXISTS (SELECT 1 FROM part p WHERE instr(f.value, p.text) > 0);
+
+  -- 2. The error text of failed agents and tools, and what a failed sub-agent answered.
+  UPDATE events SET payload = json_set(payload, '$.error.message', '<removed>')
+  WHERE event_type IN ('tool_call', 'session_end')
+    AND session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND json_extract(payload, '$.error.message') NOT IN ('<redacted>', '<removed>');
+  UPDATE events SET payload = json_remove(payload, '$.outgoing_message')
+  WHERE event_type = 'session_end'
+    AND session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND json_extract(payload, '$.state') = 'error'
+    AND json_type(payload, '$.outgoing_message') IS NOT NULL;
+  UPDATE events SET payload = json_remove(payload, '$.outgoing_message', '$.incoming_message')
+  WHERE session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND EXISTS (SELECT 1 FROM part p WHERE instr(COALESCE(json_extract(payload, '$.outgoing_message'), '')
+        || COALESCE(json_extract(payload, '$.incoming_message'), ''), p.text) > 0);
+
+  -- 3. The fields of a call's content that hold a part. The row's other fields stay.
+  UPDATE event_content SET system_prompt = NULL
+  WHERE session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND EXISTS (SELECT 1 FROM part p WHERE instr(system_prompt, p.text) > 0);
+  UPDATE event_content SET system_blocks = NULL
+  WHERE session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND EXISTS (SELECT 1 FROM part p WHERE instr(system_blocks, p.text) > 0);
+  UPDATE event_content SET messages = '[]'
+  WHERE session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND EXISTS (SELECT 1 FROM part p WHERE instr(messages, p.text) > 0);
+  UPDATE event_content SET tools = NULL
+  WHERE session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND EXISTS (SELECT 1 FROM part p WHERE instr(tools, p.text) > 0);
+  UPDATE event_content SET response = '{}'
+  WHERE session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND EXISTS (SELECT 1 FROM part p WHERE instr(response, p.text) > 0);
+  UPDATE event_content SET tool_input = NULL
+  WHERE session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND EXISTS (SELECT 1 FROM part p WHERE instr(tool_input, p.text) > 0);
+  UPDATE event_content SET tool_output = NULL
+  WHERE session_id IN (SELECT session_id FROM sessions WHERE client_type = 'otlp')
+    AND EXISTS (SELECT 1 FROM part p WHERE instr(tool_output, p.text) > 0);
+
+  -- 4. What still holds a part, in any session: nothing, or a call another client stored.
+  SELECT e.id, s.client_type, e.event_type FROM events e JOIN sessions s USING (session_id)
+  WHERE EXISTS (SELECT 1 FROM part p WHERE instr(e.payload, p.text) > 0);
+  SELECT c.event_id, s.client_type FROM event_content c JOIN sessions s USING (session_id)
+  WHERE EXISTS (SELECT 1 FROM part p WHERE instr(COALESCE(c.system_prompt, '') || ' ' || COALESCE(c.system_blocks, '') || ' ' || COALESCE(c.messages, '') || ' ' || COALESCE(c.tools, '') || ' ' || COALESCE(c.response, '') || ' ' || COALESCE(c.input, '') || ' ' || COALESCE(c.tool_input, '') || ' ' || COALESCE(c.tool_output, '') || ' ' || COALESCE(c.embedding_output, ''), p.text) > 0);
+  COMMIT;  -- or ROLLBACK;
+  ```
+
+  </details>
+- **An outage no longer switches off the MCP policy of a running Claude Code
+  session.** The plugin fetches the policy again after a compaction and on a
+  resume. When the server could not be reached at that moment, or answered
+  with an error, every MCP call was allowed, blocked servers included, until
+  a later fetch succeeded, and nothing said so. The session now keeps the
+  policy it has until a new one is fetched, and the plugin logs when it
+  could not fetch one. A session that has never fetched a policy still
+  refuses nothing.
+- **A custom directive that fails no longer stores its exception's text.**
+  The text of an exception your handler raised was stored with the event and
+  shown in the dashboard, also with `capture_prompts` off, and it can quote
+  your data. The event now has the exception's class name. What earlier
+  versions stored stays in the database. To say more about a failure, return
+  it from the handler.
+- **The sensor's log never quotes your content.** When the sensor caught an
+  error of its own it could log the error's text or a traceback, mostly at
+  debug level, and both can hold a piece of a prompt, a tool's input or an
+  answer, with `capture_prompts` off too. Such a line now says what failed,
+  the kind of error and the place in the sensor's code, and nothing else.
+
+### Changed
+
+- **More of the sensor's own failures are warnings, and a repeated one does
+  not fill the log.** A lost event, a child session, a call's content, or a
+  policy that could not be fetched was a debug line and is now a warning;
+  with the server unreachable, `init()` logs three more lines, one for each
+  policy. The same line is a warning once, and then at most every ten
+  minutes with the number of times it came in between; each `init()` starts
+  afresh. So are the lines for a server that cannot be reached (four lines
+  for every call before) and one that refuses the token (one line for every
+  event before). The line for an unreachable server now says that the event
+  is lost and that calls go on unreported, and it is logged under
+  `FLIGHTDECK_UNAVAILABLE_POLICY=halt` too, there without the words on
+  calls. "Event queue full" is unchanged: one warning for every dropped
+  event.
+- **Documentation only: what `FLIGHTDECK_UNAVAILABLE_POLICY=halt` does.**
+  The setting works as it did. The sensor's README described it as "`halt`
+  when the control plane is down", which can be read as stopping a running
+  agent. It now says that `init()` raises `DirectiveError` when it cannot
+  reach the server, and that no model call of an agent that is already
+  running is refused.
+
+### Fixed
+
+- **An error inside the sensor before a request no longer stops your call.**
+  If the sensor fails while it reads the arguments, estimates the tokens or
+  prepares the report, the call goes to the provider as you made it, a
+  warning says what the report lacks, and the call's tokens still count
+  against the budget. Without an estimate, a call that would itself cross
+  the limit goes out, and the next one is refused.
+- **In a Claude Agent SDK run, one call that cannot be reported no longer
+  takes the next one with it.** A run the sensor cannot observe at all now
+  says so in a warning.
+- **After a budget degrade, an error that `parse()` raises for an answer is
+  reported with the model that was called.** It named the model the
+  application had asked for.
+- **After a budget degrade, every call is reported again.** When the policy
+  was created after the session started, the server refused the `pre_call`
+  of each later call, so it was missing from the session. The calls, their
+  tokens and their cost were not affected.
+- **A wrong control-plane address no longer switches MCP protection off
+  without a word.** When the address answers 404 for the global MCP policy,
+  `init()` now warns that MCP calls are not checked.
+- **Sensor**: a process told to stop (SIGTERM) while its main thread was
+  inside a log handler that did not return, for example on a full pipe,
+  could ignore the signal for as long as the handler took and end without
+  its `session_end`. The session's end is now sent before the sensor writes
+  any log line. When the sensor was already waiting for that handler there
+  is no `session_end`, but the process ends by the signal within 12 seconds,
+  unless a custom directive's handler is running or a second line of the
+  sensor's waits for the same handler: then it ends when one of them is
+  done.
+- **An MCP policy is fetched although `FLIGHTDECK_API_URL` holds
+  credentials, a query or a fragment.** The Claude Code plugin drops them,
+  as it does from `FLIGHTDECK_SERVER`; before, the fetch always failed and
+  no policy applied.
+- **A Claude Code session whose first hook is killed is still recorded.** A
+  hook stopped at the wrong moment left the plugin without the session's id,
+  and the server refused everything the session sent afterwards. Two hooks
+  starting at the same instant could lose events the same way. A session
+  already in that state is recorded again from its next hook.
+- **A model call is no longer lost when the hook reporting it is killed.**
+  The plugin could take the call for already sent.
+- **A sub-agent whose last hook is killed is closed.** Its run stayed open
+  until the server gave up on it.
+- **A Stop sent to a Claude Code session holds even when the hook that
+  receives it is killed right after.** The plugin now writes a Stop, or a
+  budget notice, down before it does anything else. A Stop is still lost
+  when the hook is killed before it has read the server's answer, or has
+  given up waiting for it after two seconds; press Stop again. A session
+  that stays open longer than a week also stays stopped.
+- **A run is no longer shown as closed without its end.** The worker closed
+  a session first and stored its `session_end` a moment later, so a
+  dashboard or an API client could read a closed run with no close reason,
+  and it stayed that way when the event could not be stored. Both are now
+  stored together: if that fails, the run stays open until a retry succeeds.
+  If every retry fails, it is shown as stale and then lost, and is closed as
+  lost after the orphan timeout (24 hours by default). Runs that an earlier
+  release already closed without storing their end stay as they are: closed,
+  with no close reason.
+- **On SQLite, directives that were never delivered no longer slow down
+  every event.** A stop, warning or custom directive for a session that
+  ended or went away stays pending, and each `POST /v1/events` read all of
+  them; with 50,000 pending, a request took about 10 ms instead of 1 ms.
+  Directives that were never delivered stay in the database and never
+  expire. They no longer slow anything down, and one is still delivered if
+  its session sends an event again.
+- **An id that is not a UUID is answered with a 400 that names it.** On
+  Postgres the query API answered 500 for a malformed session, agent, event,
+  policy or token id in several requests, among them `GET
+  /v1/sessions?agent_id=` and `GET /v1/sessions/{id}`; on SQLite it mostly
+  answered as if nothing had been found. Both databases now answer 400. An
+  id without hyphens or in braces, which only Postgres accepted, is refused
+  too.
+- **A request that the client cancelled no longer fills the server's log
+  with errors.** Closing a dashboard page while it loads logged an error for
+  each request it cut short. Only searches and the session and event lists
+  were exempt. Real failures and requests that run out of time are still
+  logged as errors.
+- **The Agents page's figures no longer miss calls.** Tokens, latency,
+  errors, sessions and cost stayed as they were when you left the page and
+  came back, until you reloaded it; they are now fetched again on every
+  return, with the old figures shown meanwhile. A call that arrived while an
+  agent's figures were loading could also be missing from them; the page now
+  asks for that agent's figures once more when the agent pauses.
+- **The Prompts tab shows captured calls whose values have unexpected
+  types.** In an Anthropic or OpenAI call, an object sent as a tool's name,
+  description or parameter type, or a Responses output item of the type
+  `constructor`, left only "This part could not be shown."; an object sent
+  as a message's role or a token count read `[object Object]`. Each is now
+  shown as its JSON. `messages` or `tools` sent as something other than a
+  list were missing without a word, and are now shown as sent. JSON nested
+  thousands of levels deep no longer fails the tab, and tool results nested
+  that deep no longer crash the browser's tab.
+- **A long text that holds JSON no longer freezes the dashboard.** Turning a
+  prompt or a tool result that carries a large JSON document as text to its
+  JSON view took 35 seconds for 400,000 characters, and the page did not
+  answer meanwhile. It now takes a fraction of a second.
+
 ## v0.12.1 — 2026-12-30
 
 Fixes for the sensor, the Claude Code plugin, the server and the dashboard.

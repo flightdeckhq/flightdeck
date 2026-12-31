@@ -2436,9 +2436,9 @@ only, the credentials calls gave hosted tools and those the application gave MCP
 servers it connects to itself, and replaces them in all captured content it
 sends afterwards, of any session of the process.
 **Why:** a refusal can quote the request, and its text travels. The OpenAI
-Agents SDK writes a sub-agent's exception into its parent's next request; httpx
-names an MCP server's whole URL in an error. The later call names no tool the
-credential belongs to, so it was stored in that call's content.
+Agents SDK 0.20 writes a sub-agent's exception into its parent's next request;
+httpx names an MCP server's whole URL in an error. The later call names no tool
+the credential belongs to, so it was stored in that call's content.
 **Rejected alternative:** patterns for what looks like a key (they miss a
 tenant's own tokens and take out innocent text); replacing on the server (the
 value would have left the process); a longer minimum length or a list of common

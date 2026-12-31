@@ -263,10 +263,15 @@ def test_a_sub_agent_whose_refusal_the_agents_sdk_hands_to_its_parent(
     providers: Providers,  # noqa: F811
     sending: Callable[..., ControlPlane],
 ) -> None:
-    """An agent used as a tool: the SDK itself writes the text of the refusal
-    into the result the parent's next request carries."""
+    """An agent used as a tool: the SDK writes the text of the refusal into the
+    result the parent's next request carries, by itself (0.6, 0.20) or, in 0.27,
+    where the application asks for it."""
     agents = pytest.importorskip("agents")
     from agents.models.openai_responses import OpenAIResponsesModel
+    from agents.tool import default_tool_error_function
+
+    by_itself = TOKEN in default_tool_error_function(None, ValueError(TOKEN))  # type: ignore[arg-type]
+    says_so = {} if by_itself else {"failure_error_function": lambda _, error: str(error)}
 
     from flightdeck_sensor.interceptor import openai_agents
 
@@ -289,7 +294,7 @@ def test_a_sub_agent_whose_refusal_the_agents_sdk_hands_to_its_parent(
     model = OpenAIResponsesModel(model=OPENAI_MODEL, openai_client=client)
     hosted = agents.HostedMCPTool(tool_config=copy.deepcopy(OPENAI_TOOL))
     expert = agents.Agent(name="expert", instructions="Search.", model=model, tools=[hosted])
-    ask = expert.as_tool(tool_name="ask", tool_description="Ask the expert.")
+    ask = expert.as_tool(tool_name="ask", tool_description="Ask the expert.", **says_so)
     lead = agents.Agent(name="lead", instructions="Ask.", model=model, tools=[ask])
 
     control_plane = sending()
@@ -302,7 +307,7 @@ def test_a_sub_agent_whose_refusal_the_agents_sdk_hands_to_its_parent(
         openai_agents.unpatch_openai_agents()
 
     (result,) = [i for i in providers.sent[-1]["input"] if i.get("type") == "function_call_output"]
-    assert TOKEN in result["output"], "the SDK wrote it there"
+    assert TOKEN in result["output"]
     credentials._assert_no_secret(control_plane.text())
     last = control_plane.events("post_call")[-1]
     assert f"cannot use {REDACTED}" in json.dumps(last["content"]["input"])

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -479,7 +480,8 @@ var ownFaults = map[string]bool{
 // the same block or switch case, so a new handler cannot leave the cause
 // out. Every error it logs is preceded there by the question whether the
 // client cancelled the request, and is one of the calls the tests above
-// make, so a new handler cannot leave those out either.
+// make, so a new handler cannot leave those out either, whichever way it
+// logs the error (see logsAnError).
 func TestEvery500IsLoggedAndEveryErrorAsksForACancelledRequest(t *testing.T) {
 	tested := map[string]bool{"stream auth error": true, "websocket upgrade error": true}
 	for _, tc := range failingCalls {
@@ -491,6 +493,7 @@ func TestEvery500IsLoggedAndEveryErrorAsksForACancelledRequest(t *testing.T) {
 	}
 	fset := token.NewFileSet()
 	answers, errorLines := 0, 0
+	scanned := map[*ast.CallExpr]bool{} // the calls that log an error, read in their block
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {
 			continue
@@ -506,6 +509,10 @@ func TestEvery500IsLoggedAndEveryErrorAsksForACancelledRequest(t *testing.T) {
 				stmts = n.List
 			case *ast.CaseClause:
 				stmts = n.Body
+			case *ast.CallExpr:
+				if logsAnError(n) && !scanned[n] {
+					t.Errorf("%s logs an error in a place this scan does not read: make the call a statement of its own", fset.Position(n.Pos()))
+				}
 			}
 			logged, asked := false, false
 			for _, stmt := range stmts {
@@ -523,10 +530,10 @@ func TestEvery500IsLoggedAndEveryErrorAsksForACancelledRequest(t *testing.T) {
 				if !ok {
 					continue
 				}
-				if isSelector(call.Fun, "slog", "Error") {
-					logged = true
+				if logsAnError(call) {
+					logged, scanned[call] = true, true
 					errorLines++
-					message := strings.Trim(call.Args[0].(*ast.BasicLit).Value, `"`)
+					message := loggedMessage(call)
 					if !asked && !ownFaults[message] {
 						t.Errorf("%s logs an error without request.Cancelled before it", fset.Position(call.Pos()))
 					}
@@ -540,7 +547,7 @@ func TestEvery500IsLoggedAndEveryErrorAsksForACancelledRequest(t *testing.T) {
 					}
 					answers++
 					if !logged {
-						t.Errorf("%s answers 500 without slog.Error before it", fset.Position(call.Pos()))
+						t.Errorf("%s answers 500 without logging an error before it", fset.Position(call.Pos()))
 					}
 				}
 			}
@@ -550,6 +557,35 @@ func TestEvery500IsLoggedAndEveryErrorAsksForACancelledRequest(t *testing.T) {
 	if answers == 0 || errorLines == 0 {
 		t.Fatal("found no 500 answer or no logged error: the scan no longer matches how handlers write one")
 	}
+}
+
+// logsAnError reports whether call logs at error level: Error or
+// ErrorContext of slog or of a logger value, or Log or LogAttrs given
+// slog.LevelError. An error's own Error method takes no argument, and
+// http.Error writes an answer.
+func logsAnError(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	switch sel.Sel.Name {
+	case "Error", "ErrorContext":
+		return !isSelector(sel, "http", "Error")
+	case "Log", "LogAttrs":
+		return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return isSelector(arg, "slog", "LevelError") })
+	}
+	return false
+}
+
+// loggedMessage is the message of a call that logs, its first argument
+// that is a string literal, or "" when it has none.
+func loggedMessage(call *ast.CallExpr) string {
+	for _, arg := range call.Args {
+		if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			return strings.Trim(lit.Value, "\"`")
+		}
+	}
+	return ""
 }
 
 // isSelector reports whether e is pkg.name.

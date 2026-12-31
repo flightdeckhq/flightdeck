@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -296,10 +297,29 @@ var failingCalls = []struct {
 	{"POST /v1/mcp-policies/{flavor}/apply_template", "/v1/mcp-policies/f/apply_template", `{"template":"strict-baseline"}`, ApplyMCPPolicyTemplateHandler, "UpdateMCPPolicy", "apply template", false},
 }
 
+// logBuffer is a buffer that a goroutine of the code under test, such as
+// the hub's, may still write to while the test reads it.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // captureLogs runs do and returns everything it logged, debug lines
 // included.
 func captureLogs(do func()) string {
-	var logs bytes.Buffer
+	var logs logBuffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(previous)

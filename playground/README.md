@@ -18,7 +18,7 @@ The suite also doubles as Flightdeck's canonical Rule 40d manual-exercise surfac
 | `08_enforcement.py` | anthropic | server policy `block_at_pct=1` → `BudgetExceededError` |
 | `09_capture.py` | anthropic | `capture_prompts` OFF (404) vs ON (200); `system` as cached content blocks, stored and served as the list |
 | `10_killswitch.py` | anthropic | POST `shutdown` directive → `DirectiveError` |
-| `11_unavailability.py` | anthropic | `continue` vs `halt` against a dead URL |
+| `11_unavailability.py` | anthropic | `init()` under `continue` (starts, and a call goes through) and under `halt` (raises `DirectiveError`) against a dead URL |
 | `12_litellm.py` | `litellm` | Anthropic + OpenAI routes / sync-stream (Anthropic route) / async-stream (OpenAI route); asserts every streamed `post_call` carries real token usage and that the four chat calls land as exactly four `post_call`s (the two served through the OpenAI SDK are counted once); embeddings capture round-trip; invalid-model `llm_error` |
 | `13_mcp.py` | bare `mcp` SDK | All six MCP event types against the in-tree reference server, plus a multi-server attribution scenario using a sibling secondary server (`_secondary_mcp_server.py`). Verifies `transport=stdio` on every event. |
 | `14_claude_code_plugin.py` | Claude Code plugin (`observe_cli.mjs` over Node 22+) | Synthetic `PostToolUse` + `PostToolUseFailure` hooks → `mcp_tool_call` event with parsed server attribution, plus `PluginToolError` structured-error path |

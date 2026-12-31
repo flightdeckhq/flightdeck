@@ -78,12 +78,20 @@ Call `patch()` before any framework or user code constructs a client. In practic
 | `FLIGHTDECK_CAPTURE_PROMPTS`    | `true` to enable full payload capture, `false` to turn it off. Wins over the `capture_prompts=` kwarg. |
 | `FLIGHTDECK_BILLING_MODE`       | `metered`, `subscription` or `local`. Wins over the `billing_mode=` kwarg. |
 | `FLIGHTDECK_ALLOW_INSECURE_TRANSPORT` | `true` to allow plain `http://` to a control plane that is not local. Wins over the `allow_insecure_transport=` kwarg. |
-| `FLIGHTDECK_UNAVAILABLE_POLICY` | `continue` (default) or `halt` when the control plane is down.  |
+| `FLIGHTDECK_UNAVAILABLE_POLICY` | What `init()` does when it cannot reach the control plane: `continue` (default) starts the agent all the same, `halt` raises `DirectiveError`. Neither refuses a model call once `init()` has returned (see [When the control plane cannot be reached](#when-the-control-plane-cannot-be-reached)). |
 | `AGENT_FLAVOR` / `FLIGHTDECK_AGENT_NAME` | Persistent agent label. Default: `{user}@{hostname}`. The `agent_name=` kwarg wins over both, and `FLIGHTDECK_AGENT_NAME` over `AGENT_FLAVOR`. `AGENT_FLAVOR`, when set, is also the session's `flavor`, whatever the label. |
 | `AGENT_TYPE` / `FLIGHTDECK_AGENT_TYPE`   | `coding` or `production`. Default: `production`. The `agent_type=` kwarg wins over both, and `FLIGHTDECK_AGENT_TYPE` over `AGENT_TYPE`. Any other value raises `ConfigurationError`. |
 | `FLIGHTDECK_HOSTNAME`           | Override `socket.gethostname()` (useful for k8s pod grouping).  |
 
 A variable that wins over its kwarg does so even when the kwarg is passed, so an exported value redirects an agent that hard-codes its configuration. `init()` logs a WARNING naming both values when `FLIGHTDECK_SERVER` or `FLIGHTDECK_API_URL` overrides a kwarg with a different value (compared as written, so a server's base URL and its ingestion URL count as different); the other overrides are silent. A blank `FLIGHTDECK_SERVER` or `FLIGHTDECK_TOKEN` is an error, not an absent value. A blank `FLIGHTDECK_API_URL`, `FLIGHTDECK_SESSION_ID` or `FLIGHTDECK_BILLING_MODE` falls through to the kwarg, and `FLIGHTDECK_CAPTURE_PROMPTS` and `FLIGHTDECK_ALLOW_INSECURE_TRANSPORT` take effect only as `true`, `1`, `yes`, `false`, `0` or `no`, in any case.
+
+### When the control plane cannot be reached
+
+`FLIGHTDECK_UNAVAILABLE_POLICY` decides whether an agent may start without the control plane. It does not stop an agent that is already running: under `halt` too, a control plane that goes away later leaves the agent running unreported.
+
+- **At `init()`.** With `continue`, `init()` logs a warning and returns; calls go to the provider with no policy in force. With `halt`, `init()` raises `DirectiveError` and no session starts. That happens when the session's first event cannot be delivered: the connection fails or times out, or the answer is a 5xx status. A 4xx answer (a refused token, for example) and a policy that could not be fetched are warnings under both values, and the agent starts.
+- **After `init()`.** Under both values model calls still go to the provider: none is refused because the control plane cannot be reached. The events of the calls made meanwhile are lost, and a Stop or another directive you send does not arrive. What the sensor already has stays in force: the token budget and the MCP policy fetched at `init()`, and a Stop that has arrived.
+- **What else raises under `halt`.** `teardown()` raises `DirectiveError` when the session's end cannot be sent. With the OpenAI Agents SDK, a run raises it when a hand-off, or a guardrail that fired, cannot be reported.
 
 ### Threading model
 
@@ -93,7 +101,7 @@ A variable that wins over its kwarg does so even when the kwarg is passed, so an
 | Multithreaded agent             | One `init()`, many threads sharing patched clients         | Supported             |
 | Multi-agent in one process      | Multiple `init()` calls, one per logical agent             | One `init()` per process; a second `init()` is a no-op with a warning |
 
-The sensor reports over HTTP on background daemon threads. Control plane downtime is handled by the configured policy; it does not block agent code.
+The sensor reports over HTTP on background daemon threads. An unreachable control plane never refuses a model call; where it raises into agent code is under [When the control plane cannot be reached](#when-the-control-plane-cannot-be-reached).
 
 ### Known limitations
 

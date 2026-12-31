@@ -546,7 +546,10 @@ def init(
       the wire-level ``flavor`` field, whatever *agent_name* is
     - ``FLIGHTDECK_HOSTNAME`` -- overrides ``socket.gethostname()`` (useful
       for k8s pod grouping)
-    - ``FLIGHTDECK_UNAVAILABLE_POLICY`` -- ``"continue"`` or ``"halt"``
+    - ``FLIGHTDECK_UNAVAILABLE_POLICY`` -- ``"continue"`` (default) or
+      ``"halt"``, which makes ``init()`` raise :class:`DirectiveError`
+      when it cannot reach the control plane. Neither refuses a model
+      call when the control plane becomes unreachable later
     - ``FLIGHTDECK_CAPTURE_PROMPTS`` -- ``"true"`` to enable, ``"false"``
       to disable (wins over *capture_prompts*)
     - ``FLIGHTDECK_ALLOW_INSECURE_TRANSPORT`` -- ``"true"`` to allow plain

@@ -16,13 +16,17 @@ of a failed custom directive was stored. Upgrade the server if such agents
 report over OpenTelemetry with capture on: a provider's error that quoted
 the credentials was stored. Upgrade the Claude Code plugin if you block MCP
 servers with a policy: an outage could switch the policy off in a running
-session. Compared with v0.12.1 the database schema is unchanged and no event
-field, endpoint or setting is added or removed, but `<redacted>` is stored
-in place of such a credential in the request that gives it and, for
-OpenTelemetry runs, of a provider's error that the server recognises; the
-result of a custom directive whose handler raised an exception names the
-exception's class only; and the query API answers 400 for an id that is not
-a UUID in the form with hyphens.
+session. Upgrade the sensor, too, if a policy blocks or allowlists MCP
+servers for agents that use it: since v0.5.0 a blocked server could be
+reached, and no policy event recorded it. Compared with v0.12.1 the database
+schema is unchanged and no event field, endpoint or setting is added or
+removed, but `<redacted>` is stored in place of such a credential in the
+request that gives it and, for OpenTelemetry runs, of a provider's error
+that the server recognises; the result of a custom directive whose handler
+raised an exception names the exception's class only; an MCP policy event of
+the sensor can have the new `originating_call_context` value
+`other_request`; and the query API answers 400 for an id that is not a UUID
+in the form with hyphens.
 
 **Upgrade notes**
 
@@ -37,6 +41,14 @@ a UUID in the form with hyphens.
   received over OpenTelemetry, in `guides/opentelemetry.md`. Under Security
   is what was stored and since which release, with statements that clear the
   old rows of OpenTelemetry runs.
+- **If a policy blocks or allowlists MCP servers for agents that use the
+  sensor, expect it to apply in more places.** The new sensor recognises
+  servers, and checks requests, that the policy missed before: an agent that
+  got by on a blocked server now gets `MCPPolicyBlocked`, and an allowlisted
+  server is no longer refused because the sensor did not know it. Look at
+  past sessions too: the first entry under Security says how to find those
+  whose server went unrecognised. Requests that were not checked left no
+  trace.
 - **Update each part you use.** The sensor's fixes come with `pip install -U
   flightdeck-sensor`, and the plugin's with `claude plugin update
   flightdeck@flightdeck-plugins` and a restart of Claude Code (marketplace
@@ -54,6 +66,60 @@ a UUID in the form with hyphens.
 
 ### Security
 
+- **An MCP policy entry now applies however your agent connects to the
+  server, and to every request it makes.** Both gaps exist since v0.5.0, the
+  first release with the MCP Protection Policy.
+
+  **A server could go unrecognised.** The sensor missed its address, and
+  then no entry for its URL or command matched: a server on the blocklist
+  was allowed, without a policy event, and one on the allowlist was blocked.
+  `mcp_block_on_uncertainty` did not help, since it is for a policy that
+  could not be fetched. Affected were:
+  - **mcp 2.x:** every connection through `streamable_http_client` or
+    `sse_client`, also inside a framework. A server given to `mcp.Client` by
+    its URL was not affected since v0.6.0.
+  - **mcp 1.x and 2.x:** a transport function imported by name before
+    `patch()`, as in a script with its imports at the top or in
+    `langchain-mcp-adapters`; `from mcp import stdio_client`, which the
+    OpenAI Agents SDK's `MCPServerStdio` uses; every server of a
+    `ClientSessionGroup`; and an application that uses the SDK's
+    `StreamableHTTPTransport` class itself.
+  - **mcp 1.x:** the OpenAI Agents SDK's `MCPServerStreamableHttp` with
+    `ignore_initialized_notification_failure`.
+
+  **Some requests were not checked.** Tool calls, the lists of tools,
+  resources and prompts, and reading a resource or a prompt were. On a
+  blocked server your agent could still call a tool as a task
+  (`session.experimental.call_tool_as_task`, mcp 1.x), list resource
+  templates, ask for completions, subscribe to a resource, set the log
+  level, and send a request it built itself with `send_request`. All of
+  these are now refused, or reported with a warning, as the policy says.
+  Their policy events have the new `originating_call_context` value
+  `other_request` where none of the others fits. The handshake and `ping`
+  are not held to the policy, so a session to a blocked server opens, and is
+  refused at its first request.
+
+  Where the sensor should know a server's address and does not, it logs a
+  warning: one for each server; for sessions opened before `patch()`, one
+  for all of them. Call the transport function after `patch()`: a session
+  opened earlier is not identified, nor is an `sse_client(...)`,
+  `stdio_client(...)` or `websocket_client(...)` object made earlier and
+  entered later, for which nothing is logged. Nor is a connection through a
+  transport that is not the SDK's, and nothing is logged for it either.
+  **Until you upgrade:** on mcp 2.x connect with
+  `mcp.Client("https://...")`, or stay on `mcp<2`, call `init()` and
+  `patch()` before the first import of mcp and of any framework that uses
+  it, and use none of `ClientSessionGroup`, `mcp.stdio_client`, the SDK's
+  `StreamableHTTPTransport` class itself, the OpenAI Agents SDK's
+  `MCPServerStdio`, and its `MCPServerStreamableHttp` with
+  `ignore_initialized_notification_failure`. No setting closes the second
+  gap: do not connect to a server you want blocked. **To see whether a
+  session was affected by the first,** open it in the dashboard: in its MCP
+  SERVERS panel an affected server has a dash for its transport (so has a
+  server in the agent's own process), and from v0.12.0 the API gives its
+  `server_url` as `named://unidentified/<name>`. After the upgrade such a
+  server appears under its URL, and your entries for it start to apply. The
+  second gap left no trace in the events.
 - **The credentials a request gives to the tools its provider runs are no
   longer stored with that request.** With `capture_prompts` on, the sensor
   stored a request's tools as sent, and with them the credentials some tools

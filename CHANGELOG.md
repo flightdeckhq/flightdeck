@@ -68,12 +68,13 @@ a UUID in the form with hyphens.
   as you wrote them. An error that quotes the request is stored without them
   too; where the sensor cannot look into the arguments, for example when
   Anthropic's `mcp_servers` is a generator, only the error's class is
-  stored. A key that is part of a URL's path is still stored. So is a
-  credential that later content repeats, for example when a provider's error
-  quotes it and the text of that error is put into a later call; some
-  versions of the OpenAI Agents SDK do this by themselves for an agent used
-  as a tool. Calls already stored keep the values: if your requests held
-  such credentials, replace them.
+  stored. A key that is part of a URL's path is still stored, and so is one
+  among the plain `env` values of a Gemini interaction's environment, which
+  an answer can repeat. So is a credential that later content repeats, for
+  example when a provider's error quotes it and the text of that error is
+  put into a later call; some versions of the OpenAI Agents SDK do this by
+  themselves for an agent used as a tool. Calls already stored keep the
+  values: if your requests held such credentials, replace them.
 - **Credentials that agent frameworks send over OpenTelemetry are no longer
   stored in a tool definition or in a provider's error that the server
   recognises.** With `flightdeck.capture_prompts=true`, runs of Pydantic AI,
@@ -89,14 +90,14 @@ a UUID in the form with hyphens.
   like), even if the result was a good one. A tool's own error keeps its
   text, unless it was reported without an error class. Still stored: a
   refusal without such a sentence that a tool catches and returns, or that
-  an error class of your own wraps, and one a model repeats. The same
-  credentials in a tool definition become `<redacted>`, and the server's URL
-  loses its user-info, query and fragment, as the sensor does it. A key that
-  is part of a URL's path is still stored. Runs already stored keep their
-  text. If your agents give hosted tools credentials, replace those
-  credentials: that is what ends the exposure, since backups hold the old
-  rows too. To clear the old rows as well, make a backup, then run the
-  statements below.
+  an error class of your own wraps, one a model repeats, and one that your
+  application or a person puts into a prompt. The same credentials in a tool
+  definition become `<redacted>`, and the server's URL loses its user-info,
+  query and fragment, as the sensor does it. A key that is part of a URL's
+  path is still stored. Runs already stored keep their text. If your agents
+  give hosted tools credentials, replace those credentials: that is what
+  ends the exposure, since backups hold the old rows too. To clear the old
+  rows as well, make a backup, then run the statements below.
 
   Update the server first, and on SQLite stop Flightdeck. The backup will
   hold the old values too. Put a part of each credential where the two

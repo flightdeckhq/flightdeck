@@ -867,12 +867,14 @@ def test_post_call_payload_does_not_include_mcp_servers_context() -> None:
 
 
 # ---------------------------------------------------------------------
-# Transport detection via stream marker
+# Transport detection by the read stream
 # ---------------------------------------------------------------------
 
 
-def test_init_wrapper_copies_transport_marker_from_read_stream() -> None:
-    """ClientSession.__init__ wrapper reads the marker off read_stream."""
+def test_init_wrapper_notes_the_transport_of_the_read_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ClientSession.__init__ wrapper looks read_stream up among the open ones."""
     captured: dict[str, Any] = {}
 
     def fake_orig_init(self: Any, *args: Any, **kwargs: Any) -> None:
@@ -880,7 +882,8 @@ def test_init_wrapper_copies_transport_marker_from_read_stream() -> None:
 
     wrapped_init = _make_init_wrapper(fake_orig_init)
     read_stream = SimpleNamespace()
-    setattr(read_stream, mcp_interceptor._TRANSPORT_MARKER, "http")
+    monkeypatch.setattr(mcp_interceptor, "_open_streams", {})
+    mcp_interceptor._keep((read_stream,), "http", "")
     write_stream = SimpleNamespace()
 
     receiver = SimpleNamespace()
@@ -889,14 +892,14 @@ def test_init_wrapper_copies_transport_marker_from_read_stream() -> None:
     assert getattr(receiver, mcp_interceptor._INSTANCE_TRANSPORT_ATTR) == "http"
 
 
-def test_init_wrapper_unmarked_stream_yields_none_transport() -> None:
-    """Manually-constructed streams (no marker) leave transport unset."""
+def test_init_wrapper_leaves_the_transport_of_a_manual_stream_unset() -> None:
+    """Manually-constructed streams are of no transport of the SDK."""
 
     def fake_orig_init(self: Any, *args: Any, **kwargs: Any) -> None:
         pass
 
     wrapped_init = _make_init_wrapper(fake_orig_init)
-    read_stream = SimpleNamespace()  # no marker
+    read_stream = SimpleNamespace()
     write_stream = SimpleNamespace()
 
     receiver = SimpleNamespace()

@@ -306,7 +306,8 @@ export type OriginatingCallContext =
   | "get_prompt"
   | "list_resources"
   | "list_prompts"
-  | "session_boot";
+  | "session_boot"
+  | "other_request";
 
 /**
  * close_reason taxonomy on session_end.

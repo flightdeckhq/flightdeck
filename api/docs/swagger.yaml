@@ -1511,7 +1511,7 @@ info:
   contact: {}
   description: Fleet visibility, session history, and control plane for AI agent fleets
   title: Flightdeck Query API
-  version: 0.12.1
+  version: 0.12.2
 paths:
   /health:
     get:

@@ -1,5 +1,5 @@
 // @title       Flightdeck Ingestion API
-// @version     0.12.1
+// @version     0.12.2
 // @description Receives sensor events and delivers directives to agents
 // @servers.url /ingest
 // @security    BearerAuth

@@ -70,13 +70,16 @@ query API answers 400 for an id that is not a UUID in the form with hyphens.
     command to allow. In allowlist mode the same goes for a deny entry set
     to warn: add one, also set to warn, for the URL or command.
   - *Afterwards,* when all agents run the new sensor and the server appears
-    under its URL or command in their sessions, remove an allow entry for
-    its name, and replace a deny entry for its name by one for the URL or
-    command: a server can change the name it reports. Replace a global deny
-    entry for such a server's name before you remove a flavor's allow entry
-    for it. Keep an entry for a name whose server still appears as
-    `named://unidentified/<name>`: one in the agent's own process, or one on
-    a connection the sensor cannot recognise (sensor/README.md lists them).
+    under its URL or command in their sessions, replace a deny entry for its
+    name by one for the URL or command, and remove an allow entry for its
+    name: a server can change the name it reports. The order matters in one
+    case. If a flavor's allow entry for the name is its exception to a
+    global deny entry, first give the flavor an allow entry for the URL or
+    command, then replace the global entry, and remove the flavor's entry
+    for the name last. Keep an entry for a name whose server still appears
+    as `named://unidentified/<name>`: one in the agent's own process, or one
+    on a connection the sensor cannot recognise (sensor/README.md lists
+    them).
 - **Update each part you use.** The sensor's fixes come with `pip install -U
   flightdeck-sensor`, and the plugin's with `claude plugin update
   flightdeck@flightdeck-plugins` and a restart of Claude Code (marketplace

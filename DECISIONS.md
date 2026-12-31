@@ -2427,3 +2427,20 @@ an event's `session_id`, `agent_id`, `parent_session_id` and
 SQLite keeps ids as text and has no UUID parser, so the stores, which only
 lower-case an id, would need a copy of Postgres' own, and one id would appear
 in more spellings in URLs, logs and the answers that repeat the id asked for.
+
+## D355 -- A credential a hosted tool was given is taken out of all later content of the process
+
+**Date:** 2026-12-31
+**Decision:** extends D348. The sensor remembers, in memory only, the
+credentials that captured calls gave hosted tools, and replaces them in all
+captured content it sends afterwards, of any session of the process, where D348
+replaces them in the tool's own fields and in the call's own error.
+**Why:** a provider's refusal can quote the request, and frameworks hand its
+text on: the OpenAI Agents SDK writes a sub-agent's exception into the result
+its parent's next request carries. That request names no hosted tool, so the
+credential was stored in its input.
+**Rejected alternative:** patterns for what looks like a key (they miss a
+tenant's own tokens and take out innocent text); replacing on the server (the
+value would have left the process); a lower limit on length or a list of common
+words (a header's `production` is replaced in later content, but no rule can
+tell it from a weak password).

@@ -344,6 +344,7 @@ flightdeck/
 │           ├── test_claude_agent_sdk_usage.py
 │           ├── test_containers_changed_while_read.py
 │           ├── test_context.py
+│           ├── test_credentials_in_later_content.py
 │           ├── test_cross_agent_messages.py
 │           ├── test_custom_directives.py
 │           ├── test_deferred_stream_unread.py
@@ -15793,17 +15794,56 @@ read or to copy the arguments nothing is searched, whatever could be found:
 the event has the class name alone, and the call is reported without content.
 The exception the caller gets is the provider's.
 
-This is the rule for errors. In the stored content of a call the tools are
-what JSON holds, and only what is a tool there is looked into, also in a list
-within a list: a tool given as text or as pairs of names and values, which no
-SDK's types allow, is stored as it was given.
+That text can come back in a later call: a framework hands a sub-agent's
+refusal to its parent as the result of a tool, or an application adds the
+error to the conversation and asks again. The later call may give no hosted
+tool, so nothing in its own arguments names the credential. So the sensor
+remembers, in the process's memory and nowhere else, the credentials that
+calls with capture on gave hosted tools, those of calls that succeeded
+included. It takes them out of everything captured that it sends from then on,
+by the same replacements: the system prompt, messages, tool definitions,
+inputs, tools' arguments and results, responses, the messages to and from
+sub-agents, and the texts of errors, of any later call and any session of the
+process. The call's own answer is included, in which a model can repeat what a
+server said. The provider gets what the application sent.
+
+- The values are those looked for in an error, found as above: five
+  characters or more, in the same forms. A value that is an ordinary word, a
+  header's `production` or `application/json`, is replaced in later content too.
+  The beginning of a value before an ellipsis is not looked for, since
+  `https://...` is ordinary text; a piece that an error showed that way is, as
+  the error showed it.
+- What says whose event it is and what kind of event (the flavor, the model,
+  names, ids, an error's type) is not searched, and stays.
+- The credentials of the latest 256 calls that gave different ones are
+  remembered at least, and twice as many at most; giving them again, or
+  quoting them in an event, counts as new. An application whose servers are
+  always the same keeps theirs until the process ends.
+- The search is made on the JSON of an event as it is sent, before it is cut to
+  the size limit: on the sensor's own thread for the events of model calls. In
+  the caller's call the sensor only notes the values, which takes about 0.2 ms
+  for a server with five of them, and searches the text of a failed call's
+  error, before it is cut to size. With no credential remembered nothing is
+  searched.
+- Should the search fail, the event is sent without its content, with
+  `<redacted>` for the captured texts outside it, and a warning is logged.
+
+Not found is a credential in one of the shapes above that are not looked into,
+and one that comes back in another form than an error can quote it in, such as
+cut in two by the framework that hands it on.
+
+This is the rule for errors and for what comes back later. In the stored
+content of a call the tools are what JSON holds, and only what is a tool there
+is looked into, also in a list within a list: a tool given as text or as pairs
+of names and values, which no SDK's types allow, is stored as it was given.
 
 A unit test reads the tool types of the installed SDKs and fails when one
 has a field that is named like a secret, or that the SDK marks as
 sensitive, and is neither replaced nor listed there as none.
 
 It covers these fields only. A key somebody wrote into a message or gave to
-a function as an argument is content.
+a function as an argument is content, unless a call of the same process has
+given it to a hosted tool.
 
 ### Why two knobs
 

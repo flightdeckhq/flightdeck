@@ -10467,8 +10467,8 @@ that names it, on Postgres and on SQLite. The one exception is the session
 of a token policy, which is stored as text beside the flavors
 (`scope_value`): creating or updating a policy takes any text there, and
 `GET /v1/policy` looks its `session_id` up as text, so one that is not a
-UUID is answered like any session without a policy of its own: with the
-flavor's or the organization's policy, or a 404. A UUID that names nothing
+UUID is answered like any other: with the policy stored for that text, else
+the flavor's or the organization's, or a 404. A UUID that names nothing
 keeps the answer its endpoint gives, such as 404 for one session asked for
 by its id, or an empty list for an id that filters one.
 

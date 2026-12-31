@@ -267,6 +267,9 @@ def _connection_given(
         given = dict(inspect.signature(function).bind(*args, **kwargs).arguments)
     except TypeError:
         return None
+    if "url" not in given and len(args) <= 1:
+        # It names none of its parameters; the URL is the first of a transport's.
+        given = {"url": args[0], **kwargs} if args else kwargs
     return given if "url" in given else _UNREAD
 
 

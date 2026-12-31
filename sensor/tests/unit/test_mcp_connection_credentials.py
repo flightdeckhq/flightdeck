@@ -802,6 +802,22 @@ def test_a_transport_whose_arguments_cannot_be_read_still_opens(
     assert len(control_plane.events("mcp_tool_call")) == 1
 
 
+def test_a_transport_that_names_none_of_its_parameters() -> None:
+    """The names are what tells a header from a timeout: with one argument by its
+    place alone, that is the URL."""
+
+    def transport(*args: Any, **kwargs: Any) -> Any:
+        pass
+
+    def read(*args: Any, **kwargs: Any) -> Any:
+        return mcp_interceptor._connection_given("http", transport, args, kwargs)
+
+    assert read("http://h/mcp", headers=HEADERS) == {"url": "http://h/mcp", "headers": HEADERS}
+    assert read(url="http://h/mcp") == {"url": "http://h/mcp"}
+    assert read("http://h/mcp", HEADERS) is mcp_interceptor._UNREAD
+    assert read() is mcp_interceptor._UNREAD
+
+
 def test_arguments_a_transport_does_not_take_are_refused_by_the_sdk(
     sending: Callable[..., ControlPlane],  # noqa: F811
     caplog: pytest.LogCaptureFixture,

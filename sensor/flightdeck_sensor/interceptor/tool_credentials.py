@@ -475,16 +475,20 @@ _HTTP_HEADERS = frozenset({"accept", "accept-encoding", "connection", "content-t
 
 
 def given_to_connect(
-    urls: Iterable[str], headers: Iterable[Any] = (), values: Iterable[Any] = ()
+    urls: Iterable[str],
+    headers: Iterable[Any] = (),
+    values: Iterable[Any] = (),
+    *,
+    remembered: bool = True,
 ) -> Credentials:
-    """Remember what a connection to an MCP server is given, as what a call gives
-    a hosted tool: the server's address as each of ``urls``, the values of
-    ``headers`` (each a map or pairs, as an HTTP client takes them) and other
-    ``values``. Raises when one cannot be read: what the server says can quote it
-    then, and is not to be sent."""
+    """What a connection to an MCP server is given, found, and remembered unless
+    ``remembered`` is false, as what a call gives a hosted tool: the server's
+    address as each of ``urls``, the values of ``headers`` (each a map or pairs, as
+    an HTTP client takes them) and other ``values``. Raises when one cannot be read:
+    what the server says can quote it then, and is not to be sent."""
     given = [value for each in headers for value in _values_of(each)]
     servers = [*({"url": url} for url in urls), {"headers": [*given, *values]}]
-    return credentials_given({"mcp_servers": servers})
+    return credentials_given({"mcp_servers": servers}, remembered=remembered)
 
 
 def _values_of(headers: Any) -> Iterator[Any]:
@@ -831,8 +835,6 @@ _NOT_SEARCHED = frozenset(
 )
 # The texts in an event's ``error``, beside codes and class names.
 _ERROR_TEXTS = frozenset({"error_message", "message", "data"})
-# The field of an event that holds the addresses of an MCP server's resources, by
-# the event's type: the server can put the key it was connected with into them.
 _ADDRESSES = {"mcp_resource_list": "item_names", "mcp_resource_read": "resource_uri"}
 # The fields of an event that hold what was captured, and which keys of each do.
 _CAPTURED: dict[str, Callable[[str], bool]] = {
@@ -854,11 +856,28 @@ def without_earlier_credentials(event: dict[str, Any], body: bytes) -> dict[str,
 
 def with_nothing_captured(event: dict[str, Any]) -> dict[str, Any]:
     """``event`` with every captured text replaced."""
-
-    def hidden(value: Any) -> Any:
-        return [REDACTED for _ in value] if isinstance(value, list) else _hidden(value)
-
     return _with_captured(event, hidden)
+
+
+def hidden(value: Any) -> Any:
+    """What stands for a text, or for each in a list, that could not be searched."""
+    return [REDACTED for _ in value] if isinstance(value, list) else _hidden(value)
+
+
+def taken_out(given: Credentials, value: Any) -> Any:
+    """``value`` with ``given`` taken out of every text in it, each where it stands
+    whole. Nothing is remembered, so this is for a session that captures nothing
+    too."""
+    return _Earlier(given.known()).taken_out_of_all(value)
+
+
+def field_of_addresses(event: dict[str, Any]) -> str | None:
+    """The field of ``event`` that holds the addresses of an MCP server's resources:
+    the server can put the key it was connected with into them. A policy event names
+    the resource where it names a tool otherwise."""
+    if event.get("originating_call_context") == "read_resource":
+        return "tool_name"
+    return _ADDRESSES.get(event.get("event_type", ""))
 
 
 def _with_captured(event: dict[str, Any], change: Callable[[Any], Any]) -> dict[str, Any]:
@@ -872,10 +891,7 @@ def _with_captured(event: dict[str, Any], change: Callable[[Any], Any]) -> dict[
             }
         elif value is not None:
             changed[name] = change(value)
-    addresses = _ADDRESSES.get(event.get("event_type", ""))
-    if event.get("originating_call_context") == "read_resource":
-        # A policy event names the resource where it names a tool otherwise.
-        addresses = "tool_name"
+    addresses = field_of_addresses(event)
     if addresses is not None and changed.get(addresses) is not None:
         changed[addresses] = change(changed[addresses])
     return changed

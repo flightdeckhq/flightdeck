@@ -381,12 +381,24 @@ def test_a_stream_that_is_still_open(
     credentials._assert_no_secret(control_plane.text())
 
 
+@pytest.mark.parametrize("noted", [True, False], ids=["", "could not be noted"])
 def test_what_the_caller_takes_back_while_a_stream_is_open(
+    noted: bool,
     providers: Providers,  # noqa: F811
     sending: Callable[..., ControlPlane],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Also out of a mapping that is no plain dict, which the sensor does not copy."""
     control_plane = sending()
+    note_all = tool_credentials._note_all
+    faults = [] if noted else [ValueError()]
+
+    def once(*given: Any) -> None:
+        if faults:
+            raise faults.pop()
+        note_all(*given)
+
+    monkeypatch.setattr(tool_credentials, "_note_all", once)
     body = collections.OrderedDict(mcp_servers=[ANTHROPIC_SERVER])
     providers.fail_mid_stream, providers.error = True, f"cannot use {TOKEN}"
     stream = credentials._openai(providers).responses.create(
@@ -397,7 +409,8 @@ def test_what_the_caller_takes_back_while_a_stream_is_open(
     with pytest.raises(Exception, match=TOKEN):
         list(stream)
     (event,) = control_plane.events("llm_error")
-    assert event["error"]["error_message"].endswith(f"cannot use {REDACTED}")
+    text = event["error"]["error_message"]
+    assert text.endswith(f"cannot use {REDACTED}" if noted else "Error")
 
 
 def test_a_call_gives_one_set_wherever_its_credentials_stand(
@@ -677,6 +690,21 @@ def test_a_key_in_a_fragment_as_an_http_client_writes_it() -> None:
     assert str(httpx.URL(url)).endswith("#key%60one!two")
     assert _sent(f"see {httpx.URL(url)}") == f"see {SHOWN_URL}"
     assert _sent("no key%60one!two") == f"no {REDACTED}"
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ("first+second", "first+second"),
+        ("first+second", "first second"),
+        ("first%20second%2Bthird", "first second+third"),
+        ("ab;cd?ef", "ab;cd?ef"),
+        ("abcdef==", "abcdef=="),
+    ],
+)
+def test_a_key_in_a_query_as_a_server_reads_it(written: str, read: str) -> None:
+    _give(server_url=f"https://mcp.example.com/mcp?a=1&api_key={written}")
+    assert _sent(f"bad key {read}!") == f"bad key {REDACTED}!"
 
 
 def test_escapes_in_small_letters() -> None:

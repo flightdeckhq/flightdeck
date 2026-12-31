@@ -16107,6 +16107,13 @@ Code's own configuration files, are not.
 With capture off nothing is remembered, and no text a model, a tool or a failed
 request gave is sent.
 
+Two things that an MCP server says go with capture off too, and it can put the key
+of the connection into both: the addresses of its resources (`item_names` of an
+`mcp_resource_list`, `resource_uri` of an `mcp_resource_read`, `tool_name` of a
+policy event for such a read) and the instructions of its handshake. The sensor
+takes out of them what the session is connected with, whether it captures or not;
+it reads the connection for this alone and keeps nothing of it.
+
 - The values are those looked for in an error, found as above: five
   characters or more, in the same forms. A number in a tool's result counts when
   its digits are such a value. A value that is an ordinary word is replaced in
@@ -16117,11 +16124,7 @@ request gave is sent.
   the error showed it.
 - What says whose event it is and what kind of event (the flavor, the model,
   names, ids, an error's type) is not searched, and stays. The addresses of an
-  MCP server's resources are searched, since the server can put the key of the
-  connection into them: `item_names` of an `mcp_resource_list`, `resource_uri` of
-  an `mcp_resource_read` and `tool_name` of a policy event for such a read. So are
-  the instructions a server gives in its handshake. With capture off these go as
-  the server gave them.
+  MCP server's resources and its instructions are.
 - The latest 256 different sets of credentials are remembered at least, and
   twice as many at most. A call gives one set, however many places it gives them
   in, and a connection one; when its arguments or its token change it gives
@@ -16140,7 +16143,7 @@ request gave is sent.
   its content, and a Claude Agent SDK run whose servers it is about without that
   of the whole run. Should it fail to read or note what an MCP server is connected
   to with, each call to that server is reported as with capture off until it
-  succeeds, with `<redacted>` for the addresses of its resources and without its
+  succeeds, with `<redacted>` for the addresses of its resources and for its
   instructions. A warning is logged. A later call's content is still sent, and can
   hold the value: the sensor does not know what to look for.
 - Should the search of an event fail, it is sent without its content, with

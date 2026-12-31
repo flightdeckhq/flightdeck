@@ -398,8 +398,10 @@ async def test_with_capture_off_no_way_of_connecting_is_remembered(
     async with way.connect(_address(way, quoting), quoting) as session:
         await session.call_tool("ask", {"q": "x"})
     (call,) = control_plane.events("mcp_tool_call")
-    assert _held_by(json.dumps(call)) == []
     assert "content" not in call
+    assert _held_by(control_plane.text()) == []
+    (attached,) = control_plane.events("mcp_server_attached")
+    assert attached["instructions"] == f"no {REDACTED} and {REDACTED}"
     assert tool_credentials._latest.given == {}
     assert _held_by(caplog.text) == []
 
@@ -510,14 +512,16 @@ def _block(control_plane: ControlPlane, url: str) -> None:
     cache._populated = True
 
 
+@pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
 async def test_the_addresses_of_a_servers_resources(
+    capture: bool,
     quoting: Quoting,
     sending: Callable[..., ControlPlane],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from mcp.client.session import ClientSession
 
-    control_plane = sending()
+    control_plane = sending(capture=capture)
     url = f"http://user:{PASSWORD}@127.0.0.1:{quoting.port}/mcp?api_key={KEY}"
     async with (
         identity.streamable_http_client(url) as streams,
@@ -537,6 +541,10 @@ async def test_the_addresses_of_a_servers_resources(
     assert read["resource_uri"] == shown
     (block,) = control_plane.events("policy_mcp_block")
     assert block["tool_name"] == shown
+
+    assert bool(tool_credentials._latest.given) is capture
+    if not capture:
+        return
 
     # And when an event cannot be searched.
     def broken(self: Any, body: bytes) -> bool:
@@ -721,7 +729,7 @@ def test_a_call_whose_connection_cannot_be_noted_is_reported_without_its_content
 ) -> None:
     """The server can quote what was not found. The call itself goes on."""
 
-    def broken(*given: Any) -> Any:
+    def broken(*given: Any, **_: Any) -> Any:
         raise ValueError(str(given) + BEARER)
 
     control_plane = sending()
@@ -739,17 +747,19 @@ def test_a_call_whose_connection_cannot_be_noted_is_reported_without_its_content
         assert (call["error"]["message"], call["error"].get("data")) == (REDACTED, None)
 
 
+@pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
 async def test_nor_with_what_a_server_says_of_itself(
+    capture: bool,
     quoting: Quoting,
     sending: Callable[..., ControlPlane],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Its instructions and the addresses of its resources."""
 
-    def broken(*given: Any) -> Any:
+    def broken(*given: Any, **_: Any) -> Any:
         raise ValueError(str(given))
 
-    control_plane = sending()
+    control_plane = sending(capture=capture)
     monkeypatch.setattr(mcp_interceptor, "given_to_connect", broken)
     url = f"http://user:{PASSWORD}@127.0.0.1:{quoting.port}/mcp?api_key={KEY}"
     async with identity.http(url, quoting) as session:
@@ -763,7 +773,7 @@ async def test_nor_with_what_a_server_says_of_itself(
     (names,) = control_plane.events("mcp_resource_list")
     (read,) = control_plane.events("mcp_resource_read")
     (block,) = control_plane.events("policy_mcp_block")
-    assert attached["instructions"] is None
+    assert attached["instructions"] == REDACTED
     assert (names["count"], names["item_names"]) == (2, [REDACTED, REDACTED])
     assert (read["resource_uri"], block["tool_name"]) == (REDACTED, REDACTED)
 

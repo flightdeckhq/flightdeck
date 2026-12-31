@@ -91,9 +91,12 @@ from flightdeck_sensor.interceptor.mcp_identity import (
     unidentified,
 )
 from flightdeck_sensor.interceptor.tool_credentials import (
+    Credentials,
     earlier_ones_taken_out_of,
+    field_of_addresses,
     given_to_connect,
-    with_nothing_captured,
+    hidden,
+    taken_out,
 )
 
 if TYPE_CHECKING:
@@ -308,6 +311,24 @@ def _authorization(auth: Any) -> Any:
     return getattr(auth, "_auth_header", None) or getattr(tokens, "access_token", None)
 
 
+def _credentials_of(connection: dict[str, Any], *, remembered: bool) -> Credentials:
+    """The credentials in what an application connects with. Raises when they
+    cannot be read."""
+    url, client = str(connection["url"]), connection.get("http_client")
+    # Those of the client are added to the URL's own, and written anew.
+    settings = getattr(client, "params", None)
+    urls = (url, f"{url.partition('?')[0]}?{settings}") if settings else (url,)
+    headers = (connection.get("headers"), getattr(client, "headers", None))
+    cookies = getattr(getattr(client, "cookies", None), "jar", ())
+    auth = connection.get("auth") or getattr(client, "auth", None)
+    return given_to_connect(
+        urls,
+        [each for each in headers if each],
+        [_authorization(auth), *(cookie.value for cookie in cookies)],
+        remembered=remembered,
+    )
+
+
 def _remember_connection(connection: dict[str, Any] | None) -> bool:
     """Have the credentials the application connects with taken out of what is
     captured from now on, as those it gives a tool its provider runs: the
@@ -319,18 +340,7 @@ def _remember_connection(connection: dict[str, Any] | None) -> bool:
         session = _current_session()
         if connection is None or session is None or not session.config.capture_prompts:
             return True
-        url, client = str(connection["url"]), connection.get("http_client")
-        # Those of the client are added to the URL's own, and written anew.
-        settings = getattr(client, "params", None)
-        urls = (url, f"{url.partition('?')[0]}?{settings}") if settings else (url,)
-        headers = (connection.get("headers"), getattr(client, "headers", None))
-        cookies = getattr(getattr(client, "cookies", None), "jar", ())
-        auth = connection.get("auth") or getattr(client, "auth", None)
-        given_to_connect(
-            urls,
-            [each for each in headers if each],
-            [_authorization(auth), *(cookie.value for cookie in cookies)],
-        )
+        _credentials_of(connection, remembered=True)
     except Exception as exc:
         log_fault(
             _log,
@@ -346,6 +356,26 @@ def _connection_noted(client_session: Any) -> bool:
     """:func:`_remember_connection` for that of a session, again: a token can be new,
     and the sensor's session can have started after the connection."""
     return _remember_connection(getattr(client_session, _INSTANCE_CONNECTION_ATTR, None))
+
+
+def _said_by_its_server(client_session: Any, said: Any) -> Any:
+    """What a server says that goes with capture off too, the addresses of its
+    resources and its instructions, without the credentials it is connected to
+    with. They are read for this alone, and nothing of them is kept. ``<redacted>``
+    when they cannot be read."""
+    connection = getattr(client_session, _INSTANCE_CONNECTION_ATTR, None)
+    if connection is None or said is None:
+        return said
+    try:
+        return taken_out(_credentials_of(connection, remembered=False), said)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "take what an MCP server is connected to with out of the addresses or the "
+            "instructions it gives, which are left out",
+            exc,
+        )
+        return hidden(said)
 
 
 # ----------------------------------------------------------------------
@@ -1343,8 +1373,8 @@ def _refusal(
     ``item`` is what the request names: a tool, a resource's URI, a prompt."""
     server_name = getattr(client_session, _INSTANCE_SERVER_NAME_ATTR, None) or UNNAMED_SERVER
     server_url, server_kind = _server_address(client_session, server_name)
-    if call_context == "read_resource" and not _connection_noted(client_session):
-        item = REDACTED  # the server can have put what was not noted into the URI
+    if call_context == "read_resource":
+        item = _said_by_its_server(client_session, item)
     if not _was_looked_at(client_session):
         log_fault(
             _log,
@@ -1534,8 +1564,9 @@ def _make_async_wrapper(
                 session_id=sensor_session.current_session_id(),
             )
             payload = sensor_session._build_payload(event_type, **extras)
-            # The addresses of its resources too, which go with capture off.
-            sensor_session.send(payload if noted else with_nothing_captured(payload))
+            if addresses := field_of_addresses(payload):
+                payload[addresses] = _said_by_its_server(self, payload.get(addresses))
+            sensor_session.send(payload)
         except Exception as fault:
             log_fault(_log, f"report {event_type.value}", fault)
 
@@ -1579,12 +1610,10 @@ def _server_address(client_session: Any, server_name: str) -> tuple[str, Kind]:
 
 def _instructions_to_store(client_session: Any, instructions: Any) -> Any:
     """A server's instructions without the credentials it was connected to with,
-    which it can quote there too. They go into the session's context also, which no
-    event's search looks at. None when those could not be noted."""
-    if not isinstance(instructions, str):
-        return instructions
-    noted = _connection_noted(client_session)
-    return earlier_ones_taken_out_of(instructions) if noted else None
+    and those of earlier calls. They go into the session's context also, which no
+    event's search looks at."""
+    said = _said_by_its_server(client_session, instructions)
+    return earlier_ones_taken_out_of(said) if isinstance(said, str) else said
 
 
 def _record_server_identity(

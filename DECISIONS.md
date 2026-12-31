@@ -2427,3 +2427,20 @@ an event's `session_id`, `agent_id`, `parent_session_id` and
 SQLite keeps ids as text and has no UUID parser, so the stores, which only
 lower-case an id, would need a copy of Postgres' own, and one id would appear
 in more spellings in URLs, logs and the answers that repeat the id asked for.
+
+## D354 -- The OTLP receiver replaces hosted tools' credentials in tool definitions, and what it recognises as a provider's refusal
+
+**Date:** 2026-12-31
+**Decision:** extends D348 to what agent frameworks export over OpenTelemetry. As
+a record is read, credentials in tool definitions are replaced by the sensor's rule,
+and a tool's result that holds an SDK's error sentence by `<redacted>`. A failed agent
+or tool span's error is, by the staging store and again at assembly, when a failed model
+call lies below it, its class or text is a provider SDK's, or it names no class (but for
+sentences the OpenAI Agents SDK words itself).
+**Why:** a refusal can quote the request. With one that did, runs of all four mapped
+frameworks left invented credentials in an agent's error, a tool's result or messages.
+**Not caught:** a refusal without such a sentence that a tool returns, one a model
+repeats, and an unknown class that wraps one; ARCHITECTURE (GenAI dialect > Capture).
+**Rejected alternative:** searching for the credentials, as the sensor does: the
+receiver never gets the call's arguments. Dropping every error text and tool result:
+a tool's own error says what went wrong.

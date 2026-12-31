@@ -10,8 +10,10 @@
 // plugin/hooks/scripts/mcp_identity.mjs; contracts/mcp_identity_vectors.json
 // holds the cases all three pass.
 //
-// The package is outside api/internal so that the flightdeck binary, which
-// is another module, can evaluate a policy with the same code as the API.
+// The package is outside api/internal so that other modules can use the
+// same code as the API: the flightdeck binary, to evaluate a policy, and
+// ingestion, to store a server's address that arrives over OpenTelemetry in
+// its shown form.
 package mcpidentity
 
 import (

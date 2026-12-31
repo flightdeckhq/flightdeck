@@ -218,7 +218,28 @@ type TraceBatch struct {
 	SourceVersion string
 	Resource      json.RawMessage
 	Records       []Record
+	// ContentRule says what of the trace's content may be staged; nil
+	// stages all of it. A function has no JSON form.
+	ContentRule ContentRule `json:"-"`
 }
+
+// ContentRule reads what a trace's facts say about its content. It is
+// given the facts of the trace's spans, staged before or by the batch it
+// comes with, when one of them failed: only their ids, scope, operation,
+// agent name and status, and the meta of the failed ones.
+type ContentRule func(facts []Fact) ReviewContent
+
+// ReviewContent is what a ContentRule found.
+type ReviewContent struct {
+	// Spans are the spans whose own content must change, also where it
+	// was staged before.
+	Spans map[[8]byte]bool
+	// Rewrite is what may be staged of a span's content; nil for none.
+	Rewrite func(span [8]byte, content json.RawMessage) json.RawMessage
+}
+
+// statusFailed is OTLP's status code of a failed span.
+const statusFailed int16 = 2
 
 // StageResult counts what a Stage call did with its records.
 type StageResult struct {
@@ -618,8 +639,13 @@ func (s *Store) stageTrace(ctx context.Context, tx *sql.Tx, b *TraceBatch) (Stag
 		return res, nil
 	}
 
-	// 4. Their content, only under capture.
+	// 4. Their content, only under capture, and only what the batch's rule
+	// lets through. The trace's row is locked, so no failed span is staged
+	// between the rule's look at the trace and this write.
 	if newCapture {
+		if err := s.reviewContent(ctx, tx, b, inserted, spanCount > 0); err != nil {
+			return res, err
+		}
 		if err := s.q.insertContent(ctx, tx, b.Key, inserted, now); err != nil {
 			return res, err
 		}
@@ -654,6 +680,116 @@ func (s *Store) stageTrace(ctx context.Context, tx *sql.Tx, b *TraceBatch) (Stag
 		return res, fmt.Errorf("otlpstage: move trace timers: %w", err)
 	}
 	return res, nil
+}
+
+// reviewContent applies the batch's rule to the content of the records it
+// has just staged, before that content is written, and to the content
+// staged before of the spans the rule names. A trace without a failed span
+// costs one indexed read, none when it is new.
+func (s *Store) reviewContent(ctx context.Context, tx *sql.Tx, b *TraceBatch, inserted []Record, hadRecords bool) error {
+	failed := slices.ContainsFunc(inserted, func(r Record) bool { return r.Kind == KindSpan && r.Status == statusFailed })
+	if b.ContentRule == nil || (!failed && !hadRecords) {
+		return nil
+	}
+	facts, err := loadSpansOfFailedTrace(ctx, tx, b.Key)
+	if err != nil {
+		return err
+	}
+	if len(facts) == 0 {
+		return nil
+	}
+	review := b.ContentRule(slices.Clone(facts))
+	now := map[[8]byte]bool{}
+	for i := range inserted {
+		if inserted[i].Kind == KindSpan {
+			now[inserted[i].SpanID] = true
+		}
+		if inserted[i].Content != nil {
+			inserted[i].Content = review.Rewrite(inserted[i].SpanID, inserted[i].Content)
+		}
+	}
+	if !failed || !hadRecords {
+		return nil // nothing the rule names is new to it
+	}
+	// Of the spans staged before, only those this batch's failures changed:
+	// the rest were decided when they were staged.
+	before := b.ContentRule(slices.DeleteFunc(facts, func(f Fact) bool { return now[f.SpanID] }))
+	var ids [][]byte
+	var kinds []int16
+	for span := range review.Spans {
+		if !now[span] && !before.Spans[span] {
+			ids = append(ids, span[:])
+			kinds = append(kinds, int16(KindSpan))
+		}
+	}
+	return s.rewriteStaged(ctx, tx, b.Key, ids, kinds, review)
+}
+
+// loadSpansOfFailedTrace reads what a ContentRule is given of a trace's
+// spans; none when no span of the trace failed.
+func loadSpansOfFailedTrace(ctx context.Context, tx *sql.Tx, key TraceKey) ([]Fact, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT span_id, parent_span_id, scope_name, op, agent_name, status,
+		       CASE WHEN status = $4 THEN meta END
+		FROM otlp_spans
+		WHERE token_key = $1 AND trace_id = $2 AND kind = $3
+		  AND EXISTS (SELECT 1 FROM otlp_spans
+		              WHERE token_key = $1 AND trace_id = $2 AND kind = $3 AND status = $4)`,
+		key.TokenKey, key.TraceID[:], int16(KindSpan), statusFailed)
+	if err != nil {
+		return nil, fmt.Errorf("otlpstage: load the trace's spans: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var facts []Fact
+	for rows.Next() {
+		f := Fact{Kind: KindSpan}
+		var spanID, parent, meta []byte
+		if err := rows.Scan(&spanID, &parent, &f.ScopeName, &f.Op, &f.AgentName, &f.Status, &meta); err != nil {
+			return nil, fmt.Errorf("otlpstage: scan span: %w", err)
+		}
+		copy(f.SpanID[:], spanID)
+		copy(f.ParentSpanID[:], parent)
+		f.Meta = json.RawMessage(meta)
+		facts = append(facts, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("otlpstage: load the trace's spans: %w", err)
+	}
+	return facts, nil
+}
+
+// rewriteStaged applies review to content staged before.
+func (s *Store) rewriteStaged(ctx context.Context, tx *sql.Tx, key TraceKey, ids [][]byte, kinds []int16, review ReviewContent) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, s.q.contentOf, append([]any{key.TokenKey, key.TraceID[:]}, s.q.keyArgs(ids, kinds)...)...)
+	if err != nil {
+		return fmt.Errorf("otlpstage: read staged content: %w", err)
+	}
+	changed := map[[8]byte]json.RawMessage{}
+	for rows.Next() {
+		var id, content []byte
+		if err := rows.Scan(&id, &content); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("otlpstage: scan staged content: %w", err)
+		}
+		span := factKey(id, int16(KindSpan)).SpanID
+		if stored := review.Rewrite(span, content); !bytes.Equal(stored, content) {
+			changed[span] = stored
+		}
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("otlpstage: read staged content: %w", err)
+	}
+	for span, content := range changed {
+		if _, err := tx.ExecContext(ctx, s.q.replaceContent,
+			key.TokenKey, key.TraceID[:], span[:], int16(KindSpan), jsonOrEmpty(content)); err != nil {
+			return fmt.Errorf("otlpstage: replace staged content: %w", err)
+		}
+	}
+	return nil
 }
 
 // dedupe keeps the first copy of each key, in request order, so a

@@ -30,6 +30,12 @@ type queries struct {
 	// deleteContent deletes the given records' content: $1 token_key,
 	// $2 trace_id, then the key arguments.
 	deleteContent string
+	// contentOf reads the (span_id, content) of the given records'
+	// staged content: $1 token_key, $2 trace_id, then the key arguments.
+	contentOf string
+	// replaceContent replaces one record's staged content: $1 token_key,
+	// $2 trace_id, $3 span_id, $4 kind, $5 the content.
+	replaceContent string
 	// sweepTraces deletes one batch of traces past their retention: $1
 	// the complete cutoff, $2 the degraded cutoff, $3 the batch size,
 	// $4 the complete reason.

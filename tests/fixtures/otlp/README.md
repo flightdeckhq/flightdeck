@@ -235,6 +235,19 @@ the tap installed a stream's time to first token (Strands'
 `gen_ai.response.time_to_first_chunk`) is close to its whole duration. The
 manifests are checked like the request files.
 
+`genai_refused_calls.json` is not a recording of a provider but of the four
+instrumentations when a provider refuses a call. A stand-in on 127.0.0.1
+answered the frameworks' own SDKs with a 400, or with an error after a stream
+had begun, whose text quotes the request's hosted MCP server; the server's
+password, key, header and token were invented. The cases are the first call,
+a call that fails after it started, the call of a sub-agent run as a tool,
+a tool that calls a provider itself, a tool that catches its sub-agent's
+refusal and returns the text, and the conversation's next turn, which repeats
+a tool's answer. Each is one trace, reduced to what the
+receiver reads of a span: no resource, no stack trace, ids numbered, times
+counted from the run's start. `test_otlp_genai_credentials.py` sends them to
+a running stack, and the mapping's unit tests read them too.
+
 The harness needs two venvs of its own, since Google ADK needs an older
 OpenTelemetry SDK than the rest. Each has a list of the packages it uses
 (`requirements-genai*.txt`) and a constraints file pinning every package

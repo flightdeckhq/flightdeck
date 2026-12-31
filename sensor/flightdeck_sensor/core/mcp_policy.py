@@ -13,8 +13,8 @@ cache + evaluation are policy-state primitives that parallel
 (``interceptor/mcp.py``) imports this module and calls
 :meth:`MCPPolicyCache.evaluate` at the call-tool wrapper site.
 
-Fail-open per Rule 28: any HTTP error during preflight produces an
-empty cache and ``evaluate`` returns ``allow`` for every URL UNLESS
+Fail-open per Rule 28: any HTTP error during preflight leaves the
+cache empty and ``evaluate`` returns ``allow`` for every URL UNLESS
 the agent opted into the local failsafe via
 ``init(mcp_block_on_uncertainty=True)`` — in which case unmatched
 URLs in an empty cache return ``block`` with
@@ -33,7 +33,7 @@ import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.interceptor.mcp_identity import (
@@ -141,6 +141,10 @@ class _PolicyHeader:
     block_on_uncertainty: bool
 
 
+# What a scope answered: its policy, or none.
+_Fetched: TypeAlias = "tuple[_PolicyHeader | None, dict[str, _PolicyEntry]]"
+
+
 class MCPPolicyCache:
     """Thread-safe in-memory cache of the global + flavor MCP
     Protection Policies.
@@ -154,9 +158,9 @@ class MCPPolicyCache:
     3. Per-call ``ClientSession.call_tool`` consults
        :meth:`evaluate`. The lookup is O(1) on a dict keyed by
        fingerprint plus a bounded mode-default fall-through.
-    4. ``policy_update`` directives trigger a refresh via
-       :meth:`populate_from_control_plane` (the existing directive
-       handler in ``Session._apply_directive`` calls into this).
+    4. The policy stays as it was fetched for the session's lifetime:
+       nothing calls :meth:`populate_from_control_plane` again. If
+       something does, a fetch that fails takes nothing away.
 
     The ``mcp_block_on_uncertainty`` constructor kwarg is the
     operator failsafe. When the
@@ -188,43 +192,49 @@ class MCPPolicyCache:
         flavor: str | None,
     ) -> None:
         """Fetch the global + flavor policies from the control plane
-        and rebuild the in-memory cache. Best-effort: any HTTP
-        failure logs a warning and leaves the existing cache in
-        place (so a transient network blip during a directive-
-        triggered refresh doesn't wipe the policy that was already
-        loaded successfully).
+        and put them in force. Best-effort, each scope for itself: one
+        whose fetch fails keeps the policy it has, since an empty one
+        would block nothing, and the next call asks for it again. The
+        first time that is none.
         """
-        new_global: _PolicyHeader | None = None
-        new_flavor: _PolicyHeader | None = None
-        new_global_entries: dict[str, _PolicyEntry] = {}
-        new_flavor_entries: dict[str, _PolicyEntry] = {}
-
-        global_doc = self._fetch_policy(api_url, token, "global")
-        if global_doc is not None:
-            new_global, new_global_entries = self._parse_policy(global_doc, "global")
-
-        if flavor:
-            flavor_doc = self._fetch_policy(api_url, token, flavor)
-            if flavor_doc is not None:
-                new_flavor, new_flavor_entries = self._parse_policy(flavor_doc, "flavor")
-
-        # Atomic swap so a partial update can't leave the cache in a
-        # half-populated state.
         with self._lock:
-            self._global = new_global
-            self._flavor = new_flavor
-            self._global_entries = new_global_entries
-            self._flavor_entries = new_flavor_entries
-            self._populated = (new_global is not None) or (new_flavor is not None)
+            loaded_global, loaded_flavor = self._global is not None, self._flavor is not None
+        new_global = self._fetch_policy(api_url, token, "global", "global", loaded_global)
+        new_flavor: _Fetched | None = (None, {})
+        if flavor:
+            new_flavor = self._fetch_policy(api_url, token, flavor, "flavor", loaded_flavor)
+        if new_global is None and new_flavor is not None and new_flavor[0] is None:
+            # A wrong address or a proxy answers a 404 to both, so the
+            # flavor's says something only beside a global policy.
+            new_flavor = None
+
+        # Atomic swap, so that no call is checked against one scope as it
+        # is now and the other as it was.
+        with self._lock:
+            if new_global is not None:
+                self._global, self._global_entries = new_global
+            if new_flavor is not None:
+                self._flavor, self._flavor_entries = new_flavor
+            self._populated = (self._global is not None) or (self._flavor is not None)
 
     def _fetch_policy(
         self,
         api_url: str,
         token: str,
         scope_segment: str,
-    ) -> dict[str, Any] | None:
+        scope_kind: str,
+        loaded: bool,
+    ) -> _Fetched | None:
+        """A scope's policy as the control plane answered it; None when it
+        did not: it cannot be reached, or answered with an error or with
+        something that is no policy. ``loaded`` says that a policy of the
+        scope is in force already."""
         url = f"{api_url}/v1/mcp-policies/{scope_segment}"
-        failed = f"fetch the {scope_segment} MCP policy; MCP calls are not checked against it"
+        failed = f"fetch the {scope_segment} MCP policy; " + (
+            "the one that is loaded stays in force"
+            if loaded
+            else "MCP calls are not checked against it"
+        )
         req = urllib.request.Request(
             url,
             headers={"Authorization": f"Bearer {token}"},
@@ -232,12 +242,16 @@ class MCPPolicyCache:
         )
         try:
             with urllib.request.urlopen(req, timeout=_PREFLIGHT_TIMEOUT_SECS) as resp:
-                parsed: dict[str, Any] = json.loads(resp.read().decode())
-                return parsed
+                parsed = json.loads(resp.read().decode())
+                if not isinstance(parsed, dict) or not parsed.get("id"):
+                    raise ValueError("the answer is no policy")
+                return self._parse_policy(parsed, scope_kind)
         except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                # Flavor not configured — legitimate empty result.
-                return None
+            if exc.code == 404 and scope_kind == "flavor":
+                # Flavor not configured — legitimate empty result. The
+                # global policy always exists: a 404 for it comes from a
+                # wrong address or a proxy, and says nothing about it.
+                return None, {}
             log_fault(_log, failed, exc)
             return None
         except Exception as fault:
@@ -248,7 +262,7 @@ class MCPPolicyCache:
         self,
         doc: dict[str, Any],
         scope_kind: str,
-    ) -> tuple[_PolicyHeader, dict[str, _PolicyEntry]]:
+    ) -> _Fetched:
         policy_id = str(doc.get("id", ""))
         scope = str(doc.get("scope", scope_kind))
         scope_value = doc.get("scope_value")
@@ -439,10 +453,8 @@ class MCPPolicyCache:
         return None
 
     def is_populated(self) -> bool:
-        """True when at least one policy fetch (global or flavor)
-        succeeded since the last :meth:`populate_from_control_plane`
-        call. Used by the test suite and by the diagnostic
-        ``get_status`` path."""
+        """True when a policy (global or flavor) is in force. Used by the
+        test suite and by the diagnostic ``get_status`` path."""
         with self._lock:
             return self._populated
 

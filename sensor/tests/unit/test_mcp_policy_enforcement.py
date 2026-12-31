@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import threading
+import urllib.error
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -530,6 +531,179 @@ def test_populate_failure_leaves_cache_empty() -> None:
     # Failsafe blocks unmatched URLs
     decision = cache.evaluate("https://unknown.example.com", "unknown")
     assert decision.decision == "block"
+
+
+# ----- a fetch while a policy is loaded ------------------------------
+
+
+_MAPS = "https://maps.example.com"
+_WIKI = "https://wiki.example.com"
+_OTHER = "https://other.example.com"
+
+
+class _Body(_FakeHTTPResponse):
+    """An answer of 200 with this body, whatever it is."""
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+
+def _http_error(status: int) -> Exception:
+    return urllib.error.HTTPError("http://localhost", status, "x", {}, None)  # type: ignore[arg-type]
+
+
+FAILED_FETCHES: dict[str, Any] = {
+    "refused": urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")),
+    "timed out": TimeoutError("timed out"),
+    "a 401": _http_error(401),
+    "a 500": _http_error(500),
+    "a 503": _http_error(503),
+    "a page": _Body(b"<html>back in a minute</html>"),
+    "nothing": _Body(b""),
+    "a list": _Body(b"[]"),
+    "an object that is no policy": _Body(b"{}"),
+    "entries that are none": _Body(b'{"id": "p", "scope": "global", "entries": ["x"]}'),
+}
+# A flavor can have no policy; the global one always exists, so a 404 for it
+# comes from a wrong address or from a proxy.
+NOT_FOUND = _http_error(404)
+
+
+def _fetch(cache: MCPPolicyCache, global_answer: Any, flavor_answer: Any) -> None:
+    """One fetch of both policies, answered with a document or a failure."""
+
+    def answer(req: Any, timeout: int = 0) -> Any:  # noqa: ARG001
+        given = global_answer if req.full_url.endswith("/global") else flavor_answer
+        if isinstance(given, Exception):
+            raise given
+        return _FakeHTTPResponse(given) if isinstance(given, dict) else given
+
+    with patch("flightdeck_sensor.core.mcp_policy.urllib.request.urlopen", answer):
+        cache.populate_from_control_plane("http://localhost", "t", "production")
+
+
+def _decisions(cache: MCPPolicyCache) -> list[str]:
+    return [cache.evaluate(url, "s").decision for url in (_MAPS, _WIKI, _OTHER)]
+
+
+def _deny(url: str) -> dict[str, Any]:
+    return _entry(server_url=url, server_name="s", entry_kind="deny", enforcement="block")
+
+
+def _loaded() -> MCPPolicyCache:
+    """The global policy blocks one server, the flavor's another."""
+    cache = MCPPolicyCache()
+    _fetch(cache, _global_doc(entries=[_deny(_MAPS)]), _flavor_doc(entries=[_deny(_WIKI)]))
+    assert _decisions(cache) == ["block", "block", "allow"]
+    return cache
+
+
+@pytest.mark.parametrize(
+    ("failed", "which"),
+    [
+        *(
+            pytest.param(failed, which, id=f"{name}-{which}")
+            for name, failed in FAILED_FETCHES.items()
+            for which in ("both", "global", "flavor")
+        ),
+        pytest.param(NOT_FOUND, "global", id="a 404-global"),
+    ],
+)
+def test_a_fetch_that_fails_leaves_the_loaded_policy_in_force(
+    failed: Any, which: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An empty policy would block nothing."""
+    cache = _loaded()
+    before = cache.snapshot_identity()
+    # The scope that is answered gets the policy it had.
+    _fetch(
+        cache,
+        _global_doc(entries=[_deny(_MAPS)]) if which == "flavor" else failed,
+        _flavor_doc(entries=[_deny(_WIKI)]) if which == "global" else failed,
+    )
+    assert _decisions(cache) == ["block", "block", "allow"]
+    assert cache.snapshot_identity() == before
+    assert cache.is_populated()
+    said = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    scopes = {"both": ["global", "production"], "global": ["global"], "flavor": ["production"]}
+    assert [line.partition(" (")[0] for line in said] == [
+        f"Failed to fetch the {scope} MCP policy; the one that is loaded stays in force"
+        for scope in scopes[which]
+    ]
+
+    # The next fetch asks again, and what it gets is what applies.
+    _fetch(cache, _global_doc(entries=[_deny(_OTHER)]), _http_error(404))
+    assert _decisions(cache) == ["allow", "allow", "block"]
+    assert "flavor_policy_id" not in cache.snapshot_identity()
+
+
+@pytest.mark.parametrize("failsafe", [False, True])
+@pytest.mark.parametrize(
+    "failed", [*FAILED_FETCHES.values(), NOT_FOUND], ids=[*FAILED_FETCHES, "a 404"]
+)
+def test_a_first_fetch_that_fails_leaves_none_in_force(
+    failed: Any, failsafe: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Then ``mcp_block_on_uncertainty`` decides, which is off by default. A
+    404 is no failure for the flavor, so it is not said of it."""
+    cache = MCPPolicyCache(mcp_block_on_uncertainty=failsafe)
+    _fetch(cache, failed, failed)
+    assert not cache.is_populated()
+    assert _decisions(cache) == ["block" if failsafe else "allow"] * 3
+    said = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert [line.partition(" (")[0] for line in said] == [
+        f"Failed to fetch the {scope} MCP policy; MCP calls are not checked against it"
+        for scope in (["global"] if failed is NOT_FOUND else ["global", "production"])
+    ]
+
+
+FETCH_GLOBAL = "Failed to fetch the global MCP policy; "
+
+
+@pytest.mark.parametrize("failed", [NOT_FOUND, _http_error(500)], ids=["a 404", "a 500"])
+def test_a_flavors_404_is_not_believed_where_the_global_policy_was_not_fetched(
+    failed: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """At a wrong address, or behind a proxy that knows no such path, the
+    flavor's request is answered with a 404 as well."""
+    cache = _loaded()
+    before = cache.snapshot_identity()
+    _fetch(cache, failed, NOT_FOUND)
+    assert _decisions(cache) == ["block", "block", "allow"]
+    assert cache.snapshot_identity() == before
+    (said,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert said.startswith(FETCH_GLOBAL + "the one that is loaded stays in force")
+
+
+def test_a_flavors_404_beside_the_global_policy_removes_the_flavors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cache = _loaded()
+    _fetch(cache, _global_doc(entries=[_deny(_MAPS)]), NOT_FOUND)
+    assert _decisions(cache) == ["block", "allow", "allow"]
+    assert cache.snapshot_identity() == {"global_policy_id": "global-id"}
+    assert [r for r in caplog.records if r.levelname == "WARNING"] == []
+
+
+@pytest.mark.parametrize("failsafe", [False, True])
+def test_a_first_fetch_whose_flavor_answers_404(
+    failsafe: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without the global policy none is in force, and
+    ``mcp_block_on_uncertainty`` decides; with it, it applies alone."""
+    cache = MCPPolicyCache(mcp_block_on_uncertainty=failsafe)
+    _fetch(cache, NOT_FOUND, NOT_FOUND)
+    assert not cache.is_populated()
+    assert _decisions(cache) == ["block" if failsafe else "allow"] * 3
+    (said,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert said.startswith(FETCH_GLOBAL + "MCP calls are not checked against it")
+    caplog.clear()
+
+    cache = MCPPolicyCache(mcp_block_on_uncertainty=failsafe)
+    _fetch(cache, _global_doc(entries=[_deny(_MAPS)]), NOT_FOUND)
+    assert cache.is_populated()
+    assert _decisions(cache) == ["block", "allow", "allow"]
+    assert [r for r in caplog.records if r.levelname == "WARNING"] == []
 
 
 # ----- known_servers + lookup_known_name ---------------------------

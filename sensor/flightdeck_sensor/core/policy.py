@@ -11,7 +11,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
-from flightdeck_sensor.core.types import PolicyDecision
+from flightdeck_sensor.core.types import POLICY_FROM_SERVER, PolicyDecision
 
 _DEFAULT_WARN_AT_PCT = 80
 _DEFAULT_DEGRADE_AT_PCT = 90
@@ -86,6 +86,10 @@ class PolicyCache:
         # called for POLICY_UPDATE directives) so a fresh policy can
         # un-stick the forced state if the server retracts the degrade.
         self._forced_degrade = False
+        # The policy that degrade comes from, which the server names; not
+        # always the one fetched.
+        self._degrade_policy_id = POLICY_FROM_SERVER
+        self._degrade_policy_scope = POLICY_FROM_SERVER
         self._lock = threading.Lock()
 
     def check(
@@ -117,8 +121,8 @@ class PolicyCache:
                 return child_degrade or PolicyResult(
                     PolicyDecision.DEGRADE,
                     source="server",
-                    policy_id=self.policy_id,
-                    matched_policy_scope=self.matched_policy_scope,
+                    policy_id=self._degrade_policy_id,
+                    matched_policy_scope=self._degrade_policy_scope,
                     degrade_to=self.degrade_to,
                 )
 
@@ -174,8 +178,15 @@ class PolicyCache:
 
             return PolicyResult(PolicyDecision.ALLOW)
 
-    def set_degrade_model(self, model: str) -> None:
+    def set_degrade_model(
+        self,
+        model: str,
+        policy_id: str = POLICY_FROM_SERVER,
+        scope: str = POLICY_FROM_SERVER,
+    ) -> None:
         """Set the model to degrade to and arm the forced-degrade flag.
+        ``policy_id`` and ``scope`` are the policy's the degrade comes from,
+        for the decisions of the calls it applies to.
 
         Called by ``Session._apply_directive`` when a DEGRADE directive
         arrives from the server. The forced flag makes ``check`` return
@@ -184,6 +195,8 @@ class PolicyCache:
         """
         with self._lock:
             self.degrade_to = model
+            self._degrade_policy_id = policy_id
+            self._degrade_policy_scope = scope
             self._forced_degrade = True
 
     def update(self, policy_dict: dict[str, Any]) -> None:

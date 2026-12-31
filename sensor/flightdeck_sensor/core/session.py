@@ -531,7 +531,7 @@ class Session:
         )
         # MCP Protection Policy cache. Populated at
         # session preflight from GET /v1/mcp-policies/global +
-        # /:flavor; refreshed on policy_update directive arrival.
+        # /:flavor, and kept for the session's lifetime.
         # Empty until populate runs; fail-open per Rule 28 unless
         # the agent opted into the local failsafe via
         # init(mcp_block_on_uncertainty=True).
@@ -2177,12 +2177,9 @@ class Session:
 
         Field names match the worker's ``consumer.EventPayload`` schema
         (``directive_status`` / ``result`` / ``error``) so that
-        ``BuildEventExtra`` can persist them into ``events.payload``.
-        Previously this method emitted ``directive_success`` /
-        ``directive_result`` / ``directive_error``, none of which the
-        worker decoded -- causing the success flag, the handler return
-        value, and any handler error message to be silently dropped at
-        the ingestion boundary.
+        ``BuildEventExtra`` can persist them into ``events.payload``; a
+        field of another name is dropped there without a word. ``error``
+        is a fixed phrase or an exception's class name, never its text.
         """
         payload = self._build_payload(
             EventType.DIRECTIVE_RESULT,
@@ -2274,8 +2271,10 @@ class Session:
             self.send(payload)
         except Exception as exc:
             log_fault(_log, f"run custom directive {name!r}", exc)
+            # The class alone, whatever the capture setting: the handler is
+            # the application's code, and the text can quote its content.
             payload = self._build_directive_result_event(
-                name, success=False, error=str(exc), child=child
+                name, success=False, error=type(exc).__name__, child=child
             )
             self.send(payload)
 
@@ -2633,7 +2632,7 @@ class Session:
             }
             self.send(ack, or_drop=of_child)
             if child is None:
-                self.policy.set_degrade_model(degrade_to)
+                self.policy.set_degrade_model(degrade_to, policy.policy_id, policy.scope)
             else:
                 with self._lock:
                     child.degrade_policy_id = policy.policy_id

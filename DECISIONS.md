@@ -2377,6 +2377,22 @@ debug logging on has not asked for prompts in its log); the text when capture is
 on (capture says what goes to Flightdeck, not to a log file); a list of exception
 classes thought safe (it is wrong the day an SDK adds a message).
 
+## D351 -- The directive_result of a handler that raised names the exception's class, never its text
+
+**Date:** 2026-12-30
+**Decision:** `error` on a `directive_result` is a fixed phrase (such as `handler
+not found` or `timeout`) or, when a custom directive's handler raised, the
+exception's class name. The text is not sent, with capture on either. A handler
+that has something to say about a failure returns it as its `result`.
+**Why:** the handler is the application's code, and its exception can quote a
+prompt, a tool's input or a customer's record. The event is stored inline in
+`events.payload` whatever the capture setting, where content does not belong, and
+nothing there marks this field as content that has to be removed.
+**Rejected alternative:** the text while capture is on (the field would become
+captured content in one mode and not in the other, and capture is about model
+calls, which the handler's author does not think of); cutting the text short (the
+beginning quotes as well as the rest).
+
 ## D352 -- A signal that lands as the main thread enters a blocking call waits for the call; no wakeup fd
 
 **Date:** 2026-12-30

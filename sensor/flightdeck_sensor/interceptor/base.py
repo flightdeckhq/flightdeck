@@ -53,6 +53,7 @@ from flightdeck_sensor.core.exceptions import (
 )
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import (
+    POLICY_FROM_SERVER,
     CallDetails,
     EventType,
     PolicyDecision,
@@ -4284,6 +4285,18 @@ def _warn_unswappable(
     )
 
 
+def _policy_named_by(result: PolicyResult) -> dict[str, str]:
+    """The ``policy_id`` and ``scope`` of a decision block. Ingestion refuses
+    an event where one is empty. A decision of the server's policy can come
+    without them, when the sensor fetched none: at a limit a
+    ``policy_update`` set."""
+    local = result.source == "local"
+    return {
+        "policy_id": result.policy_id or ("local" if local else POLICY_FROM_SERVER),
+        "scope": result.matched_policy_scope or ("local_failsafe" if local else POLICY_FROM_SERVER),
+    }
+
+
 def _pre_call_decision(
     session: Session, result: PolicyResult, decision: PolicyDecision, estimated: int
 ) -> PolicyDecisionSummary | None:
@@ -4294,8 +4307,7 @@ def _pre_call_decision(
     if decision == PolicyDecision.BLOCK:
         block_pct = session.policy.block_at_pct
         return PolicyDecisionSummary(
-            policy_id=result.policy_id or "",
-            scope=result.matched_policy_scope or "",
+            **_policy_named_by(result),
             decision="block",
             reason=(
                 f"Pre-call check: {projected_usage}{session.tokens_used + estimated}/"
@@ -4313,8 +4325,7 @@ def _pre_call_decision(
             warn_threshold_pct = session.policy.warn_at_pct or 0
             warn_token_limit = session.policy.token_limit
         return PolicyDecisionSummary(
-            policy_id=result.policy_id or ("local" if local_warn else ""),
-            scope=result.matched_policy_scope or ("local_failsafe" if local_warn else ""),
+            **_policy_named_by(result),
             decision="warn",
             reason=(
                 f"Pre-call check: {projected_usage}{session.tokens_used + estimated}/"
@@ -4324,8 +4335,7 @@ def _pre_call_decision(
         )
     if decision == PolicyDecision.DEGRADE:
         return PolicyDecisionSummary(
-            policy_id=result.policy_id or "",
-            scope=result.matched_policy_scope or "",
+            **_policy_named_by(result),
             decision="degrade",
             reason=(f"Pre-call check: degrade-to-{degrade_to} applied (per active directive)"),
         )
@@ -4354,8 +4364,7 @@ def _report_block(
     # mechanism> + <relevant context>.
     block_pct = session.policy.block_at_pct
     block_decision = PolicyDecisionSummary(
-        policy_id=result.policy_id or "",
-        scope=result.matched_policy_scope or "",
+        **_policy_named_by(result),
         decision="block",
         reason=(
             f"{usage} {session.tokens_used}/{session.policy.token_limit} "
@@ -4405,10 +4414,8 @@ def _report_warn(
         warn_threshold_pct = session.policy.warn_at_pct or 0
         warn_token_limit = session.policy.token_limit
     # Shared policy_decision block.
-    local_warn = warn_source == "local"
     warn_decision = PolicyDecisionSummary(
-        policy_id=result.policy_id or ("local" if local_warn else ""),
-        scope=result.matched_policy_scope or ("local_failsafe" if local_warn else ""),
+        **_policy_named_by(result),
         decision="warn",
         reason=(
             f"{usage} {session.tokens_used}/{warn_token_limit} "
@@ -4632,10 +4639,8 @@ def _post_call(
         if post_result.decision in (PolicyDecision.WARN, PolicyDecision.BLOCK):
             decision_str = "warn" if post_result.decision == PolicyDecision.WARN else "block"
             post_source = post_result.source or "server"
-            local = post_source == "local"
             post_decision = PolicyDecisionSummary(
-                policy_id=post_result.policy_id or ("local" if local else ""),
-                scope=post_result.matched_policy_scope or ("local_failsafe" if local else ""),
+                **_policy_named_by(post_result),
                 decision=decision_str,
                 reason=(
                     f"Post-call cumulative usage crossed {decision_str} "

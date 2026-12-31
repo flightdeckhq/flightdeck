@@ -3735,7 +3735,8 @@ returned, POST the full schema to `{api_url}/v1/directives/register`.
 `DirectivePayloadSchema`, looks up the handler in `_directive_registry`,
 verifies fingerprint match, runs the handler with a 5-second timeout via
 `_run_handler_with_timeout`, and enqueues a `directive_result` event with
-`directive_status` (`"success"` or `"error"`), `result`, and `error`.
+`directive_status` (`"success"` or `"error"`), `result`, and `error` (for a
+handler that raised, the exception's class name).
 Never raises — always fails open.
 For a directive addressed to a child session the handler runs once, its
 context names the child and the child's tokens and model, and the result
@@ -3801,8 +3802,9 @@ report leaves the call's tokens counted, and the next call's policy
 check sees them.
 
 `PolicyCache._forced_degrade` is a boolean flag that arms a forced DEGRADE
-decision in `check`. Set by `set_degrade_model(model)` when the sensor
-receives a DEGRADE directive from the server. Cleared by
+decision in `check`. Set by `set_degrade_model(model, policy_id, scope)`
+when the sensor receives a DEGRADE directive from the server; the decision
+then names the policy the `policy_degrade` event named. Cleared by
 `update(policy_dict)` (called for `POLICY_UPDATE` directives) so a fresh
 policy can un-stick the forced state if the server retracts the degrade.
 
@@ -14929,9 +14931,11 @@ Required fields on every policy event:
 - `policy_id` — UUID of the policy row, `"local"` for sensor-side
   init(limit=...) thresholds and for the block that
   `init(mcp_block_on_uncertainty=True)` makes when no MCP policy could
-  be fetched, or `"server"` when a warn / degrade directive arrives for
-  a policy the sensor never fetched (one created after the session
-  started, or one scoped to a child session).
+  be fetched, or `"server"` for a policy of the server's that the sensor
+  never fetched (one created after the session started, or one scoped to
+  a child session): on the event of the warn / degrade directive that
+  comes from it, on every later call the degrade applies to, and on a warn
+  or block at a limit a `policy_update` set where none was fetched.
 - `scope` — `"org"` / `"flavor:<v>"` / `"session:<v>"` /
   `"global"` / `"local_failsafe"` / `"fail_open"` / `"server"` (the
   same unfetched-policy case as `policy_id="server"`).
@@ -15114,7 +15118,14 @@ Sensor's acknowledgement / execution response. Fields:
   `custom`, etc.).
 - `result`: handler return value (custom directives) or action-specific
   dict (`from_model` / `to_model` for degrade, `reason` for shutdown).
-- `error`: plain string when `directive_status="error"`. (Distinct from
+- `error`: plain string when `directive_status="error"`: a fixed phrase
+  (such as `handler not found` or `timeout`), or, when a custom
+  directive's handler raised, the exception's class name. Never the
+  exception's text, whatever the capture setting: the handler is the
+  application's code, and its exception can quote anything it was
+  working on. A handler that has something to say about a failure
+  returns it: `result` is stored with the event as it is (the
+  dashboard's event row shows `error`, not `result`). (Distinct from
   the structured `LLM_ERROR` payload.)
 - `duration_ms`: handler execution time.
 
@@ -15823,9 +15834,10 @@ inserts without an `event_content` row, after the capture gate, to set
   `session_signal`), from the same list. On other signals the same key
   names are metadata: `config_changed` has the settings file's path in
   `file_path`.
-- Everything else keeps its bytes. `result` and `error` of a
-  `directive_result` are a custom directive's return value, not captured
-  content, and `mime_type` names a type.
+- Everything else keeps its bytes. The `result` of a `directive_result` is
+  a custom directive's return value and its `error` a fixed phrase or an
+  exception's class name, neither of them captured content, and
+  `mime_type` names a type.
 
 **A new field.** A client field that can hold captured content and is
 stored in `events.payload` is added to `RemoveInlineContent`, and to its
@@ -16414,22 +16426,29 @@ preserved in the audit log.
 
 ### Fetch and cache lifecycle
 
-**Sensor (Python).** The control-plane client fetches the active
-policy at `init` synchronously, alongside the existing token policy
-preflight. Result is cached on the `Session` object for the session's
-lifetime. A `policy_update` directive received in a response envelope
-refreshes the cache in place; the new policy applies at the next
-`session_start` (in-flight sessions keep the policy that was active at
-their start). Fail-open: if the control plane is unreachable AND
-`FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with no
-MCP enforcement, unless it was started with
-`init(mcp_block_on_uncertainty=True)`. A flavor's `block_on_uncertainty`
-cannot apply there, because it is part of the policy that was not
-fetched. With the init argument every MCP server is blocked until a
-policy is fetched, and each block is a `policy_mcp_block` event with
-`policy_id="local"`, `scope="local_failsafe"` and
-`decision_path="mode_default"`, which lands when ingestion can be
-reached (the API can be down on its own in the split deployment).
+**Sensor (Python).** The control-plane client fetches the active policy
+at `init` synchronously, alongside the existing token policy preflight.
+Result is cached on the `Session` object for the session's lifetime:
+nothing fetches it again while the session runs (a `policy_update`
+directive carries token-budget thresholds only), so a change applies to
+the sessions that start after it. A fetch that fails (the control plane
+cannot be reached, answers with an error, or with something that is no
+policy) never takes away a policy that is loaded: each scope, global
+and flavor, keeps the one it has until a fetch succeeds. The global
+policy always exists, so a 404 for it is a failed fetch too. A 404 for
+a flavor says that the flavor has no policy of its own, but only when
+the global one was fetched in the same go: a wrong address or a proxy
+answers both with a 404. Fail-open: if the control plane is unreachable
+AND `FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with
+no MCP enforcement, unless it was started with
+`init(mcp_block_on_uncertainty=True)`. A flavor's
+`block_on_uncertainty` cannot apply there, because it is part of the
+policy that was not fetched. With the init argument every MCP server is
+blocked until a policy is fetched, and each block is a
+`policy_mcp_block` event with `policy_id="local"`,
+`scope="local_failsafe"` and `decision_path="mode_default"`, which
+lands when ingestion can be reached (the API can be down on its own in
+the split deployment).
 
 **Plugin (Claude Code).** In a project that declares MCP servers, every
 `SessionStart` hook fetches the global policy and that of the active flavor

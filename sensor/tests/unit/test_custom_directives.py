@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from unittest.mock import MagicMock
+
+import pytest
 
 from flightdeck_sensor import (
     Parameter,
@@ -31,6 +34,7 @@ def _make_session(
     server: str = "http://localhost:9999",
     token: str = "tok",
     quiet: bool = True,
+    capture_prompts: bool = False,
 ) -> tuple[Session, MagicMock]:
     """Create a Session with a mocked ControlPlaneClient."""
     config = SensorConfig(
@@ -39,6 +43,7 @@ def _make_session(
         agent_flavor="test",
         agent_type="production",
         quiet=quiet,
+        capture_prompts=capture_prompts,
     )
     client = MagicMock(spec=ControlPlaneClient)
     client.post_event.return_value = (None, False)
@@ -384,9 +389,12 @@ def test_execute_custom_directive_fingerprint_mismatch() -> None:
         _directive_registry.pop(name, None)
 
 
-def test_execute_custom_directive_handler_raises() -> None:
-    """Handler exception enqueues a failure result, does not raise."""
-    session, _ = _make_session()
+@pytest.mark.parametrize("capture", [False, True], ids=["capture off", "capture on"])
+def test_execute_custom_directive_handler_raises(capture: bool) -> None:
+    """Handler exception enqueues a failure result, does not raise. The
+    result names the exception's class: its text can quote anything the
+    application's own code was working on."""
+    session, _ = _make_session(capture_prompts=capture)
     eq = MagicMock()
     session.event_queue = eq
 
@@ -416,7 +424,8 @@ def test_execute_custom_directive_handler_raises() -> None:
         eq.enqueue.assert_called_once()
         payload = eq.enqueue.call_args[0][0]
         assert payload["directive_status"] == "error"
-        assert "handler exploded" in payload["error"]
+        assert payload["error"] == "ValueError"
+        assert "handler exploded" not in json.dumps(payload)
     finally:
         _directive_registry.pop(name, None)
 

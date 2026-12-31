@@ -209,7 +209,8 @@ class PolicyDecisionSummary:
       ``"session:<id>"`` / ``"global"`` / ``"local_failsafe"`` (the
       last for the sensor's own ``init(limit=...)`` threshold and
       ``init(mcp_block_on_uncertainty=True)`` block, whose
-      ``policy_id`` is ``"local"``).
+      ``policy_id`` is ``"local"``). Both are ``"server"`` for a policy
+      of the server's that the sensor never fetched.
     - ``decision`` — the action taken: ``"warn"`` / ``"degrade"`` /
       ``"block"`` / ``"allow"`` / ``"deny"``. Distinct from the
       event_type (which encodes warn-vs-block at the type level)

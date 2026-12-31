@@ -58,8 +58,9 @@ query API answers 400 for an id that is not a UUID in the form with hyphens.
     They now apply to every server that reports the name, so if you run
     another server under the same name that agents may use, replace the
     entry with one for the URL or command of the server you mean, once all
-    agents are updated. A flavor's allow entry for the name stays its
-    exception to a global deny entry for the same name.
+    agents are updated and show it under that address. A flavor's allow
+    entry for the name stays its exception to a global deny entry for the
+    same name.
   - *Allow entries no longer let a server past an allowlist* when its URL or
     command is known, nor past a deny entry for that URL or command. In
     allowlist mode add an allow entry for the server's URL
@@ -68,11 +69,14 @@ query API answers 400 for an id that is not a UUID in the form with hyphens.
     the update, with a `policy_mcp_block` event that shows the URL or
     command to allow. In allowlist mode the same goes for a deny entry set
     to warn: add one, also set to warn, for the URL or command.
-  - *Afterwards,* when all agents run the new sensor, remove the allow
-    entries for names, except those of servers in the agent's own process,
-    and replace deny entries for names by the URL or command: a server can
-    change the name it reports. Replace a global deny entry for a name
-    before you remove a flavor's allow entry for it.
+  - *Afterwards,* when all agents run the new sensor and the server appears
+    under its URL or command in their sessions, remove an allow entry for
+    its name, and replace a deny entry for its name by one for the URL or
+    command: a server can change the name it reports. Replace a global deny
+    entry for such a server's name before you remove a flavor's allow entry
+    for it. Keep an entry for a name whose server still appears as
+    `named://unidentified/<name>`: one in the agent's own process, or one on
+    a connection the sensor cannot recognise (sensor/README.md lists them).
 - **Update each part you use.** The sensor's fixes come with `pip install -U
   flightdeck-sensor`, and the plugin's with `claude plugin update
   flightdeck@flightdeck-plugins` and a restart of Claude Code (marketplace
@@ -143,9 +147,9 @@ query API answers 400 for an id that is not a UUID in the form with hyphens.
   server in the agent's own process), and from v0.12.0 the API gives its
   `server_url` as `named://unidentified/<name>`. After the upgrade such a
   server appears under its URL or command, and your entries for that start
-  to apply. An entry you wrote for `named://unidentified/<name>` keeps
-  blocking or warning, now for every server that reports the name, and no
-  longer allows a server whose URL or command is known: see the upgrade
+  to apply. A deny entry you wrote for `named://unidentified/<name>` keeps
+  applying, now to every server that reports the name; an allow entry for it
+  no longer allows a server whose URL or command is known: see the upgrade
   notes. The second gap left no trace in the events.
 - **The credentials a request gives to the tools its provider runs are no
   longer stored with that request.** With `capture_prompts` on, the sensor

@@ -16512,14 +16512,19 @@ interceptor can read has no address there and is not gated.
 depends on how the application connects to it, and an operator who denies a
 name does not see that. So a deny entry for `named://unidentified/<name>`
 applies in the sensor to every MCP session whose server reports that name, also
-to one it knows by a URL or a command. There the sensor decides twice, by the
-address (see Per-server resolution, the mode default included) and by the deny
-entries for the name (the flavor's, or else the global ones), and takes the
-stricter: a block over a warning over an allow, and of two equal ones the
-address's. It is one decision and one event, which shows the server's URL or
-command and names the entry that decided. An allow entry for a name counts for
-nothing when the address is known, not in allowlist mode and not as a flavor's
-exception to a global deny entry: a server chooses the name it reports.
+to one it knows by a URL or a command. There the sensor decides twice: by the
+address (see Per-server resolution, the mode default included), and by the name,
+whose entries are resolved like those of any address, so when the flavor has one
+the global ones are not consulted. The decision by name counts only when it comes
+from a deny entry. The stricter of the two holds: a block over a warning over an
+allow, and of two equal ones the address's. It is one decision and one event,
+which shows the server's URL or command and names the entry that decided.
+
+An allow entry for the name gives no decision there, nor does the lack of an
+entry, and the address decides alone. So such an allow entry does not let a
+server past an allowlist or past a deny entry for its URL, for a server chooses
+the name it reports. A flavor's still is its exception to a global deny entry for
+the same name.
 
 The name is the one of the handshake, its whitespace collapsed and its case
 kept. A server that reports none, or has not answered the handshake yet, is
@@ -16615,8 +16620,8 @@ of the mode default and every deny entry for a URL, of either scope (see
 Identity model); of equally strict ones the flavor's entry decides, then the
 global one.
 
-In the sensor a deny entry for the name a server reports can make the result
-stricter, and nothing can make it less strict (see Entries for a reported name).
+In the sensor the entries for the name a server reports can make the result
+stricter, never less strict (see Entries for a reported name).
 
 Worked example. Global is `allowlist` mode with entries
 `[https://maps.example.com, https://search.example.com]`. Flavor

@@ -861,7 +861,28 @@ BOTH = {
         ("block", "name"), name="block", flavor_url="allow"
     ),
     "a flavor's allowed name, blocked name": Both(
-        ("block", "name"), name="block", flavor_name="allow"
+        ("allow", None), name="block", flavor_name="allow"
+    ),
+    "a flavor's allowed name, name with a warning": Both(
+        ("allow", None), name="warn", flavor_name="allow"
+    ),
+    "allowlist, a flavor's allowed name, blocked name": Both(
+        ("block", None), "allowlist", name="block", flavor_name="allow"
+    ),
+    "allowlist, a flavor's allowed name, blocked name, allowed URL": Both(
+        ("allow", None), "allowlist", url="allow", name="block", flavor_name="allow"
+    ),
+    "a flavor's allowed name, blocked URL": Both(
+        ("block", "url"), url="block", flavor_name="allow"
+    ),
+    "a flavor's blocked name, allowed name": Both(
+        ("block", "flavor-name"), name="allow", flavor_name="block"
+    ),
+    "a flavor's blocked name, allowed URL": Both(
+        ("block", "flavor-name"), url="allow", flavor_name="block"
+    ),
+    "allowlist, a flavor's blocked name, allowed URL": Both(
+        ("block", "flavor-name"), "allowlist", url="allow", flavor_name="block"
     ),
     "a flavor's warning for a blocked name": Both(
         ("warn", "flavor-name"), name="block", flavor_name="warn"

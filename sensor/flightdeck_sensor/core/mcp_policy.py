@@ -331,9 +331,10 @@ class MCPPolicyCache:
         the key it has in a configuration. A deny entry for that name,
         ``named://unidentified/<name>``, then applies whatever the address is:
         whether the sensor knows one depends on how the application connects.
-        It can only make the decision stricter. An allow entry for the name
-        applies to a server that has no other address, since any server can
-        report any name.
+        The name's entries are resolved like an address's, the flavor's before
+        the global policy's, and can only make the decision stricter: an allow
+        entry for the name allows nothing but a server that has no other
+        address, since any server can report any name.
 
         Returns the canonical decision the emit path acts on directly —
         the sensor enforces as configured, with no soft-launch override.
@@ -353,14 +354,12 @@ class MCPPolicyCache:
                 entry.server_url, os.environ if env is None else env
             )
 
-        def denies_the_name(entry: _PolicyEntry) -> bool:
-            return entry.entry_kind != "allow" and name in entry.addresses
-
         with self._lock:
             found = self._entry_decisions(applies, fp)
             found.append(self._mode_default_decision(fp))
-            by_name = self._entry_decisions(denies_the_name, fp) if name is not None else []
+            by_name = self._entry_decisions(lambda entry: name in entry.addresses, fp)
         decision = found[0] if address is not None else replace(_strictest(found), unreadable=True)
+        # An allow is never the stricter one: an allow by name leaves the decision as it is.
         return _strictest([decision, *by_name[:1]])
 
     def _entry_decisions(

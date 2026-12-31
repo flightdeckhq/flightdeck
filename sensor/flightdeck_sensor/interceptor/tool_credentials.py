@@ -36,10 +36,10 @@ import json
 import logging
 import numbers
 import re
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias
-from urllib.parse import quote, unquote
+from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.faults import log_fault
@@ -47,7 +47,7 @@ from flightdeck_sensor.core.tool_capture import REDACTED
 from flightdeck_sensor.interceptor.mcp_identity import shown_form
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
 _log = logging.getLogger("flightdeck_sensor.interceptor.tool_credentials")
 
@@ -218,17 +218,25 @@ def without_tool_credentials(
     form that may be stored, also where the text of an error quotes them.
     Everything else is as it was, in the same order. ``arguments`` are the
     call's own, in each state they were in, which can give more than the
-    content holds."""
+    content holds.
+
+    What is found is remembered. A fault on the way raises, and the content is
+    not to be sent then: it can quote what was not found. An argument of a shape
+    that is not looked into is none (see :class:`NotLookedIntoError`)."""
     stored = dict(content)
     replaced: dict[str, str] = {}
     for part, fields in (("tools", _TOOL), ("input", _ITEM), ("response", _RESPONSE)):
         stored[part] = _replaced(content[part], fields, replaced)
-    _remember(replaced)
     for state in arguments:
-        if not isinstance(state, Credentials):
-            # Remembered too: what is given beside the content, which is where
-            # Anthropic's own servers and an ``extra_body`` are.
-            credentials_to_keep({name: state[name] for name in state if name not in content})
+        with contextlib.suppress(NotLookedIntoError):
+            if isinstance(state, Credentials):
+                replaced |= state.known()
+            else:
+                # Given beside the content, which is where Anthropic's own
+                # servers and an ``extra_body`` are.
+                beside = {name: state[name] for name in state if name not in content}
+                _collect_given(beside, replaced)
+    _remember(replaced)
     failed = [holder for holder in _that_can_fail(stored) if any(map(holder.get, _ERRORS))]
     if failed:
         try:
@@ -301,8 +309,7 @@ def _with_fields_replaced(
             copy[key] = _replaced(item, field, replaced, name)
         elif field is not None:
             copy[key] = field(item, name)
-            # One of a shape that is not looked into is not remembered.
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(NotLookedIntoError):
                 _note_all(item, copy[key], replaced)
     return copy
 
@@ -398,6 +405,9 @@ class Credentials:
             }
         if isinstance(value, (list, tuple)):
             return [self.taken_out_of_all(item) for item in value]
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            # A key of digits alone, which a tool gave back as a number.
+            return self.known().get(str(value), value)
         return value
 
 
@@ -418,33 +428,44 @@ class NotLookedIntoError(ValueError):
     into. Its class name is all that is logged of it."""
 
 
-def credentials_given(*states: dict[str, Any] | Credentials) -> Credentials:
+def credentials_given(
+    *states: dict[str, Any] | Credentials, remembered: bool = True
+) -> Credentials:
     """The credentials a call's arguments give hosted tools, in any of the
     ``states`` the arguments were in, one of which can be what was found before.
 
     Whatever shape the caller gave, either what is in it is found or this
     raises, and a text that could quote it is not stored. So nothing on the
     way to a credential is passed over because it is not known: see
-    :func:`_look_into`. What is found is remembered, also when it raises."""
+    :func:`_look_into`. What is found is remembered, also when it raises, unless
+    ``remembered`` is false: no session captures content yet."""
     stored: dict[str, str] = {}
     try:
         for arguments in states:
             if isinstance(arguments, Credentials):
                 stored |= arguments.known()
-                continue
-            given = {name: value for name, value in arguments.items() if can_be_quoted(name)}
-            _collect(given, _ARGUMENTS, "", stored)
+            else:
+                _collect_given(arguments, stored)
     finally:
-        _remember(stored)
+        if remembered:
+            _remember(stored)
     return Credentials(stored)
 
 
-def credentials_to_keep(*states: dict[str, Any] | Credentials) -> Credentials:
+def _collect_given(arguments: dict[str, Any], stored: dict[str, str]) -> None:
+    given = {name: value for name, value in arguments.items() if can_be_quoted(name)}
+    _collect(given, _ARGUMENTS, "", stored)
+
+
+def credentials_to_keep(
+    *states: dict[str, Any] | Credentials, remembered: bool = True
+) -> Credentials:
     """What :func:`credentials_given` finds now, for a text that comes later,
-    when the arguments can be gone or changed; not known where it raises."""
+    when the arguments can be gone or changed; not known for an argument of a
+    shape that is not looked into."""
     try:
-        return credentials_given(*states)
-    except Exception:
+        return credentials_given(*states, remembered=remembered)
+    except NotLookedIntoError:
         return Credentials(None)
 
 
@@ -453,23 +474,29 @@ def credentials_to_keep(*states: dict[str, Any] | Credentials) -> Credentials:
 _HTTP_HEADERS = frozenset({"accept", "accept-encoding", "connection", "content-type", "user-agent"})
 
 
-def given_to_connect(url: str, *headers: Any) -> Credentials:
-    """What a connection to an MCP server is given: the server's ``url`` and maps
-    of ``headers``. Found and remembered as what a call gives a hosted tool."""
-    try:
-        kept = [
-            {name: value for name, value in dict(each).items() if _spoken(name)}
-            if isinstance(each, Mapping)
-            else each
-            for each in headers
-        ]
-    except Exception:
-        kept = []
-    return credentials_to_keep({"mcp_servers": [{"url": url, "headers": kept}]})
+def given_to_connect(
+    urls: Iterable[str], headers: Iterable[Any] = (), values: Iterable[Any] = ()
+) -> Credentials:
+    """Remember what a connection to an MCP server is given, as what a call gives
+    a hosted tool: the server's address as each of ``urls``, the values of
+    ``headers`` (each a map or pairs, as an HTTP client takes them) and other
+    ``values``. Raises when one cannot be read: what the server says can quote it
+    then, and is not to be sent."""
+    given = [value for each in headers for value in _values_of(each)]
+    servers = [*({"url": url} for url in urls), {"headers": [*given, *values]}]
+    return credentials_given({"mcp_servers": servers})
 
 
-def _spoken(header: Any) -> bool:
-    return str(header).lower() not in _HTTP_HEADERS
+def _values_of(headers: Any) -> Iterator[Any]:
+    """The values of ``headers`` but those of :data:`_HTTP_HEADERS`. httpx's own
+    can have a name more than once, and joins the values elsewhere."""
+    if type(headers) is dict:
+        headers = dict_copy(headers)
+    pairs = getattr(headers, "multi_items", None) or getattr(headers, "items", None)
+    for name, value in headers if pairs is None else pairs():
+        name = name.decode() if isinstance(name, bytes) else str(name)
+        if name.lower() not in _HTTP_HEADERS:
+            yield value
 
 
 def can_be_quoted(argument: str) -> bool:
@@ -500,12 +527,18 @@ def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> N
                 _note_all(item, field(item, name), stored)
     elif isinstance(inside, list):
         for item in inside:
-            _collect(item, fields, name, stored)
+            # Most of a conversation, which can be long, lists no tools.
+            if not (fields is _ITEM and type(item) is dict and _lists_none(item)):
+                _collect(item, fields, name, stored)
     elif isinstance(inside, str) and not any(fields is each for each in _CAN_BE_TEXT):
         # A text where a tool or its settings belong: a URL alone is one.
         if inside.lstrip()[:1] in ("{", "["):
             raise NotLookedIntoError("JSON given as text")
-        _note(inside, REDACTED, stored)
+        _note(inside, _address(inside, name) if "://" in inside else REDACTED, stored)
+
+
+def _lists_none(item: dict[Any, Any]) -> bool:
+    return not any(_bare(key) in _ITEM for key in dict_copy(item))
 
 
 def _collect_listed(value: Any, name: str, stored: dict[str, str]) -> None:
@@ -579,6 +612,9 @@ def _note_all(value: Any, kept: Any, stored: dict[str, str]) -> None:
 def _note(text: str, kept: Any, stored: dict[str, str]) -> None:
     if text == kept:
         return
+    if kept != REDACTED and _WEB_ADDRESS_RE.match(text) and not any(_in_address(text)):
+        # Its shown form can be written another way, but hides nothing.
+        return
     for quoted, in_its_place in _as_quoted(text, kept):
         if len(quoted) >= _SHORTEST_QUOTED:
             stored.setdefault(quoted, in_its_place)
@@ -589,57 +625,98 @@ def _as_quoted(text: str, kept: str) -> Iterator[tuple[str, str]]:
     is stored in its place."""
     for form in _forms(text):
         yield form, kept
-    for part in _secret_parts(text):
-        for form in (*_forms(part), *_forms(unquote(part))):
+    # And what a server read there, a ``+`` as itself or as a space.
+    parts = {each for part in _secret_parts(text) for each in (part, unquote(part))}
+    for part in parts | {unquote_plus(each) for each in parts}:
+        for form in _forms(part):
             yield form, REDACTED
+
+
+_WEB_ADDRESS_RE = re.compile(r"\s*(?:https?|wss?)://", re.IGNORECASE)
+# What no one escapes anywhere: most tokens hold nothing else.
+_PLAIN_RE = re.compile(r"[\w.~-]*", re.ASCII)
+_ESCAPE_RE = re.compile("%[0-9A-F]{2}")
+# What is left as it is, beside letters, digits and ``-._~``, by who escapes a
+# value for a URL: Python's ``quote`` with nothing left and as it is called most,
+# and httpx, whose errors name the whole URL, for a user-info, a query and a
+# fragment.
+_LEFT_IN_URLS = (
+    "",
+    "/",
+    "!$%&'()*+,:",
+    "!$%&'()*+,/:;=?@[\\]^`{|}",
+    "!#$%&'()*+,/:;=?@[\\]^{|}",
+)
 
 
 def _forms(text: str) -> Iterator[str]:
     """``text`` as an error can write it: as it is, and as JSON, Python (the
     SDKs show an answer as a dict) and a URL escape it."""
-    for form in (text, json.dumps(text)[1:-1]):
+    yield text
+    if _PLAIN_RE.fullmatch(text):
+        return
+    for form in (text, _in_json(text)):
         yield form
         yield form.replace("\\", "\\\\").replace("'", "\\'")
-    yield quote(text, safe="")
-    yield quote(text)
+    escaped = {quote(text, safe=left) for left in _LEFT_IN_URLS} | {quote_plus(text)}
+    # A URL can hold another one's part, escaped once more.
+    escaped.add(quote(quote(text, safe=""), safe=""))
+    yield from escaped
+    for form in escaped:
+        yield _ESCAPE_RE.sub(lambda escape: escape[0].lower(), form)
+
+
+def _in_address(url: str) -> tuple[str, str]:
+    """The user-info of ``url``, and its query with the fragment."""
+    _, _, rest = url.partition("://")
+    address = re.split("[?#]", rest, maxsplit=1)[0]
+    return address.partition("/")[0].rpartition("@")[0], rest[len(address) + 1 :]
 
 
 def _secret_parts(text: str) -> Iterator[str]:
-    """What is secret in ``text`` alone, without the rest of it: the token
-    after a ``Bearer``; of a URL its user-info, both halves of that (a token
-    is often the user name), the two as HTTP sends them, and its query and
-    fragment, whole and by setting."""
-    yield text.partition(" ")[2]
-    _, _, rest = text.partition("://")
-    address = re.split("[?#]", rest, maxsplit=1)[0]
-    user_info = address.partition("/")[0].rpartition("@")[0]
+    """What is secret in ``text`` alone, without the rest of it. Of a URL its
+    user-info, both halves of that (a token is often the user name), the two as
+    HTTP sends them, and its query and fragment, whole and by setting. Of
+    another text the token after a ``Bearer``, what a ``Basic`` one says, and
+    each value where there are several: a cookie, ``Token token="..."``."""
+    user_info, settings = _in_address(text)
     user, _, password = user_info.partition(":")
     yield from (user_info, user, password)
     if user_info:
         yield b64encode(f"{unquote(user)}:{unquote(password)}".encode()).decode()
-    settings = rest[len(address) + 1 :]
     yield settings
-    for setting in re.split("[&;#?]", settings):
+    # Some servers read ``;`` as ``&``; a key can hold one, and a ``?``.
+    for setting in {*re.split("[&;#?]", settings), *re.split("[&#]", settings)}:
         value = setting.partition("=")[2]
         # A key can stand there without a name, and end in ``=`` itself.
         yield value if value.strip("=") else setting
+    scheme, _, token = text.partition(" ")
+    yield token
+    if not _WEB_ADDRESS_RE.match(text):
+        for setting in re.split("[;,]", text):
+            yield setting.partition("=")[2].strip(' "')
+        if scheme.lower() == "basic":
+            with contextlib.suppress(ValueError):  # it is no such token
+                user, _, password = b64decode(token, validate=True).decode().partition(":")
+                yield from (user, password)
 
 
 # ----- the credentials of earlier calls -----------------------------------------
 
-# How many calls' credentials are remembered at least; calls that gave the same
-# count once, and what an event quotes counts as given again. An application
-# whose servers are always the same holds a few for as long as it runs. This is
-# for one that hands on a token of each of its users: 256 conversations with
-# different tokens can take turns before one is forgotten. Up to twice as many
-# are held, about 1 MB, and each event is searched for every one, where it is
-# sent: 0.1 ms for one token in the largest event, 6 ms for 512 in one of 75 KB.
-_CALLS_REMEMBERED = 256
+# How many sets of credentials are remembered at least. A call gives one, and so
+# does a connection; the same ones count once, and what an event quotes counts as
+# given again. An application whose servers are always the same holds a few for as
+# long as it runs. This is for one that hands on a token of each of its users: 256
+# conversations with different tokens can take turns before one is forgotten. Up to
+# twice as many are held, 6 MB when each is of a server with six values that a URL
+# escapes, and each event is searched for every one, where it is sent: 0.1 ms for one
+# token in an event of 600 KB, 45 ms for 512, 0.8 s for 512 such servers.
+_SETS_REMEMBERED = 256
 
 
 class _Generation:
-    """The credentials of the latest calls that gave any, by their texts, and
-    those of the generation ``before``. ``following`` holds the one that takes
+    """The latest sets of credentials given, by their texts, and those of the
+    generation ``before``. ``following`` holds the one that takes
     its place when it is full, put there by whichever thread is first; from any
     generation it leads to the newest."""
 
@@ -668,13 +745,32 @@ class _Earlier(Credentials):
     def quoted_in(self, body: bytes) -> bool:
         """Whether a text in ``body``, which is JSON, holds one."""
         if self._looked_for is None:
-            # Without those that hold another: a header holds its token.
-            shortest: list[str] = []
-            for text in sorted(self.known(), key=len):
-                if not any(each in text for each in shortest):
-                    shortest.append(text)
-            self._looked_for = tuple(json.dumps(text)[1:-1].encode() for text in shortest)
-        return any(text in body for text in self._looked_for)
+            runs = _shortest({_run_in(text) for text in _shortest(self.known())})
+            self._looked_for = tuple(run.encode() for run in runs)
+        if not any(run in body for run in self._looked_for):
+            return False
+        return any(_in_json(text).encode() in body for text in _shortest(self.known()))
+
+
+def _in_json(text: str) -> str:
+    return json.dumps(text)[1:-1]
+
+
+def _shortest(texts: Collection[str]) -> list[str]:
+    """``texts`` without those that hold another: a header holds its token."""
+    shortest: list[str] = []
+    for text in sorted(texts, key=len):
+        if not any(each in text for each in shortest):
+            shortest.append(text)
+    return shortest
+
+
+def _run_in(text: str) -> str:
+    """The longest run of letters and digits in ``text``, which is the same however
+    the rest of it is escaped, so that a value is looked for once; ``text`` as JSON
+    writes it when that is too short to say much."""
+    run = max(re.findall("[A-Za-z0-9]+", text), key=len, default="")
+    return run if len(run) >= _SHORTEST_QUOTED else _in_json(text)
 
 
 _latest = _Generation({})
@@ -700,7 +796,7 @@ def _remember(stored: dict[str, str]) -> None:
     # Until it is found there: others can have filled this generation and the
     # next while the thread was held up.
     while texts and texts not in (newest := _newest()).given:
-        if len(newest.given) >= _CALLS_REMEMBERED:
+        if len(newest.given) >= _SETS_REMEMBERED:
             newest = _latest = newest.following.setdefault("", _Generation(newest.given))
         newest.given[texts] = _Earlier(dict(stored))
 
@@ -735,6 +831,9 @@ _NOT_SEARCHED = frozenset(
 )
 # The texts in an event's ``error``, beside codes and class names.
 _ERROR_TEXTS = frozenset({"error_message", "message", "data"})
+# The field of an event that holds the addresses of an MCP server's resources, by
+# the event's type: the server can put the key it was connected with into them.
+_ADDRESSES = {"mcp_resource_list": "item_names", "mcp_resource_read": "resource_uri"}
 # The fields of an event that hold what was captured, and which keys of each do.
 _CAPTURED: dict[str, Callable[[str], bool]] = {
     "content": lambda key: key not in _NOT_SEARCHED,
@@ -755,7 +854,11 @@ def without_earlier_credentials(event: dict[str, Any], body: bytes) -> dict[str,
 
 def with_nothing_captured(event: dict[str, Any]) -> dict[str, Any]:
     """``event`` with every captured text replaced."""
-    return _with_captured(event, _hidden)
+
+    def hidden(value: Any) -> Any:
+        return [REDACTED for _ in value] if isinstance(value, list) else _hidden(value)
+
+    return _with_captured(event, hidden)
 
 
 def _with_captured(event: dict[str, Any], change: Callable[[Any], Any]) -> dict[str, Any]:
@@ -769,4 +872,10 @@ def _with_captured(event: dict[str, Any], change: Callable[[Any], Any]) -> dict[
             }
         elif value is not None:
             changed[name] = change(value)
+    addresses = _ADDRESSES.get(event.get("event_type", ""))
+    if event.get("originating_call_context") == "read_resource":
+        # A policy event names the resource where it names a tool otherwise.
+        addresses = "tool_name"
+    if addresses is not None and changed.get(addresses) is not None:
+        changed[addresses] = change(changed[addresses])
     return changed

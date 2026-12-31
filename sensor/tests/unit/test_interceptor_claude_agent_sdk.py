@@ -1822,8 +1822,8 @@ def test_what_a_run_gives_is_remembered_for_as_long_as_it_lasts(play: Any) -> No
     sdk, run = play
 
     async def others(_options: Any) -> None:
-        for at in range(3 * tool_credentials._CALLS_REMEMBERED):
-            tool_credentials.given_to_connect(f"https://h/mcp?key=another-{at:05d}")
+        for at in range(3 * tool_credentials._SETS_REMEMBERED):
+            tool_credentials.given_to_connect([f"https://h/mcp?key=another-{at:05d}"])
 
     queue = run(
         others,
@@ -1841,6 +1841,24 @@ def test_servers_the_sensor_cannot_read_leave_the_run_as_it_is(play: Any, server
     sdk, run = play
     queue = run(_turn_result(sdk), options=sdk.ClaudeAgentOptions(mcp_servers=servers))
     assert queue.events[-1]["event_type"] == "session_end"
+
+
+def test_a_run_whose_servers_credentials_cannot_be_noted_is_reported_without_its_content(
+    play: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """What the server says could quote them, and nothing would find it."""
+
+    def broken(text: str, *_: Any) -> Any:
+        raise ValueError(text)
+
+    monkeypatch.setattr(tool_credentials, "_as_quoted", broken)
+    events = _run_against_a_server_that_quotes(play, capture_prompts=True)
+    sent = json.dumps(events)
+    assert [name for name, value in SERVER_SECRETS.items() if value in sent + caplog.text] == []
+    assert "cannot reach" not in sent
+    assert len([e for e in events if e["event_type"] == "mcp_tool_call"]) == 2
+    assert {e["capture_prompts"] for e in events if "capture_prompts" in e} == {False}
+    assert "the run is reported without its content (ValueError at " in caplog.text
 
 
 def test_only_a_call_the_interrupt_cut_off_is_interrupted(play: Any) -> None:

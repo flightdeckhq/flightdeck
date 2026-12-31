@@ -15,12 +15,15 @@ looks through the bodies that server received.
 from __future__ import annotations
 
 import asyncio
+import collections
 import copy
 import json
 import logging
+import string
 import threading
 import types
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, quote_plus
 
 import httpx
 import pytest
@@ -345,6 +348,74 @@ def test_anthropics_own_servers_of_a_call_that_succeeded(
     assert f"no such token: {REDACTED}" in control_plane.text()
 
 
+def _opened_with_openai(providers: Providers) -> Any:  # noqa: F811
+    return credentials._openai(providers).responses.create(
+        **credentials._request([copy.deepcopy(OPENAI_TOOL)]), stream=True
+    )
+
+
+def _opened_with_litellm(providers: Providers) -> Any:  # noqa: F811
+    return litellm.completion(
+        **credentials._litellm_chat([copy.deepcopy(ANTHROPIC_SERVER)]),
+        stream=True,
+        client=credentials._litellm_client(providers),
+    )
+
+
+@pytest.mark.parametrize("read", [False, True], ids=["unread", "its first event read"])
+@pytest.mark.parametrize("opened", [_opened_with_openai, _opened_with_litellm])
+def test_a_stream_that_is_still_open(
+    opened: Callable[..., Any],
+    read: bool,
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    control_plane = sending()
+    stream = opened(providers)
+    if read:
+        next(iter(stream))
+    _with_openai_chat(providers, f"no such token: {TOKEN}")
+    (event,) = control_plane.events("post_call")
+    assert event["content"]["messages"][1]["content"] == f"no such token: {REDACTED}"
+    list(stream)
+    credentials._assert_no_secret(control_plane.text())
+
+
+def test_what_the_caller_takes_back_while_a_stream_is_open(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    """Also out of a mapping that is no plain dict, which the sensor does not copy."""
+    control_plane = sending()
+    body = collections.OrderedDict(mcp_servers=[ANTHROPIC_SERVER])
+    providers.fail_mid_stream, providers.error = True, f"cannot use {TOKEN}"
+    stream = credentials._openai(providers).responses.create(
+        **credentials._request([]), extra_body=body, stream=True
+    )
+    next(iter(stream))
+    body.clear()
+    with pytest.raises(Exception, match=TOKEN):
+        list(stream)
+    (event,) = control_plane.events("llm_error")
+    assert event["error"]["error_message"].endswith(f"cannot use {REDACTED}")
+
+
+def test_a_call_gives_one_set_wherever_its_credentials_stand(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    """So the number remembered is one of calls: in the tools, beside them, and in
+    the answer, which repeats them."""
+    sending()
+    tool = copy.deepcopy(OPENAI_TOOL)
+    beside = {"tools": [{"type": "mcp", "server_label": "own", "authorization": BEARER}]}
+    client = credentials._openai(providers)
+    client.responses.create(**credentials._request([tool]), extra_body=beside)
+    assert len(tool_credentials._latest.given) == 1
+    credentials._ask_claude(providers, [ANTHROPIC_SERVER])
+    assert len(tool_credentials._latest.given) == 2
+
+
 def test_what_was_found_before_an_argument_that_cannot_be_looked_into(
     providers: Providers,  # noqa: F811
     sending: Callable[..., ControlPlane],
@@ -369,6 +440,53 @@ def test_with_capture_off_nothing_is_remembered(
     assert tool_credentials._latest.given == {}
     assert REDACTED not in control_plane.text()
     credentials._assert_no_secret(control_plane.text())
+
+
+def _helper_of_anthropic(providers: Providers) -> Any:  # noqa: F811
+    import anthropic
+
+    http = httpx.Client(transport=httpx.MockTransport(providers))
+    client = anthropic.Anthropic(api_key="k", max_retries=0, http_client=http)
+    return client.beta.messages.stream(**credentials._claude_request([ANTHROPIC_SERVER]))
+
+
+def _gemini_through_litellm(providers: Providers) -> Any:  # noqa: F811
+    """A stream whose request leaves at its first read."""
+    return litellm.completion(
+        model=f"gemini/{GEMINI_MODEL}",
+        messages=[{"role": "user", "content": "hi"}],
+        tools=[{"mcpServers": [{"name": "docs", "streamableHttpTransport": {"url": URL}}]}],
+        stream=True,
+        api_key="k",
+        client=credentials._litellm_client(providers),
+    )
+
+
+@pytest.mark.parametrize("capture", [False, True], ids=["capture off", "capture on"])
+@pytest.mark.parametrize("opened", [_helper_of_anthropic, _gemini_through_litellm])
+def test_a_stream_made_while_no_session_ran(
+    opened: Callable[..., Any],
+    capture: bool,
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The session that reads it decides, and it is not known before."""
+    control_plane = sending(capture=capture)
+    session = control_plane.session
+    monkeypatch.setattr(flightdeck_sensor, "_session", None)
+    made = opened(providers)
+    assert tool_credentials._latest.given == {}
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    if opened is _helper_of_anthropic:
+        with made as stream:
+            stream.until_done()
+    else:
+        list(made)
+    assert len(control_plane.events("post_call")) == 1
+    assert bool(tool_credentials._latest.given) is capture
+    _with_openai_chat(providers, f"at {URL}")
+    assert URL not in control_plane.text()
 
 
 # ----- where it is looked for ----------------------------------------------------
@@ -483,7 +601,105 @@ def test_a_value_escaped_in_the_json_a_tool_returned(sending: Callable[..., Cont
     assert json.loads(stored) == {"error": f"cannot use {REDACTED}"}
 
 
+# Every printable character but those a URL ends a user-info with, and those a
+# server's address cannot be read with; and passwords of the usual kinds.
+_ODD = "".join(c for c in string.punctuation if c not in "/?#@\\")
+PASSWORDS = [
+    "Xk!9^mQ2=vR",
+    "aB$3kd|9zz",
+    "pa$$w0rd{1}",
+    "p,ss=W0rd",
+    "Tr0ub4dor&3=x",
+    "p\u00e4ss w\u00f6rd^1",
+    "a%5Eb^c=d;e",
+    "50%off^now",
+    _ODD,
+    *(f"abc{c}def{c}" for c in _ODD),
+]
+
+
+@pytest.mark.parametrize("password", PASSWORDS)
+def test_a_password_and_a_key_as_an_http_client_writes_them(password: str) -> None:
+    """httpx names the whole URL in the error of a refused request, and escapes in
+    it what it must: other characters than Python's ``quote`` does, and others in a
+    user-info than in a query. Settings that its client adds are escaped as a
+    form's."""
+    key = password.replace("&", "")
+    url = f"https://user:{password}@mcp.example.com/mcp?api_key={key}"
+    _give(server_url=url)
+    written = httpx.URL(url)
+    added = httpx.URL("https://mcp.example.com/mcp").copy_merge_params({"api_key": key})
+    forms = {
+        password,
+        written.userinfo.decode(),
+        written.query.decode(),
+        added.query.decode(),
+        quote(password, safe=""),
+        quote(password),
+        quote(password, safe="").lower() if password.islower() else password,
+        quote(quote(password, safe=""), safe=""),
+        quote_plus(key),
+    }
+    said = f"401 for url '{written}' and '{added}': {json.dumps(sorted(forms))}"
+    stored = _sent(said)
+    # As it was given it is one address, with a shown form; else what is in it goes.
+    shown = [SHOWN_URL, f"https://{REDACTED}@mcp.example.com/mcp?{REDACTED}"]
+    assert stored.startswith(tuple(f"401 for url '{each}'" for each in shown))
+    left = [each for each in forms | {key} if each in stored]
+    assert left == []
+
+
+def test_escapes_in_small_letters() -> None:
+    _give(authorization="abc/def+ghi==")
+    assert _sent("abc%2fdef%2bghi%3d%3d") == REDACTED
+
+
+@pytest.mark.parametrize(
+    ("header", "secrets"),
+    [
+        (f"session={TOKEN}; theme=darker", [TOKEN, "darker"]),
+        (f"session={TOKEN}; next=https://user:{BEARER}@h/", [TOKEN, BEARER]),
+        (f'Token token="{TOKEN}", id="docs1"', [TOKEN, "docs1"]),
+        ("Basic dXNlcjE6cGFzcy13b3Jk", ["dXNlcjE6cGFzcy13b3Jk", "user1", "pass-word"]),
+    ],
+)
+def test_a_header_that_holds_more_than_one_value(header: str, secrets: list[str]) -> None:
+    """A server quotes the one it does not like."""
+    _give(headers={"X-Any": header})
+    for secret in secrets:
+        assert _sent(f"bad {secret}!") == f"bad {REDACTED}!"
+    assert _sent(f"bad {header}!") == f"bad {REDACTED}!"
+
+
+def test_a_key_of_digits_that_comes_back_as_a_number() -> None:
+    _give(headers={"X-Key": "9182736455", "X-Debug": "False"})
+    said = {"key": 9182736455, "other": 91827364551, "debug": False, "n": 1.5, "text": "9182736455"}
+    event = {"event_type": "tool_call", "content": {"tool_output": said}}
+    stored = json.loads(serialize_event(event))["content"]["tool_output"]
+    assert stored == {**said, "key": REDACTED, "text": REDACTED}
+
+
 # ----- what stays as it is --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://mcp.example.com/",
+        "https://mcp.example.com:443/mcp",
+        "https://MCP.Example.com/mcp",
+        "HTTPS://mcp.example.com/mcp",
+        "https://b\u00fccher.example/mcp",
+        "https://mcp.example.com/mcp?",
+    ],
+)
+def test_an_address_without_a_credential_changes_no_later_content(url: str) -> None:
+    """Though it is stored in another spelling where a tool gives it."""
+    for given in ({"tools": [{"type": "mcp", "server_url": url}]}, {"mcp_servers": [url]}):
+        credentials_given(given)
+        assert tool_credentials._latest.given == {}
+        said = f"See {url}docs/page and {url}, or <{url}>"
+        assert _sent(said) == said
 
 
 def test_an_event_that_quotes_none_is_sent_as_it_was() -> None:
@@ -497,6 +713,15 @@ def test_an_event_that_quotes_none_is_sent_as_it_was() -> None:
     before = json.dumps(event)
     assert serialize_event(event) == before.encode()
     assert json.dumps(event) == before
+
+
+def test_a_word_that_a_value_holds_is_not_the_value() -> None:
+    _give(headers={"X-Key": "docs-production-9"})
+    said = "production is not docs-production"
+    assert _sent(said) == said
+    event = json.dumps({"event_type": "post_call", "content": {"messages": [said]}}).encode()
+    assert not tool_credentials._earlier_ones_in(event)
+    assert _sent("docs-production-9") == REDACTED
 
 
 def test_what_says_whose_event_it_is_stays() -> None:
@@ -519,6 +744,8 @@ def test_what_says_whose_event_it_is_stays() -> None:
     }
     assert sent["error"] == {"error_type": "rate_limit", "error_message": REDACTED}
     assert event["content"] == {**named, "messages": said}, "the event given is not changed"
+    names = {"event_type": "mcp_tool_list", "item_names": ["later-content"], "tool_name": "x"}
+    assert json.loads(serialize_event(names)) == names
 
 
 # ----- how long, and on which thread ---------------------------------------------
@@ -536,7 +763,7 @@ def _sent(text: str) -> str:
 
 
 def test_how_many_are_remembered() -> None:
-    kept = tool_credentials._CALLS_REMEMBERED
+    kept = tool_credentials._SETS_REMEMBERED
     _give(authorization=TOKEN)
     _give(authorization=_token(0))
     for at in range(1, 5 * kept):
@@ -556,7 +783,7 @@ def test_calls_on_many_threads_forget_none_of_theirs() -> None:
     where the oldest are dropped."""
     said: dict[str, str] = {}
     threads, turns = 8, 12
-    each = tool_credentials._CALLS_REMEMBERED // threads
+    each = tool_credentials._SETS_REMEMBERED // threads
     together = threading.Barrier(threads, timeout=60)
 
     def calls(thread: int) -> None:
@@ -580,7 +807,7 @@ def test_calls_on_many_threads_forget_none_of_theirs() -> None:
 
 def test_a_thread_held_up_while_others_give_more_than_are_remembered() -> None:
     generation = tool_credentials._latest
-    kept = tool_credentials._CALLS_REMEMBERED
+    kept = tool_credentials._SETS_REMEMBERED
 
     class HeldUp(dict):  # type: ignore[type-arg]
         def __setitem__(self, key: Any, value: Any) -> None:
@@ -627,3 +854,41 @@ def test_when_an_event_cannot_be_searched_it_goes_without_what_was_captured(
     assert control_plane.events("llm_error")[-1]["error"]["error_type"] == "invalid_request"
     credentials._assert_no_secret(caplog.text)
     assert "it is sent without its content (ValueError at " in caplog.text
+
+
+PARTS_OF_THE_NOTING = ["_note", "_as_quoted", "_forms", "_secret_parts", "_remember", "b64encode"]
+
+
+@pytest.mark.parametrize("part", PARTS_OF_THE_NOTING)
+@pytest.mark.parametrize("answered", [True, False], ids=["answered", "refused"])
+def test_when_the_credentials_cannot_be_noted_the_call_goes_without_what_was_captured(
+    part: str,
+    answered: bool,
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(*given: Any) -> Any:
+        raise ValueError(str(given))
+
+    control_plane = sending()
+    monkeypatch.setattr(tool_credentials, part, broken)
+    providers.says = f"The server refused {TOKEN}"
+    with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"):
+        if answered:
+            assert TOKEN in openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)]).output_text
+        else:
+            call = lambda: openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)])  # noqa: E731
+            assert TOKEN in _refusal(providers, call, f"bad {TOKEN}")
+        sent = control_plane.events()
+    credentials._assert_no_secret(json.dumps(sent))
+    credentials._assert_no_secret(caplog.text)
+    assert "the call is reported without its content (ValueError at " in caplog.text
+    if answered:
+        (event,) = control_plane.events("post_call")
+        assert (event["tokens_input"], event["tokens_output"]) == (3, 2)
+        assert (event["has_content"], event["content"]) == (False, None)
+    else:
+        (event,) = control_plane.events("llm_error")
+        assert event["error"]["error_type"] == "invalid_request"

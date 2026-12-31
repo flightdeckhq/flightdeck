@@ -518,11 +518,18 @@ class SdkRun:
         # What the options connect those servers with, taken out of what is
         # captured from now on: a server can quote it in an error or an answer.
         self._given: list[Credentials] = []
-        if session.config.capture_prompts:
+        self._captures = session.config.capture_prompts
+        if self._captures:
             try:
                 self._given = _given_to_servers(self._mcp_servers, env)
             except Exception as exc:
-                log_fault(_log, "read what the options give the MCP servers of a run", exc)
+                log_fault(
+                    _log,
+                    "note what the options give the MCP servers of a run, which a later call's "
+                    "content can hold; the run is reported without its content",
+                    exc,
+                )
+                self._captures = False
         # Claude Code's config files, read once per working directory:
         # ~/.claude.json can be large, and a hook callback runs on the
         # SDK's event loop.
@@ -698,7 +705,7 @@ class SdkRun:
         error: dict[str, Any] = {"type": str(reason or "error")}
         if status is not None:
             error["http_status"] = status
-        if self._session.config.capture_prompts:
+        if self._captures:
             errors = getattr(result, "errors", None)
             text = ", ".join(map(str, errors)) if errors else ""
             if not text and status is not None:
@@ -787,7 +794,7 @@ class SdkRun:
         }
         payload = self._payload("session_start")
         payload["sensor_version"] = _sensor_version()
-        payload["capture_prompts"] = self._session.config.capture_prompts
+        payload["capture_prompts"] = self._captures
         payload["model"] = data.get("model") if isinstance(data.get("model"), str) else None
         payload["context"] = {k: v for k, v in context.items() if v is not None}
         self._post(payload)
@@ -937,7 +944,7 @@ class SdkRun:
         code, self._api_error = self._api_error, None
         self._ready[None] = None
         cost, api_ms = self._ledger.turn_shares(result)
-        error = turn.api_error(result, code, capture_prompts=self._session.config.capture_prompts)
+        error = turn.api_error(result, code, capture_prompts=self._captures)
         if error is not None:
             self._post(
                 self._control_event(
@@ -1063,7 +1070,7 @@ class SdkRun:
         if isinstance(pending["stop_reason"], str):
             payload["stop_reason"] = pending["stop_reason"]
         blocks = pending["blocks"]
-        if self._session.config.capture_prompts:
+        if self._captures:
             payload["has_content"] = True
             payload["content"] = {
                 "provider": "anthropic",
@@ -1126,7 +1133,7 @@ class SdkRun:
             ended = _ticks() if tool.ended is None else tool.ended
             self._ready[chain] = max(self._ready.get(chain) or ended, ended)
             tool.is_error = bool(block.is_error)
-            if self._session.config.capture_prompts:
+            if self._captures:
                 tool.output = block.content
             self._settle(block.tool_use_id)
 
@@ -1238,7 +1245,7 @@ class SdkRun:
     def _tool_error(self, tool: _Tool, *, aborted: bool) -> dict[str, Any]:
         rejected = tool.started is None and not tool.failed
         message = REDACTED
-        if self._session.config.capture_prompts:
+        if self._captures:
             message = tool.error_text or _result_text(tool.output) or _NO_ERROR_DETAIL
             message = earlier_ones_taken_out_of(message) or REDACTED
             if len(message) > _MAX_ERROR_CHARS:
@@ -1283,7 +1290,7 @@ class SdkRun:
             payload["latency_ms"] = tool.duration_ms
         if (tool.is_error or tool.failed) and not tool.refused:
             payload["error"] = self._tool_error(tool, aborted=aborted)
-        if self._session.config.capture_prompts:
+        if self._captures:
             content = build_tool_capture_content(
                 tool_input=block.get("input"),
                 tool_output=tool.output,
@@ -1569,7 +1576,7 @@ class SdkRun:
                 tool.failed = True
                 interrupted, text = data.get("is_interrupt"), data.get("error")
                 tool.interrupted = interrupted if isinstance(interrupted, bool) else None
-                if self._session.config.capture_prompts and isinstance(text, str):
+                if self._captures and isinstance(text, str):
                     tool.error_text = text
             # The result may have been read first.
             self._settle(tool_use_id)
@@ -1695,12 +1702,11 @@ def _given_to_servers(servers: dict[str, Any], cli_env: Mapping[str, str]) -> li
         if not isinstance(url, str):
             continue
         headers = spec.get("headers")
-        if isinstance(headers, dict):
-            headers = {
-                name: expanded(value, in_header) if isinstance(value, str) else value
-                for name, value in dict_copy(headers).items()
-            }
-        given.append(given_to_connect(expanded(url, in_url), headers))
+        pairs = dict_copy(headers) if isinstance(headers, dict) else {"": headers}
+        for name, value in pairs.items():
+            if isinstance(value, str):
+                pairs[name] = expanded(value, in_header)
+        given.append(given_to_connect([expanded(url, in_url)], [pairs]))
     return given
 
 

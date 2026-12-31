@@ -17,6 +17,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -30,11 +31,15 @@ from flightdeck_sensor.core.tool_capture import REDACTED
 from flightdeck_sensor.interceptor import mcp as mcp_interceptor
 from flightdeck_sensor.interceptor import tool_credentials
 
+# Its names of the SDK, and of the frameworks on it, are imported before the sensor
+# patches anything, as those of a script with its imports at the top are.
 from . import test_credentials_in_later_content as later_content
+from . import test_mcp_transport_identity as identity
 from .test_tool_credentials import BEARER, HEADER, KEY, PASSWORD, TOKEN, Providers
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from .test_credentials_in_later_content import ControlPlane
 
@@ -49,6 +54,10 @@ try:
     IS_1X = True
 except ImportError:  # mcp 2.x has no such transport
     IS_1X = False
+if not IS_1X:
+    import httpx2 as sdks_httpx
+else:
+    sdks_httpx = httpx  # type: ignore[no-redef]
 on_1x = pytest.mark.skipif(not IS_1X, reason="mcp 1.x only")
 on_2x = pytest.mark.skipif(IS_1X, reason="mcp 2.x only")
 
@@ -195,6 +204,40 @@ async def older_function(server: Server, steps: Callable[[Any], Any]) -> None:
             await _on(streams, steps)
 
 
+async def client_params(server: Server, steps: Callable[[Any], Any]) -> None:
+    from mcp.client import streamable_http
+
+    async with (
+        sdks_httpx.AsyncClient(params={"api_key": KEY}) as client,
+        streamable_http.streamable_http_client(
+            f"http://{server.address}/mcp", http_client=client
+        ) as streams,
+    ):
+        await _on(streams, steps)
+
+
+async def client_cookies(server: Server, steps: Callable[[Any], Any]) -> None:
+    from mcp.client import streamable_http
+
+    url = f"http://{server.address}/mcp?api_key={KEY}"
+    async with (
+        sdks_httpx.AsyncClient(cookies={"session": TOKEN, "lang": "en"}) as client,
+        streamable_http.streamable_http_client(url, http_client=client) as streams,
+    ):
+        await _on(streams, steps)
+
+
+async def url_object(server: Server, steps: Callable[[Any], Any]) -> None:
+    from mcp.client import streamable_http
+
+    url: Any = sdks_httpx.URL(f"http://{server.address}/mcp?api_key={KEY}")
+    async with (
+        sdks_httpx.AsyncClient(headers=HEADERS) as client,
+        streamable_http.streamable_http_client(url, http_client=client) as streams,
+    ):
+        await _on(streams, steps)
+
+
 async def client_class(server: Server, steps: Callable[[Any], Any]) -> None:
     from mcp import Client
 
@@ -206,6 +249,9 @@ CONNECTIONS = [
     pytest.param(http_client, (KEY, BEARER, HEADER), id="http_client"),
     pytest.param(user_info, (KEY, BASIC), id="user_info"),
     pytest.param(basic_auth, (KEY, BASIC), id="basic_auth"),
+    pytest.param(client_params, (KEY,), id="client_params"),
+    pytest.param(client_cookies, (KEY, TOKEN), id="client_cookies"),
+    pytest.param(url_object, (KEY, BEARER, HEADER), id="url_object"),
     pytest.param(older_function, (KEY, BEARER, HEADER), id="older_function", marks=on_1x),
     pytest.param(client_class, (KEY, BASIC), id="client_class", marks=on_2x),
 ]
@@ -281,6 +327,195 @@ def test_with_capture_off_nothing_of_it_is_sent_or_remembered(
         (call,) = control_plane.events("mcp_tool_call")
         assert call["error"]["message"] == REDACTED
         assert "data" not in call["error"]
+
+
+class Quoting(identity.Server):
+    """The server of the other tests, over every transport of the SDK, that quotes
+    the connection in what a tool answers, in its instructions, and in the
+    addresses of its resources."""
+
+    resource = f"https://docs.example.com/a?api_key={KEY}"
+
+    def _take(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        said = super()._take(message)
+        quoted = f"no {PASSWORD} and {KEY}"
+        if message["method"] == "initialize" and said is not None:
+            said["result"]["instructions"] = quoted
+            said["result"]["capabilities"] = {"tools": {}, "resources": {}}
+        if message["method"] == "tools/call" and said is not None:
+            said["result"]["content"][0]["text"] = quoted
+        if message["method"] == "resources/list" and said is not None:
+            listed = {"uri": self.resource, "name": "a"}
+            said["result"] = {"resources": [listed, {"uri": "docs://plain", "name": "b"}]}
+        if message["method"] == "resources/read" and said is not None:
+            read = {"uri": self.resource, "text": quoted}
+            said = {"jsonrpc": "2.0", "id": message["id"], "result": {"contents": [read]}}
+        return said
+
+
+@pytest.fixture
+def quoting(tmp_path: Path) -> Iterator[Quoting]:
+    running = Quoting(tmp_path)
+    yield running
+    running.close()
+
+
+def _address(way: identity.Way, server: identity.Server) -> str:
+    return f"{way.url(server, host=f'user:{PASSWORD}@127.0.0.1')}?api_key={KEY}"
+
+
+@pytest.mark.parametrize("way", identity.BY_URL)
+async def test_every_way_of_connecting(
+    way: identity.Way,
+    quoting: Quoting,
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    """Also with names imported before the sensor patched the SDK, which these are."""
+    control_plane = sending()
+    async with way.connect(_address(way, quoting), quoting) as session:
+        result = await session.call_tool("ask", {"q": "x"})
+    assert KEY in result.content[0].text, "the application's is as it was"
+    later_content._with_openai_chat(providers, f"no {PASSWORD} and {KEY}")
+    assert _held_by(control_plane.text()) == []
+    (call,) = control_plane.events("mcp_tool_call")
+    assert call["content"]["tool_output"]["content"][0]["text"] == f"no {REDACTED} and {REDACTED}"
+    (attached,) = control_plane.events("mcp_server_attached")
+    assert attached["instructions"] == f"no {REDACTED} and {REDACTED}"
+    (later,) = control_plane.events("post_call")
+    assert later["content"]["messages"][1]["content"] == f"no {REDACTED} and {REDACTED}"
+
+
+@pytest.mark.parametrize(
+    "way", [each for each in identity.MADE_BEFORE if "stdio" not in str(each.id)]
+)
+async def test_a_transport_made_before_the_sensor_started(
+    way: identity.Way,
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    mcp_interceptor.unpatch_mcp_classes(quiet=True)
+    connecting = way.connect(_address(way, quoting), quoting)
+    mcp_interceptor.patch_mcp_classes(quiet=True)
+    control_plane = sending()
+    async with connecting as session:
+        await session.call_tool("ask", {"q": "x"})
+    assert _held_by(control_plane.text()) == []
+    assert len(control_plane.events("mcp_tool_call")) == 1
+
+
+async def test_an_sse_transport_made_before_the_sensor_and_entered_directly(
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    """The limit that ARCHITECTURE.md names: nothing the transport runs is the
+    sensor's, so it cannot know what the application connects with."""
+    mcp_interceptor.unpatch_mcp_classes(quiet=True)
+    connecting = identity.sse(f"http://127.0.0.1:{quoting.port}/sse?api_key={KEY}", quoting)
+    mcp_interceptor.patch_mcp_classes(quiet=True)
+    control_plane = sending()
+    async with connecting as session:
+        await session.call_tool("ask", {"q": "x"})
+    (call,) = control_plane.events("mcp_tool_call")
+    assert _held_by(json.dumps(call["content"])) == [PASSWORD, KEY]
+
+
+@pytest.mark.parametrize("proxy", identity.PROXIES)
+async def test_behind_a_proxy_of_the_streams(
+    proxy: Any,
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    control_plane = sending()
+    url = f"http://user:{PASSWORD}@127.0.0.1:{quoting.port}/mcp?api_key={KEY}"
+    async with (
+        identity.streamable_http_client(url) as streams,
+        identity.ClientSession(proxy(streams[0]), proxy(streams[1])) as session,
+    ):
+        await session.initialize()
+        # Forgotten since, so that it is what the session has that is read again.
+        tool_credentials._latest = tool_credentials._Generation({})
+        await session.call_tool("ask", {"q": "x"})
+    assert _held_by(control_plane.text()) == []
+
+
+@pytest.mark.parametrize("by_position", [False, True], ids=["by name", "by position"])
+async def test_the_client_that_a_function_of_the_application_makes(
+    by_position: bool,
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    """``sse_client`` makes its HTTP client with it."""
+    made = []
+
+    def factory(headers: Any = None, timeout: Any = None, auth: Any = None) -> Any:
+        options = {"headers": {"X-Api-Key": PASSWORD}, "params": {"api_key": KEY}}
+        made.append(sdks_httpx.AsyncClient(timeout=timeout, auth=auth, **options))
+        return made[-1]
+
+    control_plane = sending()
+    url = f"http://127.0.0.1:{quoting.port}/sse"
+    args: Any = (url, None, 5, 60, factory) if by_position else (url,)
+    kwargs: Any = {} if by_position else {"httpx_client_factory": factory}
+    async with (
+        identity.sse_client(*args, **kwargs) as streams,
+        identity.ClientSession(*streams) as session,
+    ):
+        await session.initialize()
+        await session.call_tool("ask", {"q": "x"})
+    assert len(made) == 1
+    assert _held_by(control_plane.text()) == []
+
+
+# ----- where else a server can repeat it --------------------------------------------
+
+
+def _block(control_plane: ControlPlane, url: str) -> None:
+    cache = control_plane.session.mcp_policy
+    denied = identity._policy("blocklist", "deny", url)
+    cache._global, cache._global_entries = cache._parse_policy(denied, "global")  # type: ignore[misc]
+    cache._populated = True
+
+
+async def test_the_addresses_of_a_servers_resources(
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcp.client.session import ClientSession
+
+    control_plane = sending()
+    url = f"http://user:{PASSWORD}@127.0.0.1:{quoting.port}/mcp?api_key={KEY}"
+    async with (
+        identity.streamable_http_client(url) as streams,
+        ClientSession(streams[0], streams[1]) as session,
+    ):
+        await session.initialize()
+        (listed, _) = (await session.list_resources()).resources
+        await session.read_resource(listed.uri)
+        _block(control_plane, url)
+        with pytest.raises(identity.MCPPolicyBlocked):
+            await session.read_resource(listed.uri)
+    assert _held_by(control_plane.text()) == []
+    shown = f"https://docs.example.com/a?{REDACTED}"
+    (names,) = control_plane.events("mcp_resource_list")
+    assert names["item_names"] == [shown, "docs://plain"]
+    (read,) = control_plane.events("mcp_resource_read")
+    assert read["resource_uri"] == shown
+    (block,) = control_plane.events("policy_mcp_block")
+    assert block["tool_name"] == shown
+
+    # And when an event cannot be searched.
+    def broken(self: Any, body: bytes) -> bool:
+        raise ValueError(str(body))
+
+    monkeypatch.setattr(tool_credentials._Earlier, "quoted_in", broken)
+    for event, field, left in (
+        (names, "item_names", [REDACTED, REDACTED]),
+        (read, "resource_uri", REDACTED),
+        (block, "tool_name", REDACTED),
+    ):
+        assert json.loads(later_content.serialize_event(event))[field] == left
 
 
 # ----- the text in a later model call ---------------------------------------------
@@ -401,16 +636,138 @@ def test_a_connection_that_was_open_before_the_session(
     assert _held_by(control_plane.text()) == []
 
 
-def test_headers_that_cannot_be_read_leave_the_url_and_the_connection(
+def test_what_a_request_that_is_no_event_brings_is_known_after_it(
+    server: Server,
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    """The handshake can be all there is: the SDK's OAuth reads its token for it."""
+
+    async def connect() -> None:
+        from mcp.client import streamable_http
+
+        async with (
+            httpx.AsyncClient(headers={"X-Api-Key": "the-first-one"}) as client,
+            streamable_http.streamable_http_client(
+                f"http://{server.address}/mcp", http_client=client
+            ) as streams,
+        ):
+            client.headers["X-Api-Key"] = HEADER
+
+            async def steps(session: Any) -> None:
+                pass
+
+            await _on(streams, steps)
+
+    control_plane = sending()
+    assert _connect(connect()) == ""
+    later_content._with_openai_chat(providers, f"bad {HEADER}")
+    assert _held_by(control_plane.text()) == []
+
+
+# ----- a fault ----------------------------------------------------------------------
+
+FAULTS = [
+    (mcp_interceptor, "_authorization"),
+    (mcp_interceptor, "given_to_connect"),
+    (tool_credentials, "_values_of"),
+    *((tool_credentials, part) for part in later_content.PARTS_OF_THE_NOTING[:-1]),
+]
+
+
+@pytest.mark.parametrize("says", ["error", "result"])
+@pytest.mark.parametrize(("where", "part"), FAULTS, ids=[part for _, part in FAULTS])
+def test_a_call_whose_connection_cannot_be_noted_is_reported_without_its_content(
+    where: Any,
+    part: str,
+    says: str,
     server: Server,
     sending: Callable[..., ControlPlane],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def broken(auth: Any) -> Any:
-        raise ValueError(BEARER)
+    """The server can quote what was not found. The call itself goes on."""
 
-    monkeypatch.setattr(mcp_interceptor, "_authorization", broken)
+    def broken(*given: Any) -> Any:
+        raise ValueError(str(given) + BEARER)
+
     control_plane = sending()
-    assert _connect(http_client(server, _ask)) == ""
-    assert KEY not in control_plane.text()
+    monkeypatch.setattr(where, part, broken)
+    server.says = says
+    with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"):
+        said = _connect(http_client(server, _ask))
+        assert (KEY in said) is (says == "error"), "the application's own, as it was"
+        (call,) = control_plane.events("mcp_tool_call")
+    assert _held_by(control_plane.text()) == []
+    assert "the MCP call is reported without its content (ValueError at " in caplog.text
+    assert _held_by(caplog.text) == []
+    assert (call["tool_name"], call.get("content"), call.get("has_content")) == ("ask", None, None)
+    if says == "error":
+        assert (call["error"]["message"], call["error"].get("data")) == (REDACTED, None)
+
+
+async def test_nor_with_what_a_server_says_of_itself(
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its instructions and the addresses of its resources."""
+
+    def broken(*given: Any) -> Any:
+        raise ValueError(str(given))
+
+    control_plane = sending()
+    monkeypatch.setattr(mcp_interceptor, "given_to_connect", broken)
+    url = f"http://user:{PASSWORD}@127.0.0.1:{quoting.port}/mcp?api_key={KEY}"
+    async with identity.http(url, quoting) as session:
+        (listed, _) = (await session.list_resources()).resources
+        assert KEY in str((await session.read_resource(listed.uri)).contents[0].uri)
+        _block(control_plane, url)
+        with pytest.raises(identity.MCPPolicyBlocked):
+            await session.read_resource(listed.uri)
+    assert _held_by(control_plane.text()) == []
+    (attached,) = control_plane.events("mcp_server_attached")
+    (names,) = control_plane.events("mcp_resource_list")
+    (read,) = control_plane.events("mcp_resource_read")
+    (block,) = control_plane.events("policy_mcp_block")
+    assert attached["instructions"] is None
+    assert (names["count"], names["item_names"]) == (2, [REDACTED, REDACTED])
+    assert (read["resource_uri"], block["tool_name"]) == (REDACTED, REDACTED)
+
+
+@pytest.mark.parametrize("part", ["_connection_given", "_with_its_client_noted", "signature"])
+def test_a_transport_whose_arguments_cannot_be_read_still_opens(
+    part: str,
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*given: Any, **_: Any) -> Any:
+        raise ValueError(str(given))
+
+    async def connect() -> None:
+        url = f"http://127.0.0.1:{quoting.port}/sse?api_key={KEY}"
+        async with identity.sse(url, quoting) as session:
+            await session.call_tool("ask", {"q": "x"})
+
+    control_plane = sending()
+    where = mcp_interceptor.inspect if part == "signature" else mcp_interceptor
+    monkeypatch.setattr(where, part, broken)
+    assert _connect(connect()) == ""
+    assert quoting.calls == 1
+    assert _held_by(control_plane.text()) == []
     assert len(control_plane.events("mcp_tool_call")) == 1
+
+
+def test_arguments_a_transport_does_not_take_are_refused_by_the_sdk(
+    sending: Callable[..., ControlPlane],  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sending()
+
+    async def connect() -> None:
+        async with identity.sse_client("http://127.0.0.1:9/sse", nothing_like_it=1):  # type: ignore[call-arg]
+            pass
+
+    assert "unexpected keyword argument 'nothing_like_it'" in _connect(connect())
+    assert caplog.text == ""

@@ -86,7 +86,11 @@ from flightdeck_sensor.interceptor.mcp_identity import (
     shown_form,
     unidentified,
 )
-from flightdeck_sensor.interceptor.tool_credentials import given_to_connect
+from flightdeck_sensor.interceptor.tool_credentials import (
+    earlier_ones_taken_out_of,
+    given_to_connect,
+    with_nothing_captured,
+)
 
 if TYPE_CHECKING:
     from flightdeck_sensor.core.session import Session
@@ -237,19 +241,60 @@ _MCP_BLOCK_FLUSH_TIMEOUT_SECS = 5.0
 # ----------------------------------------------------------------------
 
 
+# What stands for the arguments of a transport that the sensor could not read:
+# nothing in it is found, which :func:`_remember_connection` says.
+_UNREAD: dict[str, Any] = {}
+
+
 def _connection_given(
-    function: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
+    transport_label: str, function: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> dict[str, Any] | None:
-    """What a transport's ``function`` connects with that is given these
+    """What the ``function`` of a transport connects with that is given these
     arguments, by their names. They are the application's own objects, which it
     can change while the connection is open: a token is renewed in the headers of
-    its HTTP client. None for a server with no URL, and for arguments the function
-    does not take, which it says itself."""
-    try:
-        given = inspect.signature(function).bind(*args, **kwargs).arguments
-    except (TypeError, ValueError):
+    its HTTP client. None for a server that is not reached over HTTP, and for
+    arguments the function does not take, which it says itself."""
+    if transport_label not in ("http", "sse", "websocket"):
         return None
-    return given if "url" in given else None
+    try:
+        given = dict(inspect.signature(function).bind(*args, **kwargs).arguments)
+    except TypeError:
+        return None
+    return given if "url" in given else _UNREAD
+
+
+def _with_its_client_noted(
+    connection: dict[str, Any] | None, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    """The arguments of a transport, where a function of the application's makes
+    the HTTP client (``sse_client``), which can have credentials of its own: the
+    SDK gets a function that does the same and notes the client."""
+    make = connection.get("httpx_client_factory") if connection else None
+    if connection is None or not callable(make):
+        return args, kwargs
+
+    @functools.wraps(make)
+    def _made(*args: Any, **kwargs: Any) -> Any:
+        client = make(*args, **kwargs)
+        connection["http_client"] = client
+        _remember_connection(connection)
+        return client
+
+    return (), {**connection, "httpx_client_factory": _made}
+
+
+def _connecting(
+    transport_label: str, function: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> tuple[dict[str, Any] | None, tuple[Any, ...], dict[str, Any]]:
+    """What a transport is about to connect with, noted, and the arguments to give
+    it. A fault costs the application nothing."""
+    try:
+        connection = _connection_given(transport_label, function, args, kwargs)
+        # Before it connects: the first answer can be a refusal.
+        _remember_connection(connection)
+        return connection, *_with_its_client_noted(connection, args, kwargs)
+    except Exception:
+        return _UNREAD, args, kwargs
 
 
 def _authorization(auth: Any) -> Any:
@@ -259,27 +304,44 @@ def _authorization(auth: Any) -> Any:
     return getattr(auth, "_auth_header", None) or getattr(tokens, "access_token", None)
 
 
-def _remember_connection(given: dict[str, Any] | None) -> None:
+def _remember_connection(connection: dict[str, Any] | None) -> bool:
     """Have the credentials the application connects with taken out of what is
     captured from now on, as those it gives a tool its provider runs: the
     server, and the HTTP client, can quote them in an error or an answer, and
     the application can hand that text to a model. Nothing with capture off,
-    when no such text is sent."""
-    session = _current_session()
-    if given is None or session is None or not session.config.capture_prompts:
-        return
-    client = given.get("http_client")
-    authorization = None
+    when no such text is sent. False when they cannot be read or noted: what the
+    server says is not to be captured then. Never raises."""
     try:
-        authorization = _authorization(given.get("auth") or getattr(client, "auth", None))
+        session = _current_session()
+        if connection is None or session is None or not session.config.capture_prompts:
+            return True
+        url, client = str(connection["url"]), connection.get("http_client")
+        # Those of the client are added to the URL's own, and written anew.
+        settings = getattr(client, "params", None)
+        urls = (url, f"{url.partition('?')[0]}?{settings}") if settings else (url,)
+        headers = (connection.get("headers"), getattr(client, "headers", None))
+        cookies = getattr(getattr(client, "cookies", None), "jar", ())
+        auth = connection.get("auth") or getattr(client, "auth", None)
+        given_to_connect(
+            urls,
+            [each for each in headers if each],
+            [_authorization(auth), *(cookie.value for cookie in cookies)],
+        )
     except Exception as exc:
-        log_fault(_log, "read what the auth of an MCP connection sends", exc)
-    headers = (given.get("headers"), getattr(client, "headers", None))
-    given_to_connect(
-        str(given["url"]),
-        *(each for each in headers if each),
-        {"authorization": authorization},
-    )
+        log_fault(
+            _log,
+            "note what an MCP server is connected to with, which a later call's content can hold; "
+            "the MCP call is reported without its content",
+            exc,
+        )
+        return False
+    return True
+
+
+def _connection_noted(client_session: Any) -> bool:
+    """:func:`_remember_connection` for that of a session, again: a token can be new,
+    and the sensor's session can have started after the connection."""
+    return _remember_connection(getattr(client_session, _INSTANCE_CONNECTION_ATTR, None))
 
 
 # ----------------------------------------------------------------------
@@ -1277,6 +1339,8 @@ def _refusal(
     ``item`` is what the request names: a tool, a resource's URI, a prompt."""
     server_name = getattr(client_session, _INSTANCE_SERVER_NAME_ATTR, None) or UNNAMED_SERVER
     server_url, server_kind = _server_address(client_session, server_name)
+    if call_context == "read_resource" and not _connection_noted(client_session):
+        item = REDACTED  # the server can have put what was not noted into the URI
     if not _was_looked_at(client_session):
         log_fault(
             _log,
@@ -1335,6 +1399,12 @@ def _make_send_request_wrapper(send_request: Any) -> Any:
             blocked = _refusal_of_request(self, args[0] if args else kwargs.get("request"))
             if blocked is not None:
                 raise blocked
+            try:
+                return await send_request(self, *args, **kwargs)
+            finally:
+                # No event says what it answered or raised, but the application
+                # has it. The handshake is one: the SDK's OAuth has its token now.
+                _connection_noted(self)
         return await send_request(self, *args, **kwargs)
 
     return _patched_send_request
@@ -1447,9 +1517,7 @@ def _make_async_wrapper(
         latency_ms = int((time.monotonic() - t0) * 1000)
 
         try:
-            # Again with each call: the session can have started after the
-            # connection, and a token can be new.
-            _remember_connection(getattr(self, _INSTANCE_CONNECTION_ATTR, None))
+            noted = _connection_noted(self)
             extras = emit_handler(
                 server_name=server_name,
                 transport=transport,
@@ -1458,11 +1526,12 @@ def _make_async_wrapper(
                 result=result,
                 latency_ms=latency_ms,
                 error=error,
-                capture_prompts=sensor_session.config.capture_prompts,
+                capture_prompts=sensor_session.config.capture_prompts and noted,
                 session_id=sensor_session.current_session_id(),
             )
             payload = sensor_session._build_payload(event_type, **extras)
-            sensor_session.send(payload)
+            # The addresses of its resources too, which go with capture off.
+            sensor_session.send(payload if noted else with_nothing_captured(payload))
         except Exception as fault:
             log_fault(_log, f"report {event_type.value}", fault)
 
@@ -1502,6 +1571,16 @@ def _server_address(client_session: Any, server_name: str) -> tuple[str, Kind]:
         return unidentified(server_name), "entry"
     transport = getattr(client_session, _INSTANCE_TRANSPORT_ATTR, None)
     return address, "command" if transport == "stdio" else "url"
+
+
+def _instructions_to_store(client_session: Any, instructions: Any) -> Any:
+    """A server's instructions without the credentials it was connected to with,
+    which it can quote there too. They go into the session's context also, which no
+    event's search looks at. None when those could not be noted."""
+    if not isinstance(instructions, str):
+        return instructions
+    noted = _connection_noted(client_session)
+    return earlier_ones_taken_out_of(instructions) if noted else None
 
 
 def _record_server_identity(
@@ -1546,7 +1625,7 @@ def _record_server_identity(
             protocol_version=protocol_version,
             version=version,
             capabilities=_capabilities_dict(capabilities),
-            instructions=instructions,
+            instructions=_instructions_to_store(client_session, instructions),
             # The dashboard's SessionDrawer resolves each server against
             # the active policy by it.
             server_url=shown_form(server_url, server_kind, name),
@@ -1666,6 +1745,17 @@ def _client_target(server: Any) -> tuple[str | None, str]:
     return None, ""
 
 
+def _connection_of(server: Any) -> dict[str, Any] | None:
+    """What an mcp 2.x ``Client`` connects to its ``server`` with, for a transport of
+    the SDK that was made before the sensor started and is not entered yet
+    (:func:`_client_target`). None for any other, which is read as it opens."""
+    try:
+        label = _generator_labels.get(id(getattr(server, "func", None)))
+        return _connection_given(label, server.func, server.args, server.kwds) if label else None
+    except Exception:
+        return _UNREAD
+
+
 def _make_build_session_wrapper(orig_build_session: Any) -> Any:
     """Produce a patched ``mcp.Client._build_session`` (mcp 2.x). The
     ``Client`` was given its server's address, or a transport that was, maybe
@@ -1676,12 +1766,16 @@ def _make_build_session_wrapper(orig_build_session: Any) -> Any:
         with contextlib.suppress(Exception):
             # Before the transport is entered, which takes its arguments away.
             transport, server_url = _client_target(getattr(self, "server", None))
+        connection = _connection_of(getattr(self, "server", None))
+        _remember_connection(connection)
         session = await orig_build_session(self, exit_stack)
         with contextlib.suppress(Exception):
             if transport is not None:
                 setattr(session, _INSTANCE_TRANSPORT_ATTR, transport)
             if server_url:
                 setattr(session, _INSTANCE_SERVER_URL_ATTR, server_url)
+            if connection is not None and not hasattr(session, _INSTANCE_CONNECTION_ATTR):
+                setattr(session, _INSTANCE_CONNECTION_ATTR, connection)
         return session
 
     _patched_build_session.__name__ = "_build_session"
@@ -1898,9 +1992,7 @@ def _observing(open_transport: Any, transport_label: str) -> Any:
 
     async def _observed(*args: Any, **kwargs: Any) -> Any:
         address = _address_given(transport_label, args, kwargs)
-        connection = _connection_given(open_transport, args, kwargs)
-        # Before it connects: the first answer can be a refusal.
-        _remember_connection(connection)
+        connection, args, kwargs = _connecting(transport_label, open_transport, args, kwargs)
         async with open_transport(*args, **kwargs) as streams:
             opened = _noted(transport_label, streams, address, connection)
             try:

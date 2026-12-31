@@ -59,7 +59,7 @@ from flightdeck_sensor.core.tool_capture import REDACTED
 from flightdeck_sensor.core.types import MCPServerFingerprint
 from flightdeck_sensor.interceptor import claude_agent_sdk_turn as turn
 from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
-from flightdeck_sensor.interceptor.mcp_identity import shown_form
+from flightdeck_sensor.interceptor.mcp_identity import expanded, shown_form
 from flightdeck_sensor.interceptor.platform import (
     PLATFORM_ANTHROPIC,
     PLATFORM_INVALID_HOST,
@@ -67,7 +67,12 @@ from flightdeck_sensor.interceptor.platform import (
     is_loopback_host,
     platform_for_host,
 )
-from flightdeck_sensor.interceptor.tool_credentials import earlier_ones_taken_out_of
+from flightdeck_sensor.interceptor.tool_credentials import (
+    Credentials,
+    credentials_to_keep,
+    earlier_ones_taken_out_of,
+    given_to_connect,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
@@ -510,6 +515,14 @@ class SdkRun:
             if isinstance(mcp_servers, dict)
             else {}
         )
+        # What the options connect those servers with, taken out of what is
+        # captured from now on: a server can quote it in an error or an answer.
+        self._given: list[Credentials] = []
+        if session.config.capture_prompts:
+            try:
+                self._given = _given_to_servers(self._mcp_servers, env)
+            except Exception as exc:
+                log_fault(_log, "read what the options give the MCP servers of a run", exc)
         # Claude Code's config files, read once per working directory:
         # ~/.claude.json can be large, and a hook callback runs on the
         # SDK's event loop.
@@ -1327,6 +1340,9 @@ class SdkRun:
         if self._ended and payload["event_type"] != "session_end":
             return
         self._last_request = time.monotonic()
+        # A run can last while many others give theirs.
+        for given in self._given:
+            credentials_to_keep(given)
         self._session.event_queue.enqueue(payload)
 
     # -- control -----------------------------------------------------
@@ -1665,6 +1681,27 @@ def _server_identity(spec: dict[str, Any]) -> tuple[str, Kind, str | None]:
         parts = [command, *(str(a) for a in args)] if isinstance(args, list) else [command]
         return " ".join(parts), "command", "stdio"
     return "", "command", None
+
+
+def _given_to_servers(servers: dict[str, Any], cli_env: Mapping[str, str]) -> list[Credentials]:
+    """What each of the options' ``servers`` with a URL is connected with, its
+    references as the CLI expands them. Not the ``env`` of a server the CLI
+    starts: most of its values are settings, and ordinary text, and nothing
+    tells a secret among them."""
+    in_url, in_header = _definition_env(cli_env, "url"), _definition_env(cli_env, "command")
+    given = []
+    for spec in servers.values():
+        url = spec.get("url") if isinstance(spec, dict) else None
+        if not isinstance(url, str):
+            continue
+        headers = spec.get("headers")
+        if isinstance(headers, dict):
+            headers = {
+                name: expanded(value, in_header) if isinstance(value, str) else value
+                for name, value in dict_copy(headers).items()
+            }
+        given.append(given_to_connect(expanded(url, in_url), headers))
+    return given
 
 
 def _definition_env(cli_env: Mapping[str, str], kind: Kind) -> dict[str, str]:

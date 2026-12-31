@@ -77,7 +77,7 @@ from flightdeck_sensor.interceptor.mcp_identity import (
     shown_form,
     unidentified,
 )
-from flightdeck_sensor.interceptor.tool_credentials import credentials_to_keep
+from flightdeck_sensor.interceptor.tool_credentials import given_to_connect
 
 if TYPE_CHECKING:
     from flightdeck_sensor.core.session import Session
@@ -206,10 +206,6 @@ _MCP_BLOCK_FLUSH_TIMEOUT_SECS = 5.0
 # What the application connects with
 # ----------------------------------------------------------------------
 
-# Headers that say how a client speaks HTTP. httpx puts them among a client's
-# headers itself; none is a credential, and each value is ordinary text.
-_HTTP_HEADERS = frozenset({"accept", "accept-encoding", "connection", "content-type", "user-agent"})
-
 
 class _Connection(NamedTuple):
     """The application's own objects, which it can change while the connection
@@ -264,16 +260,12 @@ def _remember_connection(connection: _Connection | None) -> None:
     session = _current_session()
     if connection is None or session is None or not session.config.capture_prompts:
         return
+    authorization = None
     try:
-        headers = [
-            {name: value for name, value in dict(each).items() if name.lower() not in _HTTP_HEADERS}
-            for each in connection.headers
-        ]
-        headers.append({"authorization": _authorization(connection.auth)})
+        authorization = _authorization(connection.auth)
     except Exception as exc:
-        log_fault(_log, "read the headers of an MCP connection; only its URL is remembered", exc)
-        headers = []
-    credentials_to_keep({"mcp_servers": [{"url": connection.url, "headers": headers}]})
+        log_fault(_log, "read what the auth of an MCP connection sends", exc)
+    given_to_connect(connection.url, *connection.headers, {"authorization": authorization})
 
 
 # ----------------------------------------------------------------------

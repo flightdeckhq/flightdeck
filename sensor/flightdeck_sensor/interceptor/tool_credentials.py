@@ -19,8 +19,9 @@ That text can come back in a later call, as the result of a tool or in what a
 user says, and nothing in that call's arguments names the credential then. So
 what is found here is remembered in this process, and
 :func:`without_earlier_credentials` takes it out of every event that is sent. So
-is what an application gives an MCP server it connects to itself (interceptor/
-mcp.py), whose errors and answers can quote it in the same way.
+is what an application gives an MCP server that it connects to itself
+(interceptor/mcp.py) or has Claude Code connect to (interceptor/
+claude_agent_sdk.py), whose errors and answers can quote it in the same way.
 
 Where they stand is written down below as the shape of the JSON that leads
 to them. A field counts only there, whatever it is called elsewhere: a
@@ -440,6 +441,30 @@ def credentials_to_keep(*states: dict[str, Any] | Credentials) -> Credentials:
         return credentials_given(*states)
     except Exception:
         return Credentials(None)
+
+
+# Headers that say how a client speaks HTTP. httpx puts them among a client's
+# headers itself; none is a credential, and each value is ordinary text.
+_HTTP_HEADERS = frozenset({"accept", "accept-encoding", "connection", "content-type", "user-agent"})
+
+
+def given_to_connect(url: str, *headers: Any) -> Credentials:
+    """What a connection to an MCP server is given: the server's ``url`` and maps
+    of ``headers``. Found and remembered as what a call gives a hosted tool."""
+    try:
+        kept = [
+            {name: value for name, value in dict(each).items() if _spoken(name)}
+            if isinstance(each, Mapping)
+            else each
+            for each in headers
+        ]
+    except Exception:
+        kept = []
+    return credentials_to_keep({"mcp_servers": [{"url": url, "headers": kept}]})
+
+
+def _spoken(header: Any) -> bool:
+    return str(header).lower() not in _HTTP_HEADERS
 
 
 def can_be_quoted(argument: str) -> bool:

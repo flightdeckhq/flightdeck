@@ -2433,8 +2433,9 @@ in more spellings in URLs, logs and the answers that repeat the id asked for.
 **Date:** 2026-12-31
 **Decision:** extends D348. With capture on, the sensor remembers, in memory
 only, the credentials calls gave hosted tools and those the application gave MCP
-servers it connects to itself, and replaces them in all captured content it
-sends afterwards, of any session of the process.
+servers, which it connects to itself or names in a Claude Agent SDK run's
+options, and replaces them in all captured content it sends afterwards, of any
+session of the process.
 **Why:** a refusal can quote the request, and its text travels. The OpenAI
 Agents SDK 0.20 writes a sub-agent's exception into its parent's next request;
 httpx names an MCP server's whole URL in an error. The later call names no tool

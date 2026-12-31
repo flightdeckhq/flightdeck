@@ -15821,8 +15821,11 @@ transport or set on its HTTP client, and what its `auth` sends, for httpx's own
 connects and again after each call, since an application can renew a token. The
 headers `Accept`, `Accept-Encoding`, `Connection`, `Content-Type` and
 `User-Agent` are left out: they say how the client speaks HTTP, httpx sets them
-itself, and their values are ordinary text. With capture off nothing is
-remembered, and the text of a failed MCP request is not sent at all.
+itself, and their values are ordinary text. The servers in the options of a
+Claude Agent SDK run, given as a dict, are connected to by Claude Code: the URL
+and the headers of each are remembered when the run starts and for as long as it
+lasts, with their references as Claude Code expands them. With capture off
+nothing is remembered, and the text of a failed MCP request is not sent at all.
 
 - The values are those looked for in an error, found as above: five
   characters or more, in the same forms. A value that is an ordinary word, a
@@ -15849,8 +15852,9 @@ remembered, and the text of a failed MCP request is not sent at all.
 Not found is a credential in one of the shapes above that are not looked into,
 a token that another `auth` object of an MCP connection makes, and one that comes
 back in another form than an error can quote it in, such as cut in two by the
-framework that hands it on. A secret in the command line or the environment of
-an MCP server the application starts is not remembered.
+framework that hands it on. A secret in the command line or the `env` of an MCP
+server that the application or Claude Code starts is not remembered: most values
+there are settings, whose words are ordinary text.
 
 This is the rule for errors and for what comes back later. In the stored
 content of a call the tools are what JSON holds, and only what is a tool there
@@ -15863,7 +15867,7 @@ sensitive, and is neither replaced nor listed there as none.
 
 It covers these fields only. A key somebody wrote into a message or gave to
 a function as an argument is content, unless the same process has given it to
-a hosted tool or to an MCP server it connects to.
+a hosted tool or to an MCP server.
 
 ### Why two knobs
 

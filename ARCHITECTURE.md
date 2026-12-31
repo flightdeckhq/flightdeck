@@ -371,6 +371,7 @@ flightdeck/
 │           ├── test_mcp_policy_enforcement.py
 │           ├── test_mcp_policy_enforcement_all_paths.py
 │           ├── test_mcp_server_address.py
+│           ├── test_mcp_transport_identity.py
 │           ├── test_openai_beta_chat.py
 │           ├── test_openai_parse_responses.py
 │           ├── test_originating_event_id.py
@@ -15141,15 +15142,20 @@ missing them are rejected before NATS publish.
 
 ### MCP Protection Policy enforcement on all server-access paths
 
-MCP Protection Policy enforces on all six server-access paths
-the patched `ClientSession` exposes:
+MCP Protection Policy enforces on every request an application can
+send through a `ClientSession`:
 
-- `call_tool`
-- `list_tools`
-- `read_resource`
-- `get_prompt`
-- `list_resources`
-- `list_prompts`
+- `call_tool`, `list_tools`, `read_resource`, `get_prompt`,
+  `list_resources` and `list_prompts`, the six methods whose calls the
+  sensor also reports as events;
+- every other request, by the one method they all go through,
+  `ClientSession.send_request`: `list_resource_templates`, `complete`,
+  `subscribe_resource`, `unsubscribe_resource`, `set_logging_level`, the
+  tasks of mcp 1.x's `session.experimental` (`call_tool_as_task` and the
+  rest), and a request the application builds itself. These get the
+  policy's events and no `mcp_*` event of their own;
+- mcp 2.x's `subscriptions/listen` (`Client.listen`), the one request
+  that goes past `send_request`, in the SDK's `listen` function.
 
 When a server matches a block decision, the sensor raises
 `MCPPolicyBlocked` from every path. An agent blocked from a
@@ -15157,11 +15163,33 @@ server cannot bypass via list_*/read_resource/get_prompt — the
 operator's "this server is blocked" intent means ALL access
 blocked, not just tool execution.
 
+Not held to the policy are:
+
+- the handshake (`initialize`, and mcp 2.x's `server/discover`). It gives
+  the server's own name, which the policy's events and the refusal tell, and
+  records the server for the session with the policy's decision on it
+  (`mcp_server_attached`). It runs no tool and reads no data;
+- `ping`, which says nothing and which keep-alives send that the
+  application did not write;
+- notifications (`initialized`, `cancelled`, `progress`,
+  `roots/list_changed`), which get no answer. The first ends the
+  handshake, and the others tell the server about requests that were
+  allowed, or its own.
+
+One request is decided on once: a request that one of the six methods
+sends is not looked at again in `send_request`. A unit test goes through the
+public methods of the installed mcp's session and fails for one that is
+neither held to the policy nor on the test's list of those that need not be.
+
 The `originating_call_context` enum on every `policy_mcp_warn` /
 `policy_mcp_block` event tells the operator which call site
-fired the decision. `tool_name` is method-specific: populated
+fired the decision: `tool_call` (also for a tool called as a task),
+`list_tools`, `read_resource`, `get_prompt`, `list_resources` (also for
+resource templates), `list_prompts`, `session_boot`, and `other_request`
+for any other request. `tool_name` is method-specific: populated
 for `call_tool` (tool name), `read_resource` (resource URI),
-`get_prompt` (prompt name); omitted for `list_*` paths.
+`get_prompt` (prompt name) and `other_request` (the request's JSON-RPC
+method, such as `completion/complete`); omitted for `list_*` paths.
 
 Discovery family events (`mcp_tool_list`, `mcp_resource_list`,
 `mcp_prompt_list`) carry an `item_names` field — the array of
@@ -15553,12 +15581,63 @@ stamp an `MCPServerFingerprint` onto the sensor session: on mcp 1.x
 `initialize()`, the `server/discover` probe of `Client(mode="auto")`,
 and a caller adopting a prior discover result), reading the session's
 negotiated `server_info`, `protocol_version`, `server_capabilities`
-and `instructions`. mcp 2.x's high-level `Client` builds its session
-over a dispatcher rather than a marked stream pair and binds its
-transport factories at import, so `Client._build_session` is patched
-to stamp the transport and server URL from the `Client`'s target (a
-URL string is `http`; `StdioServerParameters` is `stdio` with
-`<command> <args>`; an in-process server has neither). The fingerprint's
+and `instructions`.
+
+A session's transport and its server's address come from the SDK's own
+transports, the same way on both lines: `streamable_http_client` and mcp
+1.x's `streamablehttp_client` (`http`), `sse_client` (`sse`), mcp 1.x's
+`websocket_client` (`websocket`) and `stdio_client` (`stdio`, with
+`<command> <args>` for an address). Each is a function that
+`contextlib.asynccontextmanager` made, and the sensor puts a generator of its
+own into that function's closure rather than another function into the module.
+So it does not matter who holds the function or since when, as long as it is
+called after `patch()`: a script that imports it before, `from mcp import
+stdio_client`, a framework, the SDK's `ClientSessionGroup` and `Client`. While a
+transport is open, the sensor's table `_open_streams` (`interceptor/mcp.py`)
+holds the two streams it gives to a session with the label and the address, by
+each stream's id: mcp 2.x's streams take neither an attribute nor a weak
+reference. The entry goes when the transport closes, and until then it keeps the
+streams alive, so no other stream can have the id of one. A `ClientSession` looks
+its streams up there as it is made, a session that a `Client` builds over a
+dispatcher the dispatcher's streams, and has transport and address as attributes
+of its own from then on. A stream can be a proxy of the transport's, which is
+what the tracing libraries OpenInference and OpenLLMetry give to the session: the
+sensor looks at what the proxy wraps (`__wrapped__`) and at whose methods it
+hands out (`receive.__self__`).
+
+Two more places tell the server where no transport function runs that the sensor
+changed. `StreamableHTTPTransport.post_writer` is patched, for that class is given
+the stream a session writes to and has the URL: an application can use it with
+streams of its own, the OpenAI Agents SDK does with
+`ignore_initialized_notification_failure`, and a transport that was made before
+`patch()` and entered after it (`transport = streamable_http_client(url)` at the
+top of a module) does too. `Client._build_session` is patched as well and notes
+both from the `Client`'s target: a URL, a command, or a transport of the SDK that
+was made before `patch()`, which has its arguments until it is entered. An
+in-process server has neither transport nor address. Nor has a server behind
+streams the application made itself, unless it gave them to a
+`StreamableHTTPTransport` before it made the session.
+
+A policy entry names a server by its address, so the sensor logs a warning,
+without the address, where it ought to know one and does not. It is one warning
+for each server when a session is made with streams that lead to no entry of the
+table while a transport with an address waits for its session (an application that
+gives the session an object which hides both streams, or copies the messages into
+streams of its own), and when a session cannot take the attributes. For sessions
+opened before `patch()` it is one warning for all of them, at the first call one
+makes, and it names no server. An installed mcp that has no HTTP transport the
+sensor knows gets one, and so does each transport function that it makes in
+another way. To tell the session of an in-process server from one
+that lost its address, the sensor also keeps the streams of the SDK's own
+in-process pair (`create_client_server_memory_streams`). Nothing is logged, for the
+sensor cannot know of it, when an SSE, stdio or websocket transport that was made
+before `patch()` is entered after it without a `Client`, when an application
+speaks to the server with a transport of its own, or when it copies the messages
+into the SDK's in-process pair. A unit test opens a session over
+every transport of the installed mcp and compares the address, and runs on the
+oldest, the locked and the newest mcp the sensor supports.
+
+The fingerprint's
 `server_url` is the server's shown form (see MCP Protection Policy >
 Identity model), which for a server without a URL or a command is
 `named://unidentified/<name>`, and its `name` is `unnamed` when the server
@@ -15590,9 +15669,11 @@ shared `policy_decision` block evaluated against the attached
 server at attach time. Operator sees what the policy says about
 this server without joining time-windowed policy state. Mode-
 default fall-through path populates the block with
-`decision_path="mode_default"` and no `matched_entry_id`. Allow
-decisions populate the block; deny decisions populate it AND the
-enforcement path raises `MCPPolicyBlocked`.
+`decision_path="mode_default"` and no `matched_entry_id`. The field is
+filled whether the decision is `allow`, `warn` or `block`, and none of
+them stops the handshake. With `block`, every later request that is held
+to the policy raises `MCPPolicyBlocked`; with `warn` it is reported and
+sent.
 
 `mcp_server_name_changed` records the rename itself. A rename leaves
 every policy entry for the server's URL in force, because entries match
@@ -16188,7 +16269,7 @@ GenAI dialect), which also arrives already closed.
 The MCP Protection Policy gates which Model Context Protocol servers an
 agent is allowed to talk to. It rides on the same `ClientSession` patch
 surface that powers MCP first-class observability — the policy
-machinery evaluates each `call_tool` against a fingerprinted server
+machinery evaluates each request against a fingerprinted server
 identity and emits warn / block decisions through the standard event
 pipeline. The policy is fetched once per session at sensor `init`
 (Python) or `SessionStart` (Claude Code plugin) and cached for the
@@ -16201,7 +16282,9 @@ Server identity for policy is the canonical URL (or stdio command).
 Entries match on it alone: two servers with the same URL but different
 declared names are the same enforcement target, and a server that
 reports another name, or none (an mcp 2.x server may omit its
-`server_info`), still meets the entries for its URL. The name is the
+`server_info`), still meets the entries for its URL. The one thing a
+reported name can add is a refusal or a warning (see Servers known by a
+name alone). The name is the
 display label and the tamper-evidence axis: when an agent declares a
 server with a known URL under a new name, the sensor emits a
 `mcp_server_name_changed` event so operators can see drift. The sensor,
@@ -16418,12 +16501,37 @@ no URL or command to read, by a name its platform gives it:
 | Any other server with no URL or command | `named://unidentified/<reported name>` |
 
 A name is weaker than a URL, because another server can take it: it never
-stands in for a URL that is known. An entry for one can be saved and
-resolved. The sensor gives a server in the agent's own process, and one
+allows a server whose URL or command is known. An entry for one can be saved
+and resolved. The sensor gives a server in the agent's own process, and one
 whose transport shows no address, its `named://unidentified/` address, and
 holds it to the policy under it. The other addresses are not produced: a
 Claude Code server without a definition the plugin or the Agent SDK
 interceptor can read has no address there and is not gated.
+
+**Entries for a reported name.** Whether the sensor knows a server's address
+depends on how the application connects to it, and an operator who denies a
+name does not see that. So the sensor also holds a server that it knows by a URL
+or a command to the entries for the name it reports,
+`named://unidentified/<name>`. There it decides twice: by the
+address (see Per-server resolution, the mode default included), and by the name,
+whose entries are resolved like those of any address, so when the flavor has one
+the global ones are not consulted. The decision by name counts only when it comes
+from a deny entry. The stricter of the two holds: a block over a warning over an
+allow, and of two equal ones the address's. It is one decision and one event,
+which shows the server's URL or command and names the entry that decided.
+
+An allow entry for the name gives no decision there, nor does the lack of an
+entry, and the address decides alone. So such an allow entry does not let a
+server past an allowlist or past a deny entry for its URL, for a server chooses
+the name it reports. A flavor's still is its exception to a global deny entry for
+the same name.
+
+The name is the one of the handshake, its whitespace collapsed and its case
+kept. A server that reports none, or has not answered the handshake yet, is
+`unnamed`, as in its events, and a deny entry for `named://unidentified/unnamed`
+applies to it. The rule is for names that servers report: the plugin and the
+Agent SDK interceptor know a server by its name in Claude Code's configuration,
+never as `unidentified`, and do not apply it.
 
 **Matching.** `/resolve` compares the shown form of the query with the
 shown form of each entry, so an entry with a reference matches a query with
@@ -16434,6 +16542,11 @@ a shown form has lost the defaults that can tell a URL from a command:
 as a command. So both shown forms are read once more, as an `entry`, before
 they are compared. An entry then always matches its own shown form, and a
 command `${API_BASE_URL}/mcp` matches that URL entry too.
+
+`/resolve` compares addresses only. For a server with a URL or a command it does
+not find a deny entry for the name the server reports, which applies in the
+sensor, so a preview, and the policy shown beside a server in a session's
+details, can say allow where the sensor refuses.
 
 The sensor and the plugin compare match forms: the server's, read as the
 `url` or the `command` it is, with each entry's, read as an `entry`. So a
@@ -16506,6 +16619,9 @@ A server whose URL cannot be read skips these steps and takes the strictest
 of the mode default and every deny entry for a URL, of either scope (see
 Identity model); of equally strict ones the flavor's entry decides, then the
 global one.
+
+In the sensor the entries for the name a server reports can make the result
+stricter, never less strict (see Entries for a reported name).
 
 Worked example. Global is `allowlist` mode with entries
 `[https://maps.example.com, https://search.example.com]`. Flavor
@@ -16691,9 +16807,9 @@ tab loads on mount and reloads after every mutation.
 
 ### Enforcement contracts
 
-**Sensor.** The MCP interceptor's `call_tool` patch calls
-`PolicyCache.evaluate_mcp(server_url, server_name, tool_name)` before
-invoking the wrapped method. The result is one of `allow` / `warn` /
+**Sensor.** The MCP interceptor calls the policy cache's
+`evaluate(server_url, server_name)` before a session sends a request (see
+MCP Protection Policy enforcement on all server-access paths). The result is one of `allow` / `warn` /
 `block`. On `warn` the sensor emits `policy_mcp_warn` and proceeds. On
 `block` the sensor emits `policy_mcp_block`, flushes the event queue
 synchronously (so the block lands at the dashboard before the agent
@@ -16743,9 +16859,9 @@ dispatcher in `claude_code/dispatch.mjs`; it branches on
     `{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "..."}}`
     to stdout. Claude Code refuses the call and surfaces the reason to
     the agent reasoning loop. Block in plugin context is the per-call deny rather than
-    a session-wide unreachability flag, mirroring the sensor's
-    architecture of "block at call_tool" rather than "block at
-    initialize".
+    a session-wide unreachability flag, mirroring the sensor, which
+    refuses requests to a blocked server one at a time and never the
+    handshake.
   - **unknown-allowlist** decision → `permissionDecision: "ask"` in
     the same envelope. Claude Code's built-in approval flow prompts the
     user yes / no; a previously remembered approval answers `allow`

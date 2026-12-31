@@ -16,7 +16,7 @@ On install, Flightdeck auto-creates an empty global policy in `blocklist` mode w
 
 Per-server resolution: most-specific scope wins. If the per-flavor policy has an entry for the URL, use it; else if the global policy has an entry, use it; else apply the global mode default (allowlist blocks unknown, blocklist allows unknown).
 
-Server identity is the canonical URL (or stdio command): entries match on it whatever name the server reports, and when a scope has several entries for one URL the most restrictive wins. The name is the display label and tamper-evidence axis; the displayed fingerprint is `sha256(address + 0x00 + name)`, the address as events show it: without a user name, a password or a query, and with `${NAME}` where it refers to an environment variable.
+Server identity is the canonical URL (or stdio command): entries match on it whatever name the server reports, and when a scope has several entries for one URL the most restrictive wins. The one exception is a deny entry for a reported name, below, which can only add a refusal or a warning. The name is the display label and tamper-evidence axis; the displayed fingerprint is `sha256(address + 0x00 + name)`, the address as events show it: without a user name, a password or a query, and with `${NAME}` where it refers to an environment variable.
 
 ## Writing an entry's address
 
@@ -29,6 +29,15 @@ Write a server's URL as `https://host/path`, or its command as the agent starts 
 | International host name | in its `xn--` form, `https://xn--bcher-kva.example/mcp` for `bücher.example` |
 | Address with an environment variable | the reference, `https://${MCP_HOST}/mcp` or `npx srv --region ${REGION:-eu}`. It is kept as typed, and stands for the variable's value on each agent's machine |
 | In the agent's own process, or behind a transport that shows no address (sensor only) | `named://unidentified/<the name the server reports>` |
+
+**An entry for a reported name** depends on what it says, since the sensor knows most servers by their URL or command and a server chooses the name it reports:
+
+- A **deny** entry applies in the sensor to every server that reports the name, also one with a URL or a command, unless the flavor has an entry of its own for the name. If that server has an entry of its own too, the stricter of the two decides. A server that reports no name counts as `unnamed`.
+- An **allow** entry allows only a server without a URL or a command. For any other, write the entry for its URL or command.
+- A **flavor's** entry for the name comes before a global one, as for a URL. So a flavor's allow entry is its exception to a global deny entry for the same name: for that flavor the server's URL or command alone decides.
+- In allowlist mode a **deny** entry set to warn does not let a server with a URL or a command through either: it needs an allow entry, or one set to warn, for its URL or command.
+
+The Claude Code plugin does not use such entries. The name in Claude Code's configuration is not a reported one.
 
 `named://` also takes `claude.ai`, `claude-code`, `litellm` and `openai` in the place of `unidentified`. No client reports a server under those names today, so such an entry can be saved and blocks nothing.
 
@@ -43,7 +52,7 @@ They keep applying to the servers they name, also those for a `ws://` or `wss://
 - **Some spellings are refused when you type them again:** an IPv6 address without its brackets, a host in Unicode, `127.1` and other short forms of an IPv4 address, an IPv6 zone (`%eth0`), a port over 65535, a backslash. Write the address as in the table; for `127.1`, write `127.0.0.1`. The message names the entry.
 - **An agent's server whose own URL has one of these spellings**, brackets aside, is one Flightdeck does not guess at. A deny entry blocks it. For an allow entry to apply, correct the URL in the agent's configuration, with an international host in its `xn--` form.
 
-**The preview** (Policies → MCP Protection, and `/v1/mcp-policies/resolve`) does not know an agent's environment variables. It finds an entry with a reference for the same text only, not for the value, and can say otherwise than the agent decides where the value matters.
+**The preview** (Policies → MCP Protection, and `/v1/mcp-policies/resolve`) does not know an agent's environment variables. It finds an entry with a reference for the same text only, not for the value, and can say otherwise than the agent decides where the value matters. For a URL or a command it does not find a deny entry for the name the server reports either: there the preview, and the policy shown beside a server in a session's details, can say allow where the sensor refuses.
 
 ## Configuration
 

@@ -2444,3 +2444,36 @@ repeats, and an unknown class that wraps one; ARCHITECTURE (GenAI dialect > Capt
 **Rejected alternative:** searching for the credentials, as the sensor does: the
 receiver never gets the call's arguments. Dropping every error text and tool result:
 a tool's own error says what went wrong.
+
+## D355 -- The MCP policy holds every request of a session, at the one method they all go through
+
+**Date:** 2026-12-31
+**Decision:** the sensor holds each request a `ClientSession` sends to the MCP
+policy, in `send_request`, and in `listen` for the one request that goes past it.
+The handshake, `ping` and notifications are exempt. A request with no
+`originating_call_context` of its own gets the new value `other_request`, and its
+JSON-RPC method as `tool_name`.
+**Why:** six methods were held, and a tool called as a task, a completion, a
+subscription or a request the application built itself reached a blocked server.
+An operator who blocks a server means all of it.
+**Rejected alternative:** a longer list of methods (the SDK adds some with each
+release, and a request built by hand is in no list); refusing the handshake (the
+refusal and its event could not name the server, which only the handshake tells);
+the nearest of the seven values for the others (an operator who filters by
+`read_resource` would find a log level).
+
+## D356 -- A deny entry for a reported name applies to every server that reports it; an allow entry allows none with an address
+
+**Date:** 2026-12-31
+**Decision:** in the sensor `named://unidentified/<name>` entries also apply to a
+server known by its URL or command. The name resolves like any address, flavor before
+global, and counts when a deny entry decides; the stricter of that and the decision by
+address holds, and the event names its entry.
+**Why:** operators write such an entry for the address the sensor shows. Once a sensor
+knew the server's URL the entry matched nothing, and an update reached a server that was
+blocked. A name can refuse, but not allow: any server can report any name.
+**Rejected alternative:** the address alone, with a note to rewrite entries first (who
+misses it has an open server and no event); a global deny entry whatever the flavor says
+(no form of the flavor's exception would hold for old and new sensors at once); allowing
+by name (a way past an allowlist); the rule in `/resolve` and the plugin (the name they
+get is a label or a configuration's key, not what a server reported).

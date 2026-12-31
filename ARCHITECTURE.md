@@ -15666,9 +15666,11 @@ shared `policy_decision` block evaluated against the attached
 server at attach time. Operator sees what the policy says about
 this server without joining time-windowed policy state. Mode-
 default fall-through path populates the block with
-`decision_path="mode_default"` and no `matched_entry_id`. Allow
-decisions populate the block; deny decisions populate it AND the
-enforcement path raises `MCPPolicyBlocked`.
+`decision_path="mode_default"` and no `matched_entry_id`. The field is
+filled whether the decision is `allow`, `warn` or `block`, and none of
+them stops the handshake. With `block`, every later request that is held
+to the policy raises `MCPPolicyBlocked`; with `warn` it is reported and
+sent.
 
 `mcp_server_name_changed` records the rename itself. A rename leaves
 every policy entry for the server's URL in force, because entries match
@@ -16819,9 +16821,9 @@ dispatcher in `claude_code/dispatch.mjs`; it branches on
     `{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "..."}}`
     to stdout. Claude Code refuses the call and surfaces the reason to
     the agent reasoning loop. Block in plugin context is the per-call deny rather than
-    a session-wide unreachability flag, mirroring the sensor's
-    architecture of "block at call_tool" rather than "block at
-    initialize".
+    a session-wide unreachability flag, mirroring the sensor, which
+    refuses requests to a blocked server one at a time and never the
+    handshake.
   - **unknown-allowlist** decision → `permissionDecision: "ask"` in
     the same envelope. Claude Code's built-in approval flow prompts the
     user yes / no; a previously remembered approval answers `allow`

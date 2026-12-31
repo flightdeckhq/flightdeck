@@ -371,6 +371,7 @@ flightdeck/
 │           ├── test_mcp_policy_enforcement.py
 │           ├── test_mcp_policy_enforcement_all_paths.py
 │           ├── test_mcp_server_address.py
+│           ├── test_mcp_transport_identity.py
 │           ├── test_openai_beta_chat.py
 │           ├── test_openai_parse_responses.py
 │           ├── test_originating_event_id.py
@@ -15443,12 +15444,38 @@ stamp an `MCPServerFingerprint` onto the sensor session: on mcp 1.x
 `initialize()`, the `server/discover` probe of `Client(mode="auto")`,
 and a caller adopting a prior discover result), reading the session's
 negotiated `server_info`, `protocol_version`, `server_capabilities`
-and `instructions`. mcp 2.x's high-level `Client` builds its session
-over a dispatcher rather than a marked stream pair and binds its
-transport factories at import, so `Client._build_session` is patched
-to stamp the transport and server URL from the `Client`'s target (a
-URL string is `http`; `StdioServerParameters` is `stdio` with
-`<command> <args>`; an in-process server has neither). The fingerprint's
+and `instructions`.
+
+A session's transport and its server's address come from the SDK's own
+transports, the same way on both lines: `streamable_http_client` and mcp
+1.x's `streamablehttp_client` (`http`), `sse_client` (`sse`), mcp 1.x's
+`websocket_client` (`websocket`) and `stdio_client` (`stdio`, with
+`<command> <args>` for an address). Each is a function that
+`contextlib.asynccontextmanager` made, and the sensor puts a generator of its
+own into that function's closure rather than another function into the module.
+So it does not matter who holds the function or since when: a script that
+imports it before `patch()`, `from mcp import stdio_client`, a framework, the
+SDK's `ClientSessionGroup` and `Client`. While a transport is open, the
+sensor's table `_open_streams` (`interceptor/mcp.py`) holds its read stream with
+the label and the address, by the stream's id: mcp 2.x's streams take neither an
+attribute nor a weak reference. The entry goes when the transport closes, and
+until then it keeps the stream alive, so no other stream can have its id. A
+`ClientSession` looks its read stream up there as it is made, a session that a
+`Client` builds over a dispatcher the dispatcher's stream, and has transport and
+address as attributes of its own from then on. `Client._build_session` is
+patched as well and notes both from the `Client`'s target. An in-process server
+has neither, nor has one behind streams the application made itself.
+
+A policy entry names a server by its address, so the sensor logs a warning
+where it ought to know one and does not: a session is made with a stream that is
+not in the table while a transport with an address waits for its session (an
+application that wraps the stream); a session cannot take the attributes; a
+session makes a call that was made before `patch()`; the installed mcp has no
+HTTP transport the sensor knows, or makes one in another way. A unit test opens
+a session over every transport of the installed mcp and compares the address,
+and runs on the oldest, the locked and the newest mcp the sensor supports.
+
+The fingerprint's
 `server_url` is the server's shown form (see MCP Protection Policy >
 Identity model), which for a server without a URL or a command is
 `named://unidentified/<name>`, and its `name` is `unnamed` when the server

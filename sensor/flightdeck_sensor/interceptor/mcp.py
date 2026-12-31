@@ -44,21 +44,22 @@ Adding a future operation is a one-line change to ``_PATCH_TABLE``
 plus one ``_emit_*`` function — the patch infrastructure is built for
 extension.
 
-Transport detection: each of the four transport context managers
-(``stdio_client``, ``sse_client``, ``streamablehttp_client``,
-``websocket_client``) is patched to mark the ``read`` stream object
-with a ``_flightdeck_transport`` attribute. ``ClientSession.__init__``
-is patched to read the marker off its ``read_stream`` argument and
-copy the transport label onto ``self._flightdeck_mcp_transport``.
-``_get_session_id`` returned by ``streamable_http_client``'s 3-tuple
-is preserved unchanged. When no transport marker is present (e.g. a
-caller constructs ClientSession with manually-built streams)
-``transport`` is ``None``.
+Transport detection: each of the SDK's transport context managers
+(``stdio_client``, ``sse_client``, ``streamable_http_client``,
+``websocket_client``) is patched to keep the read stream it opens, with its
+transport label and the server's address, in a table of this module while it
+is open. ``ClientSession.__init__`` is patched to look its ``read_stream``
+argument up there and to note both on the session. Nothing is written to a
+stream: mcp 2.x's take no attribute. What a transport yields is preserved
+unchanged. For a stream no transport of the SDK opened (e.g. a caller
+constructs ClientSession with manually-built streams) ``transport`` is
+``None``.
 """
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import importlib.metadata
 import json
 import logging
@@ -133,15 +134,32 @@ def _installed_mcp_version() -> str | None:
 _ORIG_ATTR_PREFIX = "_flightdeck_orig_"
 _PATCHED_SENTINEL = "_flightdeck_patched"
 
-# Stream marker attribute. Transport-client wrappers attach this onto
-# the read stream they yield; the patched ClientSession.__init__ copies
-# it onto the session instance for fast lookup at call time.
-_TRANSPORT_MARKER = "_flightdeck_transport"
-# Per-stream URL marker. Transport-context wrappers
-# stamp the server's address, as given, onto the read+write streams;
-# the patched ClientSession.__init__ copies it onto the session
-# instance for per-call policy enforcement to read.
-_STREAM_URL_MARKER = "_flightdeck_server_url"
+
+class _OpenStream:
+    """The read stream of an open transport, with the transport's label and the
+    server's address as it was given (empty for none). ``has_session`` once a
+    ClientSession was made with it."""
+
+    __slots__ = ("address", "has_session", "stream", "transport")
+
+    def __init__(self, stream: Any, transport: str, address: str) -> None:
+        self.stream = stream
+        self.transport = transport
+        self.address = address
+        self.has_session = False
+
+
+# By the id of the stream, since mcp 2.x's takes neither an attribute nor a weak
+# reference. An entry holds its stream, so no other object has its id while the
+# entry is there, and goes when the transport closes.
+_open_streams: dict[int, _OpenStream] = {}
+
+
+class UnidentifiedServerError(LookupError):
+    """A session's stream is of no open transport, and one that was given a
+    server's address has no session; or the session is from before the sensor
+    looked at any. Its class name is all that is logged."""
+
 
 # Per-instance attributes set by patched initialize / __init__ so the
 # call-time wrappers can attribute events without recomputing.
@@ -152,6 +170,9 @@ _INSTANCE_SERVER_NAME_ATTR = "_flightdeck_mcp_server_name"
 # goes into an event (see _server_address). Absent for a server in the
 # agent's own process.
 _INSTANCE_SERVER_URL_ATTR = "_flightdeck_mcp_server_url"
+# Set on every session made while the sensor is patched in, whether or not its
+# server has an address.
+_INSTANCE_SEEN_ATTR = "_flightdeck_mcp_seen"
 
 # Content-overflow thresholds.
 #
@@ -1187,6 +1208,13 @@ def _make_async_wrapper(
         server_name = getattr(self, _INSTANCE_SERVER_NAME_ATTR, None) or UNNAMED_SERVER
         transport = getattr(self, _INSTANCE_TRANSPORT_ATTR, None)
         server_url, server_kind = _server_address(self, server_name)
+        if not _was_looked_at(self):
+            log_fault(
+                _log,
+                "tell which server an MCP session talks to that was made before patch(); the MCP "
+                "policy's entries for the server do not apply to it",
+                UnidentifiedServerError(),
+            )
 
         # Policy enforcement BEFORE the call
         # runs, on every server-access path. An agent blocked from a
@@ -1273,6 +1301,14 @@ def _make_async_wrapper(
 # ----------------------------------------------------------------------
 # initialize wrapper -- fingerprint capture, no event emit
 # ----------------------------------------------------------------------
+
+
+def _was_looked_at(client_session: Any) -> bool:
+    """Whether the sensor saw the session being made, or knows its server."""
+    return any(
+        hasattr(client_session, name)
+        for name in (_INSTANCE_SEEN_ATTR, _INSTANCE_TRANSPORT_ATTR, _INSTANCE_SERVER_URL_ATTR)
+    )
 
 
 def _server_address(client_session: Any, server_name: str) -> tuple[str, Kind]:
@@ -1466,19 +1502,37 @@ def _make_build_session_wrapper(orig_build_session: Any) -> Any:
 
 
 # ----------------------------------------------------------------------
-# __init__ wrapper -- transport marker copy
+# __init__ wrapper -- the server of the session's stream
 # ----------------------------------------------------------------------
 
 
-def _make_init_wrapper(orig_init: Any) -> Any:
-    """Patch ClientSession.__init__ to copy the transport marker off
-    the read stream onto the session instance.
+def _identify(client_session: Any, read_stream: Any) -> None:
+    """Note on a session which transport opened its read stream, and the
+    server's address, for the policy and for its events.
 
-    Stream marking happens in the patched transport context managers
-    (stdio / sse / http / websocket). When a caller constructs
-    ``ClientSession`` with hand-built streams that lack the marker,
-    transport stays ``None`` and per-event ``transport`` lands as null —
-    documented behaviour, not an error.
+    Streams of the caller's own making have neither, which is no fault. It is
+    one when a transport that was given an address is open and no session has its
+    stream: that is most likely this session's, behind something the sensor does
+    not know, and the policy's entries for the server do not apply to it."""
+    setattr(client_session, _INSTANCE_SEEN_ATTR, True)
+    opened = _open_streams.get(id(read_stream))
+    if opened is not None and opened.stream is read_stream:
+        opened.has_session = True
+        setattr(client_session, _INSTANCE_TRANSPORT_ATTR, opened.transport)
+        if opened.address:
+            setattr(client_session, _INSTANCE_SERVER_URL_ATTR, opened.address)
+    elif any(each.address and not each.has_session for each in list(_open_streams.values())):
+        raise UnidentifiedServerError
+
+
+def _make_init_wrapper(orig_init: Any) -> Any:
+    """Patch ClientSession.__init__ to note the server of the read stream it
+    is given on the session instance (:func:`_identify`).
+
+    The patched transport context managers (stdio / sse / http / websocket)
+    keep the streams they open. When a caller constructs ``ClientSession`` with
+    hand-built streams, transport stays ``None`` and per-event ``transport``
+    lands as null — documented behaviour, not an error.
     """
 
     def _patched_init(self: Any, *args: Any, **kwargs: Any) -> None:
@@ -1489,21 +1543,18 @@ def _make_init_wrapper(orig_init: Any) -> Any:
         read_stream = args[0] if args else kwargs.get("read_stream")
         if read_stream is None:
             # mcp 2.x: a session built over a dispatcher (mcp.Client
-            # given a transport) reaches the marked streams through it.
+            # given a transport) reaches the transport's stream through it.
             dispatcher = kwargs.get("dispatcher")
             read_stream = getattr(dispatcher, "_read_stream", None)
-
-        if read_stream is not None:
-            transport = getattr(read_stream, _TRANSPORT_MARKER, None)
-            if transport is not None:
-                with contextlib.suppress(Exception):
-                    setattr(self, _INSTANCE_TRANSPORT_ATTR, transport)
-            # Copy the server URL marker so per-call
-            # policy enforcement can fingerprint without re-parsing.
-            server_url = getattr(read_stream, _STREAM_URL_MARKER, None)
-            if server_url is not None:
-                with contextlib.suppress(Exception):
-                    setattr(self, _INSTANCE_SERVER_URL_ATTR, server_url)
+        try:
+            _identify(self, read_stream)
+        except Exception as exc:
+            log_fault(
+                _log,
+                "tell which server an MCP session talks to, though a transport was given its "
+                "address; the MCP policy's entries for the server do not apply to it",
+                exc,
+            )
 
     _patched_init.__name__ = "__init__"
     _patched_init.__qualname__ = "ClientSession.__init__"
@@ -1511,56 +1562,66 @@ def _make_init_wrapper(orig_init: Any) -> Any:
 
 
 # ----------------------------------------------------------------------
-# Transport client patches -- mark streams with a transport label
+# Transport client patches -- which server a stream leads to
 # ----------------------------------------------------------------------
 
 
-def _wrap_transport_client(orig_factory: Any, transport_label: str) -> Any:
-    """Wrap an async-context-manager transport factory so the streams it
-    yields carry a ``_flightdeck_transport`` marker.
+def _observing(open_transport: Any, transport_label: str) -> Any:
+    """The generator function of a transport that opens ``open_transport``, a
+    transport factory, and keeps its read stream in :data:`_open_streams` with
+    the server it was given for as long as it is open. Handles 2-tuple yields
+    (stdio / sse / websocket, and every transport on mcp 2.x) and 3-tuple ones
+    (streamable HTTP on 1.x), which pass through as they are."""
 
-    Handles both 2-tuple yields (stdio / sse / websocket) and 3-tuple
-    yields (streamable_http_client returns ``(read, write,
-    _get_session_id)``). Stream marking is best-effort — if
-    ``setattr`` raises (e.g. read-only proxy in a future SDK version)
-    we log at debug and yield the unmarked tuple. The MCP call then
-    lands with ``transport=null`` rather than crashing.
-    """
-    from contextlib import asynccontextmanager
-
-    @asynccontextmanager
-    async def _wrapped(*args: Any, **kwargs: Any) -> Any:
-        # Capture the server URL from the transport
-        # factory's args before yielding control. The patched
-        # ClientSession.__init__ copies this marker onto the session
-        # instance so per-call policy enforcement can fingerprint
-        # without re-parsing.
-        server_url_marker = _extract_server_url(transport_label, args, kwargs)
-        async with orig_factory(*args, **kwargs) as result:
+    async def _observed(*args: Any, **kwargs: Any) -> Any:
+        address = ""
+        try:
+            address = _extract_server_url(transport_label, args, kwargs)
+        except Exception as exc:
+            log_fault(
+                _log,
+                f"read the address an MCP {transport_label} transport is given; the MCP policy's "
+                f"entries for the server do not apply to it",
+                exc,
+            )
+        async with open_transport(*args, **kwargs) as streams:
+            # What is no pair of streams is kept as well: no session has it, which
+            # _identify says.
+            read = streams[0] if isinstance(streams, tuple) and streams else streams
+            _open_streams[id(read)] = _OpenStream(read, transport_label, address)
             try:
-                if isinstance(result, tuple) and len(result) >= 2:
-                    read, write = result[0], result[1]
-                    with contextlib.suppress(Exception):
-                        setattr(read, _TRANSPORT_MARKER, transport_label)
-                    with contextlib.suppress(Exception):
-                        setattr(write, _TRANSPORT_MARKER, transport_label)
-                    if server_url_marker:
-                        with contextlib.suppress(Exception):
-                            setattr(read, _STREAM_URL_MARKER, server_url_marker)
-                        with contextlib.suppress(Exception):
-                            setattr(write, _STREAM_URL_MARKER, server_url_marker)
-            except Exception as exc:  # pragma: no cover - defensive
-                log_fault(
-                    _log,
-                    f"mark the streams of an MCP {transport_label} transport",
-                    exc,
-                    level=logging.DEBUG,
-                )
-            yield result
+                yield streams
+            finally:
+                _open_streams.pop(id(read), None)
 
-    _wrapped.__name__ = getattr(orig_factory, "__name__", "transport_client")
-    _wrapped.__doc__ = getattr(orig_factory, "__doc__", None)
-    return _wrapped
+    return _observed
+
+
+def _wrap_transport_client(orig_factory: Any, transport_label: str) -> Any:
+    """``orig_factory``, observed, as a factory of its own."""
+    return functools.update_wrapper(
+        contextlib.asynccontextmanager(_observing(orig_factory, transport_label)), orig_factory
+    )
+
+
+# The code every function has that ``contextlib.asynccontextmanager`` makes.
+_CONTEXT_MANAGER_CODE = contextlib.asynccontextmanager(_observing(None, "")).__code__
+
+
+def _generator_cell(factory: Any) -> Any:
+    """Where a transport factory keeps the generator function it runs, which is
+    in the closure of the function ``contextlib.asynccontextmanager`` made. None
+    for a factory made another way.
+
+    The factory is the same object wherever it was imported. ``from mcp import
+    stdio_client`` and the SDK's own ``ClientSessionGroup`` hold it from before
+    the sensor is started, and a function put in its place in its module would
+    not reach them."""
+    while factory is not None:
+        if getattr(factory, "__code__", None) is _CONTEXT_MANAGER_CODE:
+            return factory.__closure__[0]
+        factory = getattr(factory, "__wrapped__", None)
+    return None
 
 
 def _extract_server_url(
@@ -1571,8 +1632,9 @@ def _extract_server_url(
     """Recover the server URL from a transport factory's call args.
 
     HTTP / SSE / WebSocket: the URL is positional arg 0 or
-    ``kwargs.get("url")``. Returned verbatim — canonicalisation
-    happens at policy-evaluation time.
+    ``kwargs.get("url")``, as text also when it is a URL object, which
+    httpx takes. Returned verbatim — canonicalisation happens at
+    policy-evaluation time.
 
     Stdio: arg 0 is a ``StdioServerParameters`` (dataclass with
     ``command`` + ``args`` + ``env`` fields). We construct a
@@ -1583,14 +1645,9 @@ def _extract_server_url(
     (:func:`_server_address`).
     """
     if transport_label in ("http", "sse", "websocket"):
-        if args:
-            first = args[0]
-            if isinstance(first, str):
-                return first
-        url_kw = kwargs.get("url")
-        if isinstance(url_kw, str):
-            return url_kw
-        return ""
+        url = args[0] if args else kwargs.get("url")
+        text = str(url)
+        return text if isinstance(url, str) or "://" in text else ""
 
     if transport_label == "stdio":
         # StdioServerParameters lives in mcp.client.stdio. Avoid
@@ -1664,9 +1721,11 @@ def _unpatch_client_class() -> None:
 
 
 def _patch_transport_modules(quiet: bool) -> None:
-    """Wrap each transport client factory to mark streams with a label."""
+    """Have each transport client factory keep the streams it opens
+    (:func:`_observing`), whichever module holds the factory."""
     import importlib
 
+    observed = set()
     for module_path, attr_name, label in _TRANSPORT_PATCHES:
         try:
             module = importlib.import_module(module_path)
@@ -1679,12 +1738,33 @@ def _patch_transport_modules(quiet: bool) -> None:
         if orig is None:  # pragma: no cover - alias absent on older mcp
             continue
 
+        observed.add(label)
         if getattr(module, f"{_PATCHED_SENTINEL}_{attr_name}", False):
             continue
 
-        setattr(module, f"{_ORIG_ATTR_PREFIX}{attr_name}", orig)
-        setattr(module, attr_name, _wrap_transport_client(orig, label))
+        cell = _generator_cell(orig)
+        if cell is None:
+            setattr(module, f"{_ORIG_ATTR_PREFIX}{attr_name}", orig)
+            setattr(module, attr_name, _wrap_transport_client(orig, label))
+            log_fault(
+                _log,
+                f"observe {module_path}.{attr_name} wherever it was imported; the MCP policy's "
+                f"entries for a server do not apply where that was before the sensor started",
+                TypeError(),
+            )
+        else:
+            generator = cell.cell_contents
+            setattr(module, f"{_ORIG_ATTR_PREFIX}{attr_name}", (cell, generator))
+            cell.cell_contents = _observing(contextlib.asynccontextmanager(generator), label)
         setattr(module, f"{_PATCHED_SENTINEL}_{attr_name}", True)
+
+    if "http" not in observed and _MCP_AVAILABLE:
+        log_fault(
+            _log,
+            "find the HTTP transport of the installed mcp; the MCP policy's entries for a URL do "
+            "not apply to the servers it connects to",
+            AttributeError(),
+        )
 
 
 def _unpatch_transport_modules() -> None:
@@ -1700,7 +1780,11 @@ def _unpatch_transport_modules() -> None:
         orig = getattr(module, f"{_ORIG_ATTR_PREFIX}{attr_name}", None)
         if orig is None:
             continue
-        setattr(module, attr_name, orig)
+        if isinstance(orig, tuple):
+            cell, generator = orig
+            cell.cell_contents = generator
+        else:
+            setattr(module, attr_name, orig)
         with contextlib.suppress(AttributeError):
             delattr(module, f"{_ORIG_ATTR_PREFIX}{attr_name}")
         with contextlib.suppress(AttributeError):
@@ -1716,9 +1800,9 @@ def patch_mcp_classes(quiet: bool = False) -> None:
     """Install class-level patches on ``mcp.client.session.ClientSession``.
 
     Patches ``__init__``, ``initialize``, and the six event-emitting
-    methods listed in :data:`_PATCH_TABLE`. Also wraps every transport
-    client context manager so the streams they yield carry a
-    ``_flightdeck_transport`` marker.
+    methods listed in :data:`_PATCH_TABLE`. Also has every transport
+    client context manager keep the streams it opens with the server they
+    lead to.
 
     Idempotent: a second call is a no-op. Silent no-op when the ``mcp``
     package is not installed; logs a WARNING (even when ``quiet``) when

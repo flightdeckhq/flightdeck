@@ -120,16 +120,23 @@ def test_unpatch_restores_adopt_and_build_session() -> None:
     assert Client._build_session is original_build
 
 
-async def test_client_given_a_transport_keeps_the_stream_markers(patched: Session) -> None:
-    """mcp.Client handed a transport wraps the marked streams in a
+def _opened(monkeypatch: pytest.MonkeyPatch, stream: Any, transport: str, address: str) -> None:
+    """``stream`` as one that a transport of the SDK has open."""
+    opened = mcp_interceptor._OpenStream(stream, transport, address)
+    monkeypatch.setitem(mcp_interceptor._open_streams, id(stream), opened)
+
+
+async def test_client_given_a_transport_keeps_the_streams_server(
+    patched: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mcp.Client handed a transport wraps its streams in a
     dispatcher; the session it builds still carries the transport and URL
     the patched transport recorded, so policy can resolve the server."""
     import anyio
     from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
 
     send, receive = anyio.create_memory_object_stream[Any](1)
-    receive._flightdeck_transport = "stdio"  # type: ignore[attr-defined]
-    receive._flightdeck_server_url = "uvx mcp-server-git"  # type: ignore[attr-defined]
+    _opened(monkeypatch, receive, "stdio", "uvx mcp-server-git")
     try:
         from mcp.client.session import ClientSession
 
@@ -141,7 +148,9 @@ async def test_client_given_a_transport_keeps_the_stream_markers(patched: Sessio
         await receive.aclose()
 
 
-async def test_a_server_that_does_not_identify_itself_is_unnamed(patched: Session) -> None:
+async def test_a_server_that_does_not_identify_itself_is_unnamed(
+    patched: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The ``server/discover`` result may carry no server info. The server
     is recorded all the same, by the address its transport recorded."""
     import anyio
@@ -151,8 +160,7 @@ async def test_a_server_that_does_not_identify_itself_is_unnamed(patched: Sessio
     from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
     send, receive = anyio.create_memory_object_stream[Any](1)
-    receive._flightdeck_transport = "http"  # type: ignore[attr-defined]
-    receive._flightdeck_server_url = "https://u:p@Docs.example/mcp?k=1"  # type: ignore[attr-defined]
+    _opened(monkeypatch, receive, "http", "https://u:p@Docs.example/mcp?k=1")
     try:
         session = ClientSession(dispatcher=JSONRPCDispatcher(receive, send))
         versions = list(MODERN_PROTOCOL_VERSIONS)

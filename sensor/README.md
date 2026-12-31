@@ -322,6 +322,14 @@ llama-index, claude-agent-sdk, openai-agents or google-adk, and litellm download
 is imported) only if your application imports it. `unpatch()` (and
 `teardown()`) stops patching SDKs as they are imported.
 
+The order does not matter for MCP either: the sensor knows the server of a
+connection by its URL or command also where your application, or a framework,
+imported the transport function (`from mcp.client.streamable_http import
+streamable_http_client`) before `patch()`. What has to come after `patch()` is
+the connection. The calls of a session opened earlier are reported, but the
+sensor does not know which server it talks to, so no MCP policy entry for the
+server's URL applies to them; the sensor logs a warning about it.
+
 | Framework | Interceptor | Entry points |
 | --- | --- | --- |
 | Anthropic SDK — every client class (`Anthropic`, `AnthropicBedrock`, `AnthropicVertex`, `AnthropicFoundry`, `AnthropicAWS`, `AnthropicBedrockMantle`, `AnthropicGoogleCloud` and their async forms), direct or via a framework that constructs one internally (LangChain, LlamaIndex, CrewAI native) | `patch_anthropic_classes` | `messages.create` (including `stream=True`), `.stream`, `.parse`, async + sync, beta resources, the raw view (`with_raw_response`) and the streaming view (`with_streaming_response`, metered at `parse()`); streamed calls are metered from the in-stream usage events, and a raw stream (`create(stream=True)`) is assembled with the SDK's own accumulator, so it stores its response under `capture_prompts` and emits its `tool_call` events like a non-streamed call; every `post_call` carries `provider_metadata.platform` (`anthropic`, `bedrock`, `bedrock-mantle`, `aws`, `vertex`, `google-cloud`, `foundry`, or a gateway's host) |

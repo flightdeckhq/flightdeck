@@ -173,9 +173,12 @@ def _with_anthropic(providers: Providers, text: str) -> None:  # noqa: F811
 
 
 def _with_litellm(providers: Providers, text: str) -> None:  # noqa: F811
+    # The oldest litellm sends no conversation with a tool's result without tools.
+    ask = {"name": "ask", "parameters": {"type": "object", "properties": {}}}
     litellm.completion(
         model=f"anthropic/{CLAUDE_MODEL}",
         messages=_chat_messages(text),
+        tools=[{"type": "function", "function": ask}],
         api_key="k",
         client=credentials._litellm_client(providers),
     )

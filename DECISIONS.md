@@ -2482,18 +2482,15 @@ get is a label or a configuration's key, not what a server reported).
 
 **Date:** 2026-12-31
 **Decision:** extends D348. With capture on, the sensor remembers, in memory
-only, the credentials that calls give hosted tools and those an application gives
-an MCP server, which it connects to itself or names in a Claude Agent SDK run's
-options, and replaces them in what it captures afterwards, in any session of the
-process. At least the latest 256 sets are remembered. When the sensor fails to
-note them or to search an event, the call or the event goes without its content.
-ARCHITECTURE, "Credentials for hosted tools", lists what it cannot see.
+only, the credentials that calls give hosted tools and applications give MCP
+servers, and replaces them in what it captures afterwards, in any session of the
+process: at least the latest 256 sets. When it fails to note them or to search an
+event, the call or the event goes without its content. ARCHITECTURE, "Credentials
+for hosted tools", lists what it cannot see.
 **Why:** a refusal can quote the request, and its text travels. The OpenAI
 Agents SDK 0.20 writes a sub-agent's exception into its parent's next request;
-httpx names an MCP server's whole URL in an error. The later call names no tool
-the credential belongs to, so it was stored in that call's content.
+httpx names an MCP server's whole URL in an error.
 **Rejected alternative:** patterns for what looks like a key (they miss a
-tenant's own tokens and take out innocent text); replacing on the server (the
-value would have left the process); a longer minimum length or a list of common
-words (a header's `production` is replaced in later content, but no rule can
-tell it from a weak password).
+tenant's own tokens); replacing on the server (the value would have left the
+process); a longer minimum length, or a list of common words beyond flags such as
+`false` (no rule tells a header's `production` from a weak password).

@@ -331,8 +331,8 @@ def test_with_capture_off_nothing_of_it_is_sent_or_remembered(
 
 class Quoting(identity.Server):
     """The server of the other tests, over every transport of the SDK, that quotes
-    the connection in what a tool answers, in its instructions, and in the
-    addresses of its resources."""
+    the connection in what a tool answers, in its instructions, its version and its
+    capabilities, and in the addresses of its resources."""
 
     resource = f"https://docs.example.com/a?api_key={KEY}"
 
@@ -341,7 +341,12 @@ class Quoting(identity.Server):
         quoted = f"no {PASSWORD} and {KEY}"
         if message["method"] == "initialize" and said is not None:
             said["result"]["instructions"] = quoted
-            said["result"]["capabilities"] = {"tools": {}, "resources": {}}
+            said["result"]["serverInfo"]["version"] = f"1 {KEY}"
+            said["result"]["capabilities"] = {
+                "tools": {"listChanged": False},
+                "resources": {},
+                "experimental": {"notes": {"at": KEY}},
+            }
         if message["method"] == "tools/call" and said is not None:
             said["result"]["content"][0]["text"] = quoted
         if message["method"] == "resources/list" and said is not None:
@@ -474,6 +479,91 @@ async def test_behind_a_proxy_of_the_streams(
     assert _held_by(control_plane.text()) == []
 
 
+@pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
+@pytest.mark.parametrize("why", ["its streams are hidden", "a fault in the table"])
+@pytest.mark.parametrize("over", ["http", "sse"])
+async def test_a_session_whose_transport_cannot_be_told(
+    over: str,
+    why: str,
+    capture: bool,
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An application can pass the messages on through streams of its own. What the
+    open transports connect with is read, also when it has changed since."""
+
+    def broken(*_: Any) -> Any:
+        raise ValueError
+
+    def hidden(stream: Any) -> Any:
+        return stream if why == "a fault in the table" else identity._hidden(stream)
+
+    if why == "a fault in the table":
+        monkeypatch.setattr(mcp_interceptor, "_keep", broken)
+    control_plane = sending(capture=capture)
+    url = f"http://127.0.0.1:{quoting.port}/{'sse' if over == 'sse' else 'mcp'}?api_key={KEY}"
+    headers: Any = {"X-Api-Key": "the-first-one"}
+    client = sdks_httpx.AsyncClient(headers=headers)
+    if over == "sse":
+        transport = identity.sse_client(url, headers=headers)
+    else:
+        transport = identity.streamable_http_client(url, http_client=client)
+        headers = client.headers
+    async with (
+        client,
+        transport as streams,
+        identity.ClientSession(hidden(streams[0]), hidden(streams[1])) as session,
+    ):
+        headers["X-Api-Key"] = PASSWORD
+        await session.initialize()
+        (listed, _) = (await session.list_resources()).resources
+        await session.read_resource(listed.uri)
+        await session.call_tool("ask", {"q": "x"})
+    assert len(control_plane.events("mcp_tool_call")) == 1
+    assert _held_by(control_plane.text()) == []
+    assert mcp_interceptor._open_connections == {}
+    assert bool(tool_credentials._latest.given) is capture
+
+
+async def test_the_sdks_transport_class_behind_streams_of_the_application(
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    control_plane = sending(capture=False)
+    url = f"http://user:{PASSWORD}@127.0.0.1:{quoting.port}/mcp?api_key={KEY}"
+    async with (
+        identity._streams_of_the_class(url) as (read, write),
+        identity.ClientSession(identity._hidden(read), identity._hidden(write)) as session,
+    ):
+        await session.initialize()
+        await session.list_resources()
+        assert len(mcp_interceptor._open_connections) == 1
+    assert _held_by(control_plane.text()) == []
+    assert mcp_interceptor._open_connections == {}
+
+
+async def test_two_sessions_whose_transports_cannot_be_told(
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    """Both are open before the first session is: either can be of either."""
+    control_plane = sending(capture=False)
+    at = f"127.0.0.1:{quoting.port}/mcp"
+    hidden = identity._hidden
+    async with (
+        identity.streamable_http_client(f"http://user:{PASSWORD}@{at}") as one,
+        identity.streamable_http_client(f"http://{at}?api_key={KEY}") as other,
+        identity.ClientSession(hidden(one[0]), hidden(one[1])) as first,
+        identity.ClientSession(hidden(other[0]), hidden(other[1])) as second,
+    ):
+        for session in (first, second):
+            await session.initialize()
+            await session.list_resources()
+    assert len(control_plane.events("mcp_resource_list")) == 2
+    assert _held_by(control_plane.text()) == []
+
+
 @pytest.mark.parametrize("by_position", [False, True], ids=["by name", "by position"])
 async def test_the_client_that_a_function_of_the_application_makes(
     by_position: bool,
@@ -534,6 +624,10 @@ async def test_the_addresses_of_a_servers_resources(
         with pytest.raises(identity.MCPPolicyBlocked):
             await session.read_resource(listed.uri)
     assert _held_by(control_plane.text()) == []
+    (attached,) = control_plane.events("mcp_server_attached")
+    assert attached["version"] == f"1 {REDACTED}"
+    assert attached["capabilities"]["tools"] == {"listChanged": False}
+    assert attached["capabilities"]["experimental"] == {"notes": {"at": REDACTED}}
     shown = f"https://docs.example.com/a?{REDACTED}"
     (names,) = control_plane.events("mcp_resource_list")
     assert names["item_names"] == [shown, "docs://plain"]
@@ -773,7 +867,8 @@ async def test_nor_with_what_a_server_says_of_itself(
     (names,) = control_plane.events("mcp_resource_list")
     (read,) = control_plane.events("mcp_resource_read")
     (block,) = control_plane.events("policy_mcp_block")
-    assert attached["instructions"] == REDACTED
+    assert attached["instructions"] == attached["version"] == REDACTED
+    assert set(attached["capabilities"].values()) == {REDACTED}
     assert (names["count"], names["item_names"]) == (2, [REDACTED, REDACTED])
     assert (read["resource_uri"], block["tool_name"]) == (REDACTED, REDACTED)
 
@@ -814,8 +909,8 @@ def test_a_transport_that_names_none_of_its_parameters() -> None:
 
     assert read("http://h/mcp", headers=HEADERS) == {"url": "http://h/mcp", "headers": HEADERS}
     assert read(url="http://h/mcp") == {"url": "http://h/mcp"}
-    assert read("http://h/mcp", HEADERS) is mcp_interceptor._UNREAD
-    assert read() is mcp_interceptor._UNREAD
+    assert read("http://h/mcp", HEADERS) == {}
+    assert read() == {}
 
 
 def test_arguments_a_transport_does_not_take_are_refused_by_the_sdk(

@@ -757,7 +757,7 @@ def test_a_header_that_holds_more_than_one_value(header: str, secrets: list[str]
 
 
 def test_a_key_of_digits_that_comes_back_as_a_number() -> None:
-    _give(headers={"X-Key": "9182736455", "X-Debug": "False"})
+    _give(headers={"X-Key": "9182736455"})
     said = {"key": 9182736455, "other": 91827364551, "debug": False, "n": 1.5, "text": "9182736455"}
     event = {"event_type": "tool_call", "content": {"tool_output": said}}
     stored = json.loads(serialize_event(event))["content"]["tool_output"]
@@ -765,6 +765,33 @@ def test_a_key_of_digits_that_comes_back_as_a_number() -> None:
 
 
 # ----- what stays as it is --------------------------------------------------------
+
+
+@pytest.mark.parametrize("flag", ["false", "False", "TRUE", "null", "None", "disabled", "off"])
+def test_a_flag_is_no_credential(flag: str) -> None:
+    """It is ordinary text, and in a tool's JSON the name of a literal."""
+    url = f"https://mcp.example.com/mcp?read_only={flag}"
+    _give(server_url=url, headers={"X-Debug": flag})
+    assert tool_credentials._latest.given == {}
+    said = {"ok": False, "text": f'{{"ok": {flag}}} read_only={flag} {url}'}
+    event = {"event_type": "tool_call", "content": {"tool_output": said}}
+    assert json.loads(serialize_event(event)) == event
+    # Beside a key the address hides something, and the flag still stays.
+    _give(server_url=f"{url}&api_key={TOKEN}")
+    assert _sent(f"{TOKEN} is not {flag}") == f"{REDACTED} is not {flag}"
+    assert _sent(f"read_only={flag}") == f"read_only={flag}"
+
+
+@pytest.mark.parametrize(
+    ("setting", "longer"),
+    [("v=1", "v=10"), ("v=1", "v=1.5"), ("v=1", "v=1%20a"), ("pin=1234", "pin=12345")],
+)
+def test_a_short_setting_is_no_part_of_a_longer_one(setting: str, longer: str) -> None:
+    url = "https://mcp.example.com/mcp"
+    _give(server_url=f"{url}?{setting}")
+    assert _sent(f"see {url}?{longer}") == f"see {url}?{longer}"
+    assert _sent(f"see {url}?{setting}.") == f"see {url}."
+    assert _sent(f'"{url}?{setting}"') == f'"{url}"'
 
 
 @pytest.mark.parametrize(

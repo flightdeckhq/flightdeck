@@ -248,9 +248,16 @@ _MCP_BLOCK_FLUSH_TIMEOUT_SECS = 5.0
 # ----------------------------------------------------------------------
 
 
-# What stands for the arguments of a transport that the sensor could not read:
-# nothing in it is found, which :func:`_remember_connection` says.
-_UNREAD: dict[str, Any] = {}
+# What each transport that is open connects with (see :func:`_connection_given`), by
+# its id. Beside :data:`_open_streams`, which tells a session's own from the others
+# where it can: for a session it cannot tell, any of these can be its own.
+_open_connections: dict[int, dict[str, Any]] = {}
+
+
+def _unread() -> dict[str, Any]:
+    """What stands for the arguments of a transport that the sensor could not read:
+    nothing in it is found, which :func:`_remember_connection` says."""
+    return {}
 
 
 def _connection_given(
@@ -270,7 +277,7 @@ def _connection_given(
     if "url" not in given and len(args) <= 1:
         # It names none of its parameters; the URL is the first of a transport's.
         given = {"url": args[0], **kwargs} if args else kwargs
-    return given if "url" in given else _UNREAD
+    return given if "url" in given else _unread()
 
 
 def _with_its_client_noted(
@@ -304,7 +311,7 @@ def _connecting(
         _remember_connection(connection)
         return connection, *_with_its_client_noted(connection, args, kwargs)
     except Exception:
-        return _UNREAD, args, kwargs
+        return _unread(), args, kwargs
 
 
 def _authorization(auth: Any) -> Any:
@@ -355,27 +362,38 @@ def _remember_connection(connection: dict[str, Any] | None) -> bool:
     return True
 
 
+def _connections_of(client_session: Any) -> list[dict[str, Any]]:
+    """What the application connects a session to its server with. Of a session whose
+    transport the sensor cannot tell (the application passes the messages on through
+    streams of its own), what every open transport connects with."""
+    try:
+        own = getattr(client_session, _INSTANCE_CONNECTION_ATTR)
+    except AttributeError:
+        return list(_open_connections.values())
+    return [] if own is None else [own]
+
+
 def _connection_noted(client_session: Any) -> bool:
     """:func:`_remember_connection` for that of a session, again: a token can be new,
     and the sensor's session can have started after the connection."""
-    return _remember_connection(getattr(client_session, _INSTANCE_CONNECTION_ATTR, None))
+    return all([_remember_connection(each) for each in _connections_of(client_session)])
 
 
 def _said_by_its_server(client_session: Any, said: Any) -> Any:
-    """What a server says that goes with capture off too, the addresses of its
-    resources and its instructions, without the credentials it is connected to
-    with. They are read for this alone, and nothing of them is kept. ``<redacted>``
-    when they cannot be read."""
-    connection = getattr(client_session, _INSTANCE_CONNECTION_ATTR, None)
-    if connection is None or said is None:
+    """What a server says of itself, which goes with capture off too, without the
+    credentials it is connected to with. They are read for this alone, and nothing
+    of them is kept. ``<redacted>`` when they cannot be read."""
+    if said is None:
         return said
     try:
-        return taken_out(_credentials_of(connection, remembered=False), said)
+        for connection in _connections_of(client_session):
+            said = taken_out(_credentials_of(connection, remembered=False), said)
+        return said
     except Exception as exc:
         log_fault(
             _log,
-            "take what an MCP server is connected to with out of the addresses or the "
-            "instructions it gives, which are left out",
+            "take what an MCP server is connected to with out of what it says of itself, "
+            "which is left out",
             exc,
         )
         return hidden(said)
@@ -1619,6 +1637,14 @@ def _instructions_to_store(client_session: Any, instructions: Any) -> Any:
     return earlier_ones_taken_out_of(said) if isinstance(said, str) else said
 
 
+def _capabilities_to_store(client_session: Any, capabilities: Any) -> dict[str, Any]:
+    """A server's capabilities, which can hold any JSON, in the same way. The
+    protocol's own names for them stay."""
+    declared = _capabilities_dict(capabilities)
+    said = _said_by_its_server(client_session, list(declared.values()))
+    return dict(zip(declared, said, strict=True))
+
+
 def _record_server_identity(
     client_session: Any,
     *,
@@ -1659,8 +1685,8 @@ def _record_server_identity(
             name=name,
             transport=transport,
             protocol_version=protocol_version,
-            version=version,
-            capabilities=_capabilities_dict(capabilities),
+            version=_said_by_its_server(client_session, version),
+            capabilities=_capabilities_to_store(client_session, capabilities),
             instructions=_instructions_to_store(client_session, instructions),
             # The dashboard's SessionDrawer resolves each server against
             # the active policy by it.
@@ -1789,7 +1815,7 @@ def _connection_of(server: Any) -> dict[str, Any] | None:
         label = _generator_labels.get(id(getattr(server, "func", None)))
         return _connection_given(label, server.func, server.args, server.kwds) if label else None
     except Exception:
-        return _UNREAD
+        return _unread()
 
 
 def _make_build_session_wrapper(orig_build_session: Any) -> Any:
@@ -1886,8 +1912,8 @@ def _identify(client_session: Any, streams: tuple[Any, ...], in_process: bool) -
             setattr(client_session, _INSTANCE_TRANSPORT_ATTR, opened.transport)
             if opened.address:
                 setattr(client_session, _INSTANCE_SERVER_URL_ATTR, opened.address)
-            if opened.connection is not None:
-                setattr(client_session, _INSTANCE_CONNECTION_ATTR, opened.connection)
+            # None too, for a server that is started by a command.
+            setattr(client_session, _INSTANCE_CONNECTION_ATTR, opened.connection)
     except Exception as exc:
         if opened is None or not opened.address:
             raise
@@ -2029,12 +2055,17 @@ def _observing(open_transport: Any, transport_label: str) -> Any:
     async def _observed(*args: Any, **kwargs: Any) -> Any:
         address = _address_given(transport_label, args, kwargs)
         connection, args, kwargs = _connecting(transport_label, open_transport, args, kwargs)
-        async with open_transport(*args, **kwargs) as streams:
-            opened = _noted(transport_label, streams, address, connection)
-            try:
-                yield streams
-            finally:
-                _let_go(opened)
+        if connection is not None:
+            _open_connections[id(connection)] = connection
+        try:
+            async with open_transport(*args, **kwargs) as streams:
+                opened = _noted(transport_label, streams, address, connection)
+                try:
+                    yield streams
+                finally:
+                    _let_go(opened)
+        finally:
+            _open_connections.pop(id(connection), None)
 
     return _observed
 
@@ -2060,18 +2091,23 @@ def _make_post_writer_wrapper(post_writer: Any) -> Any:
             "http_client": args[0] if args else kwargs.get("client"),
         }
         _remember_connection(connection)
+        _open_connections[id(connection)] = connection
         opened = _noted("http", (write_stream,), address, connection)
+
+        def _closed() -> None:
+            _open_connections.pop(id(connection), None)
+            _let_go(opened)
 
         async def _written() -> Any:
             try:
                 return await post_writer(self, *args, **kwargs)
             finally:
-                _let_go(opened)
+                _closed()
 
         running = _written()
         # A task that is cancelled before it has started runs no line of it.
         with contextlib.suppress(Exception):
-            weakref.finalize(running, _let_go, opened).atexit = False
+            weakref.finalize(running, _closed).atexit = False
         return running
 
     return _patched_post_writer

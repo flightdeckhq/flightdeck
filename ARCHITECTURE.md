@@ -951,8 +951,9 @@ def init(
 
     When capture_prompts=False (default):
         Event payloads contain metadata such as token counts, model, latency
-        and tool names, and for MCP the server's name, its instructions, and
-        the names and addresses of what it offers.
+        and tool names, and for MCP each server's name, version,
+        capabilities, address and instructions, and the names and addresses
+        of what it offers.
         No message content, no system prompts, no tool inputs/outputs.
 
     When capture_prompts=True:
@@ -16023,11 +16024,16 @@ the password in a `Basic` one, and each value where it has several (a `Cookie`,
 them, and as a URL does: as Python's `quote` and `quote_plus` write them and as
 httpx does, whose errors name the URL of the request and which leaves other
 characters as they are in a user-info than in a query; with an escape in small
-letters, and escaped once more. A shorter value stays, since `1` or `true` would
-be taken out of ordinary words, and so does a URL that has none of the three,
-which hides nothing. A piece of a value is found where an ellipsis marks the
-cut, as in the errors google-genai's own validation raises, which quote the
-arguments shortened; one cut in another way is not.
+letters, and escaped once more. A shorter value stays, since `1` would be taken
+out of ordinary words, and so does a flag, which is an ordinary word itself
+(`true`, `false`, `null`, `none`, `yes`, `no`, `on`, `off`, `enabled`,
+`disabled`). A server's address that has none of the three, or flags alone in
+its query, stays as well: its shown form leaves out no secret. Any other value
+that is a URL is looked for whole, as that of an `Origin` header. An address or
+a query that ends in a setting too short to be looked for alone (`?v=1`) is no
+part of a longer one (`?v=10`). A piece of a value is found where an ellipsis
+marks the cut, as in the errors google-genai's own validation raises, which
+quote the arguments shortened; one cut in another way is not.
 
 Whatever shape the caller gave a credential in, either it is found or the
 text of the error that could quote it is not stored. Looked into are lists,
@@ -16090,15 +16096,17 @@ request of the session, since an application can renew a token and the sensor's
 session can start after the connection. Between the two they are kept where the
 server's address is, in the entry of `_open_streams` and then on the
 `ClientSession`, so they are known for the same connections, however the
-transport was imported and whichever framework opens it. Nothing is known of what
-an application connects with, and a server that quotes it has it stored, where
-the transport runs nothing of the sensor's: in a session opened before `patch()`,
-an SSE or websocket transport made before `patch()` and entered after it without
-a `Client`, and a transport that is not the SDK's. Where only the session cannot
-be told (an object that hides both of its streams), the credentials are read as
-the transport opens and not again. The headers `Accept`, `Accept-Encoding`,
-`Connection`, `Content-Type` and `User-Agent` are left out: they say how the
-client speaks HTTP, httpx sets them itself, and their values are ordinary text.
+transport was imported and whichever framework opens it. Nothing is known of
+what an application connects with, and a server that quotes it has it stored,
+where the transport runs nothing of the sensor's: in a session opened before
+`patch()`, an SSE or websocket transport made before `patch()` and entered after
+it without a `Client`, and a transport that is not the SDK's. For a session
+whose own transport the sensor cannot tell (an application that passes the
+messages on through streams of its own) it reads what every transport that is
+open connects with, which it keeps apart for this (`_open_connections`). The
+headers `Accept`, `Accept-Encoding`, `Connection`, `Content-Type` and
+`User-Agent` are left out: they say how the client speaks HTTP, httpx sets them
+itself, and their values are ordinary text.
 
 The servers in the options of a Claude Agent SDK run, given as a dict, are
 connected to by Claude Code: the URL and the headers of each are remembered when
@@ -16109,24 +16117,30 @@ Code's own configuration files, are not.
 With capture off nothing is remembered, and no text a model, a tool or a failed
 request gave is sent.
 
-Two things that an MCP server says go with capture off too, and it can put the key
-of the connection into both: the addresses of its resources (`item_names` of an
-`mcp_resource_list`, `resource_uri` of an `mcp_resource_read`, `tool_name` of a
-policy event for such a read) and the instructions of its handshake. The sensor
-takes out of them what the session is connected with, whether it captures or not;
-it reads the connection for this alone and keeps nothing of it.
+What an MCP server says of itself goes with capture off too, and it can put the
+key of the connection there. The sensor takes what the session is connected with
+out of the server's instructions, version and capabilities, where the protocol's
+own names of these stay, and out of the addresses of its resources (`item_names`
+of an `mcp_resource_list`, `resource_uri` of an `mcp_resource_read`, `tool_name`
+of a policy event for such a read), whether it captures or not. It reads the
+connection for this alone and keeps nothing of it. Not searched are the names of
+the server, its tools and its prompts, by which policy entries, events and the
+dashboard know them. The address of a server that is started by a command is its
+command line with its arguments, and a credential among those is stored; the
+`env` it is started with is not sent.
 
-- The values are those looked for in an error, found as above: five
-  characters or more, in the same forms. A number in a tool's result counts when
-  its digits are such a value. A value that is an ordinary word is replaced in
-  later content too, also inside a longer word: a header's `production`, the
-  `default` of `?profile=default` in a server's URL, the user name `admin`.
-  The beginning of a value before an ellipsis is not looked for, since
-  `https://...` is ordinary text; a piece that an error showed that way is, as
-  the error showed it.
+- The values are those looked for in an error, found as above: five characters
+  or more, in the same forms. A number counts when its digits are such a value,
+  anywhere in captured content, the `usage` of a stored response included; the
+  event's own token counts are not touched. A value that is an ordinary word is
+  replaced in later content too, also inside a longer word: a header's
+  `production`, the `default` of `?profile=default` in a server's URL, the user
+  name `admin`. The beginning of a value before an ellipsis is not looked for,
+  since `https://...` is ordinary text; a piece that an error showed that way
+  is, as the error showed it.
 - What says whose event it is and what kind of event (the flavor, the model,
-  names, ids, an error's type) is not searched, and stays. The addresses of an
-  MCP server's resources and its instructions are.
+  names, ids, an error's type) is not searched, and stays, but for the addresses
+  of an MCP server's resources.
 - The latest 256 different sets of credentials are remembered at least, and
   twice as many at most. A call gives one set, however many places it gives them
   in, and a connection one, or two where a function of the application's makes its
@@ -16142,13 +16156,14 @@ it reads the connection for this alone and keeps nothing of it.
   server the application connects to), and searches the text of a failed call's
   error, before it is cut to size. With no credential remembered nothing is
   searched.
-- Should the sensor fail to note what a call gives, that call is reported without
-  its content, and a Claude Agent SDK run whose servers it is about without that
-  of the whole run. Should it fail to read or note what an MCP server is connected
-  to with, each call to that server is reported as with capture off until it
-  succeeds, with `<redacted>` for the addresses of its resources and for its
-  instructions. A warning is logged. A later call's content is still sent, and can
-  hold the value: the sensor does not know what to look for.
+- Should the sensor fail to note what a call gives, that call is reported
+  without its content, and a Claude Agent SDK run whose servers it is about
+  without that of the whole run. Should it fail to read or note what an MCP
+  server is connected to with, each call to that server is reported as with
+  capture off until it succeeds, with `<redacted>` for the addresses of its
+  resources and for its instructions, version and capabilities. A warning is
+  logged. A later call's content is still sent, and can hold the value: the
+  sensor does not know what to look for.
 - Should the search of an event fail, it is sent without its content, with
   `<redacted>` for the captured texts and the addresses outside it, and a warning
   is logged.

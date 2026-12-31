@@ -34,14 +34,14 @@ please allow up to 90 days for a fix to ship before disclosing publicly.
 
 Flightdeck's capture posture is privacy-sensitive: when `capture_prompts` is
 disabled the system stores only metadata (such as token counts, model names,
-latency and tool names, and for MCP the server's name, its instructions, and the
-names and addresses of what it offers) and never message content. When it is
-enabled, requests and responses are stored whole, except for the credentials an
-application gives to the tools its provider runs, such as an MCP server's token, a
-search API's key or a container's secret for a domain, and to the MCP servers it
-connects to itself: the sensor replaces their values, also where later content
-repeats them, and drops the user-info and query of the URL such a tool or server
-is reached at. The following are especially in scope:
+latency and tool names, and for MCP each server's name, version, capabilities,
+address and instructions, and the names and addresses of what it offers) and never
+message content. When it is enabled, requests and responses are stored whole,
+except for the credentials an application gives to the tools its provider runs, such
+as an MCP server's token, a search API's key or a container's secret for a domain,
+and to the MCP servers it connects to itself: the sensor replaces their values, also
+where later content repeats them, and drops the user-info and query of the URL such
+a tool or server is reached at. The following are especially in scope:
 
 - Prompt or message content being stored or logged while capture is disabled,
   or content from an OpenTelemetry source on a server that runs with
@@ -73,8 +73,15 @@ under Known limitations.
 
 With capture disabled too, the sensor of v0.5.0 to v0.12.2 stores what an
 application connects to an MCP server with where that server repeats it in the
-addresses of its resources or in its instructions: in the events about the server
-and in the session's list of MCP servers. v0.12.3 takes it out of both.
+addresses of its resources, its instructions, its version or its capabilities: in
+the events about the server and in the session's list of MCP servers. v0.12.3 takes
+it out of both for the connections the sensor can read, which an MCP session opened
+before `patch()` is not. A server that puts it into its own name, or into that of a
+tool or a prompt, has it stored by every version.
+
+Every version, with capture disabled too, stores the address of an MCP server, and
+the address of a server started by a command is its command line, arguments
+included. Put no credential there; use its `env`, which is not sent.
 
 Runs of agent frameworks that a server of v0.9.0 to v0.12.1 received over
 OpenTelemetry, with their content captured, can hold the credentials of a
@@ -83,8 +90,8 @@ updating the server stops that for the errors it recognises.
 
 An update does not change what is stored already. It stays in the database and its
 backups, readable by everyone who may read prompts, and what was stored with
-capture disabled by everyone who may read sessions. If your requests held such
-credentials, or an MCP server repeated one, replace them.
+capture disabled by everyone who may read sessions. If your requests or the command
+line of an MCP server held such credentials, or a server repeated one, replace them.
 
 ## Content from OpenTelemetry sources
 

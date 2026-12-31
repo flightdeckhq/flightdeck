@@ -332,6 +332,11 @@ def _name_in(entry: dict[Any, Any], name: str) -> str:
 # which would be taken out of the middle of ordinary words; nothing that short
 # keeps anybody out.
 _SHORTEST_QUOTED = 5
+# Values that switch something on or off, and say nothing else: ordinary text too,
+# and in JSON the names of its literals.
+_FLAGS = frozenset(
+    {"true", "false", "null", "none", "yes", "no", "on", "off", "enabled", "disabled"}
+)
 # Where a text leaves something out, kept by a split.
 _ELLIPSIS_RE = re.compile(r"(\.\.\.|\u2026)")
 
@@ -392,7 +397,7 @@ class Credentials:
         quoted = sorted((value for value in stored if value in text), key=len, reverse=True)
         if not quoted:
             return text
-        return re.sub("|".join(map(re.escape, quoted)), lambda m: stored[m[0]], text)
+        return re.sub("|".join(map(_where_it_ends, quoted)), lambda m: stored[m[0]], text)
 
     def taken_out_of_all(self, value: Any) -> Any:
         """``value`` with every text in it as it may be stored."""
@@ -405,10 +410,18 @@ class Credentials:
             }
         if isinstance(value, (list, tuple)):
             return [self.taken_out_of_all(item) for item in value]
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if isinstance(value, (int, float)):
             # A key of digits alone, which a tool gave back as a number.
             return self.known().get(str(value), value)
         return value
+
+
+def _where_it_ends(text: str) -> str:
+    """The pattern of ``text``. One that ends in a setting whose value is not looked
+    for alone, as ``?v=1`` does, is no part of ``?v=10``."""
+    _, equals, value = text.rpartition("=")
+    short = 0 < len(value) < _SHORTEST_QUOTED or value.lower() in _FLAGS
+    return re.escape(text) + (r"(?![\w%]|[.~-]\w)" if equals and short else "")
 
 
 def _beginning_at_the_end_of(part: str, value: str) -> int:
@@ -616,12 +629,19 @@ def _note_all(value: Any, kept: Any, stored: dict[str, str]) -> None:
 def _note(text: str, kept: Any, stored: dict[str, str]) -> None:
     if text == kept:
         return
-    if kept != REDACTED and _WEB_ADDRESS_RE.match(text) and not any(_in_address(text)):
-        # Its shown form can be written another way, but hides nothing.
+    if kept != REDACTED and _WEB_ADDRESS_RE.match(text) and _hides_nothing(text):
+        # Its shown form can be written another way all the same.
         return
     for quoted, in_its_place in _as_quoted(text, kept):
-        if len(quoted) >= _SHORTEST_QUOTED:
+        if len(quoted) >= _SHORTEST_QUOTED and quoted.lower() not in _FLAGS:
             stored.setdefault(quoted, in_its_place)
+
+
+def _hides_nothing(url: str) -> bool:
+    """Whether the shown form of ``url`` leaves nothing out, or flags alone."""
+    user_info, settings = _in_address(url)
+    values = (each.partition("=")[2] or each for each in re.split("[&;#?]", settings))
+    return not user_info and all(value.lower() in _FLAGS for value in values if value)
 
 
 def _as_quoted(text: str, kept: str) -> Iterator[tuple[str, str]]:
@@ -713,8 +733,9 @@ def _secret_parts(text: str) -> Iterator[str]:
 # long as it runs. This is for one that hands on a token of each of its users: 256
 # conversations with different tokens can take turns before one is forgotten. Up to
 # twice as many are held, 6 MB when each is of a server with six values that a URL
-# escapes, and each event is searched for every one, where it is sent: 0.1 ms for one
-# token in an event of 600 KB, 45 ms for 512, 0.8 s for 512 such servers.
+# escapes, and each event is searched for every one, where it is sent: one token takes
+# less than a millisecond in an event of 600 KB, 512 tokens 45 to 140 ms by what the
+# text holds, 512 such servers 0.3 to 0.8 s.
 _SETS_REMEMBERED = 256
 
 

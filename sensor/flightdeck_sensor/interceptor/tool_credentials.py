@@ -18,7 +18,9 @@ A provider can quote a request in the text of an error, which is stored too.
 That text can come back in a later call, as the result of a tool or in what a
 user says, and nothing in that call's arguments names the credential then. So
 what is found here is remembered in this process, and
-:func:`without_earlier_credentials` takes it out of every event that is sent.
+:func:`without_earlier_credentials` takes it out of every event that is sent. So
+is what an application gives an MCP server it connects to itself (interceptor/
+mcp.py), whose errors and answers can quote it in the same way.
 
 Where they stand is written down below as the shape of the JSON that leads
 to them. A field counts only there, whatever it is called elsewhere: a
@@ -33,6 +35,7 @@ import json
 import logging
 import numbers
 import re
+from base64 import b64encode
 from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias
 from urllib.parse import quote, unquote
@@ -562,13 +565,16 @@ def _forms(text: str) -> Iterator[str]:
 def _secret_parts(text: str) -> Iterator[str]:
     """What is secret in ``text`` alone, without the rest of it: the token
     after a ``Bearer``; of a URL its user-info, both halves of that (a token
-    is often the user name), and its query and fragment, whole and by setting."""
+    is often the user name), the two as HTTP sends them, and its query and
+    fragment, whole and by setting."""
     yield text.partition(" ")[2]
     _, _, rest = text.partition("://")
     address = re.split("[?#]", rest, maxsplit=1)[0]
     user_info = address.partition("/")[0].rpartition("@")[0]
     user, _, password = user_info.partition(":")
     yield from (user_info, user, password)
+    if user_info:
+        yield b64encode(f"{unquote(user)}:{unquote(password)}".encode()).decode()
     settings = rest[len(address) + 1 :]
     yield settings
     for setting in re.split("[&;#?]", settings):

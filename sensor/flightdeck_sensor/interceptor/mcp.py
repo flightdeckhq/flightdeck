@@ -60,12 +60,13 @@ from __future__ import annotations
 
 import contextlib
 import importlib.metadata
+import inspect
 import json
 import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.tool_capture import REDACTED, build_tool_capture_content
@@ -76,6 +77,7 @@ from flightdeck_sensor.interceptor.mcp_identity import (
     shown_form,
     unidentified,
 )
+from flightdeck_sensor.interceptor.tool_credentials import credentials_to_keep
 
 if TYPE_CHECKING:
     from flightdeck_sensor.core.session import Session
@@ -142,6 +144,9 @@ _TRANSPORT_MARKER = "_flightdeck_transport"
 # the patched ClientSession.__init__ copies it onto the session
 # instance for per-call policy enforcement to read.
 _STREAM_URL_MARKER = "_flightdeck_server_url"
+# Per-stream marker of what the application connects with (see _Connection),
+# copied onto the session instance in the same way.
+_STREAM_CONNECTION_MARKER = "_flightdeck_connection"
 
 # Per-instance attributes set by patched initialize / __init__ so the
 # call-time wrappers can attribute events without recomputing.
@@ -152,6 +157,7 @@ _INSTANCE_SERVER_NAME_ATTR = "_flightdeck_mcp_server_name"
 # goes into an event (see _server_address). Absent for a server in the
 # agent's own process.
 _INSTANCE_SERVER_URL_ATTR = "_flightdeck_mcp_server_url"
+_INSTANCE_CONNECTION_ATTR = "_flightdeck_mcp_connection"
 
 # Content-overflow thresholds.
 #
@@ -194,6 +200,80 @@ _UNREADABLE_URL_FIX = (
 # control-plane round-trip (sub-second) by a wide margin, smaller
 # than the operator's "is this hung?" perception threshold.
 _MCP_BLOCK_FLUSH_TIMEOUT_SECS = 5.0
+
+
+# ----------------------------------------------------------------------
+# What the application connects with
+# ----------------------------------------------------------------------
+
+# Headers that say how a client speaks HTTP. httpx puts them among a client's
+# headers itself; none is a credential, and each value is ordinary text.
+_HTTP_HEADERS = frozenset({"accept", "accept-encoding", "connection", "content-type", "user-agent"})
+
+
+class _Connection(NamedTuple):
+    """The application's own objects, which it can change while the connection
+    is open: a token is renewed in the headers of its HTTP client."""
+
+    url: str
+    headers: tuple[Any, ...] = ()
+    auth: Any = None
+
+
+def _connection(given: dict[str, Any]) -> _Connection | None:
+    """The connection a transport opens that is ``given`` these arguments, by
+    their names; None for one without a URL."""
+    url = given.get("url")
+    if not isinstance(url, str):
+        return None
+    client = given.get("http_client")
+    headers = (given.get("headers"), getattr(client, "headers", None))
+    auth = given.get("auth") or getattr(client, "auth", None)
+    return _Connection(url, tuple(each for each in headers if each), auth)
+
+
+def _set_connection_on(stream: Any, connection: _Connection) -> None:
+    """On the stream, or on the one it wraps: mcp 2.x's own takes no attribute."""
+    for each in (stream, getattr(stream, "_inner", None)):
+        with contextlib.suppress(Exception):
+            setattr(each, _STREAM_CONNECTION_MARKER, connection)
+            return
+
+
+def _connection_on(stream: Any) -> _Connection | None:
+    for each in (stream, getattr(stream, "_inner", None)):
+        connection = getattr(each, _STREAM_CONNECTION_MARKER, None)
+        if isinstance(connection, _Connection):
+            return connection
+    return None
+
+
+def _authorization(auth: Any) -> Any:
+    """What an HTTP client's ``auth`` sends, where that can be read: httpx's
+    header for a user and a password, and the token the SDK's OAuth has now."""
+    tokens = getattr(getattr(auth, "context", None), "current_tokens", None)
+    return getattr(auth, "_auth_header", None) or getattr(tokens, "access_token", None)
+
+
+def _remember_connection(connection: _Connection | None) -> None:
+    """Have the credentials the application connects with taken out of what is
+    captured from now on, as those it gives a tool its provider runs: the
+    server, and the HTTP client, can quote them in an error or an answer, and
+    the application can hand that text to a model. Nothing with capture off,
+    when no such text is sent."""
+    session = _current_session()
+    if connection is None or session is None or not session.config.capture_prompts:
+        return
+    try:
+        headers = [
+            {name: value for name, value in dict(each).items() if name.lower() not in _HTTP_HEADERS}
+            for each in connection.headers
+        ]
+        headers.append({"authorization": _authorization(connection.auth)})
+    except Exception as exc:
+        log_fault(_log, "read the headers of an MCP connection; only its URL is remembered", exc)
+        headers = []
+    credentials_to_keep({"mcp_servers": [{"url": connection.url, "headers": headers}]})
 
 
 # ----------------------------------------------------------------------
@@ -1240,6 +1320,9 @@ def _make_async_wrapper(
         latency_ms = int((time.monotonic() - t0) * 1000)
 
         try:
+            # Again with each call: the session can have started after the
+            # connection, and a token can be new.
+            _remember_connection(getattr(self, _INSTANCE_CONNECTION_ATTR, None))
             extras = emit_handler(
                 server_name=server_name,
                 transport=transport,
@@ -1451,9 +1534,14 @@ def _make_build_session_wrapper(orig_build_session: Any) -> Any:
     is stamped onto the session here instead."""
 
     async def _patched_build_session(self: Any, exit_stack: Any) -> Any:
+        target = getattr(self, "server", None)
+        connection = _connection({"url": target})
+        _remember_connection(connection)
         session = await orig_build_session(self, exit_stack)
         with contextlib.suppress(Exception):
-            transport, server_url = _client_target(getattr(self, "server", None))
+            if connection is not None:
+                setattr(session, _INSTANCE_CONNECTION_ATTR, connection)
+            transport, server_url = _client_target(target)
             if transport is not None:
                 setattr(session, _INSTANCE_TRANSPORT_ATTR, transport)
             if server_url:
@@ -1504,6 +1592,10 @@ def _make_init_wrapper(orig_init: Any) -> Any:
             if server_url is not None:
                 with contextlib.suppress(Exception):
                     setattr(self, _INSTANCE_SERVER_URL_ATTR, server_url)
+            connection = _connection_on(read_stream)
+            if connection is not None:
+                with contextlib.suppress(Exception):
+                    setattr(self, _INSTANCE_CONNECTION_ATTR, connection)
 
     _patched_init.__name__ = "__init__"
     _patched_init.__qualname__ = "ClientSession.__init__"
@@ -1528,8 +1620,20 @@ def _wrap_transport_client(orig_factory: Any, transport_label: str) -> Any:
     """
     from contextlib import asynccontextmanager
 
+    signature = None
+    if transport_label != "stdio":  # which has no URL, and no headers
+        with contextlib.suppress(Exception):
+            signature = inspect.signature(orig_factory)
+
     @asynccontextmanager
     async def _wrapped(*args: Any, **kwargs: Any) -> Any:
+        connection = None
+        if signature is not None:
+            # Arguments the factory does not take: it says so itself.
+            with contextlib.suppress(Exception):
+                connection = _connection(signature.bind_partial(*args, **kwargs).arguments)
+        # Before it connects: the first answer can be a refusal.
+        _remember_connection(connection)
         # Capture the server URL from the transport
         # factory's args before yielding control. The patched
         # ClientSession.__init__ copies this marker onto the session
@@ -1549,6 +1653,10 @@ def _wrap_transport_client(orig_factory: Any, transport_label: str) -> Any:
                             setattr(read, _STREAM_URL_MARKER, server_url_marker)
                         with contextlib.suppress(Exception):
                             setattr(write, _STREAM_URL_MARKER, server_url_marker)
+                    # Of a factory that calls another, the inner one's: it is
+                    # given the HTTP client the outer one makes.
+                    if connection is not None and _connection_on(read) is None:
+                        _set_connection_on(read, connection)
             except Exception as exc:  # pragma: no cover - defensive
                 log_fault(
                     _log,

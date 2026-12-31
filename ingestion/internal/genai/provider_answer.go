@@ -3,6 +3,7 @@ package genai
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,19 +15,37 @@ import (
 // A provider can quote a request in the text of its refusal, the
 // credentials the request gives hosted tools included. The frameworks put
 // that text on the failed model call's span, which is never read for it,
-// and on every tool and agent span the failure ended. The receiver never
-// gets the call's arguments, so it cannot know which part of the text is a
-// credential: an error text that can be a provider's answer is not stored,
-// and redactedMessage stands in its place. ARCHITECTURE.md (OTLP ingest >
-// GenAI dialect > Capture) says where the line runs.
+// and on every tool and agent span the failure ended; from there it can
+// become a tool's result, which every later call repeats. The receiver
+// never gets the call's arguments, so it cannot know which part of the
+// text is a credential: what it recognises as a provider's answer is
+// replaced whole by redactedMessage. It does so in two steps. A tool's
+// result that quotes one in an SDK's sentence is replaced as the record is
+// read (withoutQuotedRefusals), whatever its span or its trace; the error
+// of a failed span, and what repeats it in the same trace, by what the
+// trace says (WithoutProviderAnswers). ARCHITECTURE.md (OTLP ingest >
+// GenAI dialect > Capture) says what is recognised and what is not.
+
+// providerModules are the modules of the SDKs whose providers run tools of
+// their own and are given credentials for them, google.api_core being the
+// one Google's older clients raise from. Every error of theirs counts: most
+// hold the provider's answer, and a class added tomorrow does too. To add
+// an SDK, add its module, with the dot.
+var providerModules = []string{
+	"anthropic.", "google.api_core.", "google.genai.", "groq.", "litellm.", "mistralai.", "openai.",
+}
 
 // providerErrorNames are the class names the provider SDKs give the
-// errors that hold a provider's answer (litellm files one it does not know
-// as an APIConnectionError). Python's own TimeoutError and
+// errors that hold a provider's answer, for one that is named without its
+// module (Google ADK's error.type) or that another SDK took over (litellm
+// files one it does not know as an APIConnectionError), and Strands' own
+// for the failure of a model call. Python's own TimeoutError and
 // PermissionError, which a tool raises for reasons of its own, are not
 // among them, nor is a class that only ends like one (FileNotFoundError).
 var providerErrorNames = map[string]bool{
-	"APIConnectionError": true, "APIError": true, "APIStatusError": true, "AuthenticationError": true, "BadRequestError": true,
+	"ContextWindowOverflowException": true, "EventLoopException": true, "ModelThrottledException": true,
+	"_OpenAIResponsesStreamError": true,
+	"APIConnectionError":          true, "APIError": true, "APIStatusError": true, "AuthenticationError": true, "BadRequestError": true,
 	"ClientError": true, "ConflictError": true, "InternalServerError": true, "NotFoundError": true,
 	"PermissionDeniedError": true, "RateLimitError": true, "ServerError": true,
 	"ServiceUnavailableError": true, "UnprocessableEntityError": true,
@@ -37,11 +56,22 @@ var providerErrorNames = map[string]bool{
 var httpStatus = regexp.MustCompile(`^[45]\d\d$`)
 
 // providerSentence is how the SDKs write a provider's answer into an
-// error: OpenAI's and Anthropic's ("Error code: 400 - {...}"), Google's
-// ("400 INVALID_ARGUMENT. {...}") and Pydantic AI's ("status_code: 400,
-// model_name: ..., body: ..."). It is found inside an error of another
-// class that repeats it.
-var providerSentence = regexp.MustCompile(`Error code: [45]\d\d\b|\b[45]\d\d [A-Z][A-Z_]+\. |status_code: [45]\d\d\b`)
+// error: OpenAI's, Anthropic's and Groq's ("Error code: 400 - {...}"),
+// Google's ("400 INVALID_ARGUMENT. {...}"), litellm's
+// ("litellm.BadRequestError: OpenAIException - ..."), Mistral's ("API error
+// occurred: Status 400. Body: ...") and Pydantic AI's ("status_code: 400,
+// model_name: ..., body: ..."); and how Strands writes a tool's exception
+// into its result ("Error: APIError - ..."), when the class is one of
+// providerErrorNames. It is found inside an error of another class that
+// repeats it, and inside a tool's result.
+var providerSentence = regexp.MustCompile(strings.Join([]string{
+	`Error code: [45]\d\d\b`,
+	`\b[45]\d\d [A-Z][A-Z_]+\. `,
+	`\blitellm\.[A-Z]\w+: `,
+	`API error occurred: Status [45]\d\d\b`,
+	`status_code: [45]\d\d\b`,
+	`\bError: (?:` + strings.Join(slices.Sorted(maps.Keys(providerErrorNames)), "|") + `) - `,
+}, "|"))
 
 // sdkSentence is an error the OpenAI Agents SDK words itself, as its
 // instrumentation writes it ("Max turns exceeded: {'max_turns': 10}"). It
@@ -82,10 +112,140 @@ func holdsProviderError(source Source, span *tracepb.Span) bool {
 	})
 }
 
-// isProviderClass reports whether an error's class, qualified or not, is
-// one a provider SDK gives an answer, or the answer's HTTP status.
+// isProviderClass reports whether an error's class is a provider SDK's, by
+// its module or its name, or the HTTP status of an answer.
 func isProviderClass(class string) bool {
-	return providerErrorNames[class[strings.LastIndexByte(class, '.')+1:]] || httpStatus.MatchString(class)
+	return providerErrorNames[class[strings.LastIndexByte(class, '.')+1:]] || httpStatus.MatchString(class) ||
+		slices.ContainsFunc(providerModules, func(module string) bool { return strings.HasPrefix(class, module) })
+}
+
+// MarkProviderError notes in a failed tool or agent span's fact that the
+// span says by itself that its error can be a provider's answer. It is
+// read from the error's text, so the receiver calls it only for a span
+// whose resource declares capture.
+func MarkProviderError(f otlpstage.Fact, span *tracepb.Span) otlpstage.Fact {
+	kind := kindOf(f)
+	if f.Status != statusError || (kind != kindTool && kind != kindAgent) {
+		return f
+	}
+	if source, _ := SourceForScope(f.ScopeName); holdsProviderError(source, span) {
+		meta := decodeMeta(f.Meta)
+		meta[attrProviderError] = true
+		f.Meta = encodeMeta(meta)
+	}
+	return f
+}
+
+// withoutQuotedRefusals replaces, in a record's content, each tool's
+// result that quotes a provider's refusal in an SDK's sentence: the result
+// of a tool span, the answers to tool calls in messages, and what an agent
+// says at its end, which becomes a sub-agent's answer to its parent. The
+// tool can have failed or have caught the refusal and returned it, and a
+// later turn of the conversation, a trace of its own, repeats the answer:
+// so neither the span's status nor its trace is asked. A good result that
+// holds such a sentence is replaced too. It changes the values it is
+// given, which were read from the record for this content.
+func withoutQuotedRefusals(kind spanKind, content map[string]any) {
+	whole := []string{contentResult}
+	if kind == kindAgent {
+		whole = append(whole, contentFinal, contentOutput)
+	}
+	for _, key := range whole {
+		if holdsSentence(content[key]) {
+			content[key] = redactedMessage
+		}
+	}
+	for _, key := range []string{contentInput, contentOutput} {
+		messages, ok := content[key]
+		if !ok {
+			continue
+		}
+		// Messages that are a text are JSON an exporter's length limit cut:
+		// where an answer begins and ends in it is not known.
+		_, unread := messages.(string)
+		content[key] = hideRefusals(messages, unread)
+	}
+}
+
+// hideRefusals is a value of messages with the tool answers in it that
+// quote a refusal replaced: every field of the innermost object that is an
+// answer. inAnswer is whether the value belongs to an answer around it: a
+// text beside the answers of such a message repeats one (OpenAI Agents),
+// and goes alone, so that the others stay.
+func hideRefusals(value any, inAnswer bool) any {
+	switch x := value.(type) {
+	case string:
+		if inAnswer && providerSentence.MatchString(x) {
+			return redactedMessage
+		}
+	case []any:
+		for i := range x {
+			x[i] = hideRefusals(x[i], inAnswer)
+		}
+	case map[string]any:
+		if isCall(x) {
+			return x
+		}
+		answer := isToolAnswer(x)
+		if answer && !holdsToolAnswer(x) {
+			if holdsSentence(x) {
+				hideFieldsOfAnswer(x)
+			}
+			return x
+		}
+		for key, v := range x {
+			x[key] = hideRefusals(v, inAnswer || answer)
+		}
+	}
+	return value
+}
+
+// holdsSentence reports whether a text anywhere in a value holds an SDK's
+// sentence.
+func holdsSentence(value any) bool {
+	switch x := value.(type) {
+	case string:
+		return providerSentence.MatchString(x)
+	case []any:
+		return slices.ContainsFunc(x, holdsSentence)
+	case map[string]any:
+		for key, v := range x {
+			if providerSentence.MatchString(key) || holdsSentence(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// toolAnswerTypes are the types of a message, or a part of one, that holds
+// a tool's answer: the conventions', OpenAI's and Anthropic's.
+var toolAnswerTypes = map[string]bool{
+	toolAnswerPart: true, "function_call_output": true, "custom_tool_call_output": true, "tool_result": true,
+}
+
+// isToolAnswer reports whether an object of a message is a tool's answer:
+// by its type, by the id of the call it answers, or by its role.
+func isToolAnswer(m map[string]any) bool {
+	if kind, _ := m["type"].(string); toolAnswerTypes[kind] || m["role"] == "tool" {
+		return true
+	}
+	for _, key := range answeredCallKeys {
+		if _, ok := m[key]; ok {
+			return !isCall(m)
+		}
+	}
+	return false
+}
+
+// holdsToolAnswer reports whether an object holds another that is a tool's
+// answer.
+func holdsToolAnswer(m map[string]any) bool {
+	found := false
+	for _, v := range m {
+		eachObject(v, func(inner map[string]any) { found = found || isToolAnswer(inner) })
+	}
+	return found
 }
 
 // providerAnswers is where the text of a provider's answer can stand in a
@@ -169,9 +329,12 @@ func (p providerAnswers) hideIn(span [8]byte, content map[string]any) bool {
 	return changed
 }
 
-// callIDKeys are the names a message gives the id of a tool call by, in
-// the conventions' parts and in the providers' own.
-var callIDKeys = []string{"id", "toolUseId", "tool_call_id", "call_id"}
+// answeredCallKeys are the names an answer gives the id of its call by in
+// the providers' own messages, and callIDKeys those and the conventions'.
+var (
+	answeredCallKeys = []string{"toolUseId", "tool_use_id", "tool_call_id", "call_id"}
+	callIDKeys       = append([]string{"id"}, answeredCallKeys...)
+)
 
 // callInputKeys are the names of a call's arguments, which tell the call
 // from its answer.
@@ -219,15 +382,7 @@ func (p providerAnswers) withNamedCalls(messages any) providerAnswers {
 // Agents), so that goes too.
 func (p providerAnswers) hideAnswers(messages any) bool {
 	changed := false
-	hide := func(m map[string]any) {
-		for key, v := range m {
-			if skeletonKeys[key] || key == "status" || v == nil || v == redactedMessage || slices.Contains(callIDKeys, key) {
-				continue
-			}
-			m[key] = redactedMessage
-			changed = true
-		}
-	}
+	hide := func(m map[string]any) { changed = hideFieldsOfAnswer(m) || changed }
 	isAnswer := func(m map[string]any) bool {
 		id := callID(m)
 		return p.calls[id] && !isCall(m) && (id != "" || m["type"] == toolAnswerPart)
@@ -251,6 +406,21 @@ func (p providerAnswers) hideAnswers(messages any) bool {
 			}
 		}
 	})
+	return changed
+}
+
+// hideFieldsOfAnswer replaces what a tool's answer says and keeps what it
+// is: its type, role, name, status and call. It reports whether there was
+// anything to replace.
+func hideFieldsOfAnswer(m map[string]any) bool {
+	changed := false
+	for key, v := range m {
+		if skeletonKeys[key] || key == "status" || v == nil || v == redactedMessage || slices.Contains(callIDKeys, key) {
+			continue
+		}
+		m[key] = redactedMessage
+		changed = true
+	}
 	return changed
 }
 

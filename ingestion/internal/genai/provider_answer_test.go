@@ -12,6 +12,7 @@ import (
 	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	coltrace "go.opentelemetry.io/proto/slim/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/slim/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/slim/otlp/logs/v1"
 	tracepb "go.opentelemetry.io/proto/slim/otlp/trace/v1"
 )
 
@@ -61,6 +62,7 @@ func refusedTrace(t *testing.T, scopeSpans, logRecords []json.RawMessage) Input 
 			if err != nil {
 				t.Fatal(err)
 			}
+			f = MarkProviderError(f, sp)
 			in.Trace.Key.TraceID = trace
 			in.Facts = append(in.Facts, otlpstage.StagedFact{Fact: f, Content: SpanContent(f, sp)})
 		}
@@ -83,9 +85,10 @@ func refusedTrace(t *testing.T, scopeSpans, logRecords []json.RawMessage) Input 
 
 // The provider's answer to a refused model call is nowhere in what is
 // staged of a run, nor in any event of it: not in the error of a failed
-// agent or tool, a failed tool's result, a sub-agent's messages, or the
-// messages of a later call that answer the failed tool's call. The class
-// of the error stays, and so does the rest of the conversation.
+// agent or tool, in the result of a tool that failed or that caught the
+// refusal and returned it, in a sub-agent's messages, or in the messages of
+// a later call, of the same run or of the conversation's next turn. The
+// class of the error stays.
 func TestAProvidersAnswerIsNotStored(t *testing.T) {
 	fixture := loadRefusedCalls(t)
 	if len(fixture.Cases) == 0 || len(fixture.Secrets) == 0 {
@@ -94,10 +97,11 @@ func TestAProvidersAnswerIsNotStored(t *testing.T) {
 	for _, c := range fixture.Cases {
 		t.Run(c.Framework+"/"+c.Case, func(t *testing.T) {
 			in := refusedTrace(t, c.ScopeSpans, c.LogRecords)
+			if holdsOne(asJSON(t, c.ScopeSpans), fixture.Secrets) == "" {
+				t.Error("no span of the run holds a credential: it proves nothing")
+			}
 			var facts []otlpstage.Fact
-			sent := ""
 			for _, f := range in.Facts {
-				sent += string(f.Content)
 				if f.Kind == otlpstage.KindSpan {
 					facts = append(facts, f.Fact)
 				}
@@ -111,10 +115,6 @@ func TestAProvidersAnswerIsNotStored(t *testing.T) {
 					failedAgents++
 				}
 			}
-			if failedAgents > 0 && holdsOne(sent, fixture.Secrets) == "" {
-				t.Error("no content of the run holds a credential: it proves nothing")
-			}
-
 			rule := WithoutProviderAnswers(facts)
 			for _, f := range in.Facts {
 				if f.Content == nil {
@@ -199,6 +199,10 @@ func TestWhichErrorsCanBeAProvidersAnswer(t *testing.T) {
 		{"openai, from a stream", "", "openai.APIError", "Invalid value", "", true, ""},
 		{"google-genai", "", "google.genai.errors.ClientError", "", "400 INVALID_ARGUMENT. {}", true, ""},
 		{"litellm", "", "litellm.exceptions.APIConnectionError", "", "OpenAIException - Invalid value", true, ""},
+		{"litellm's subclass", "", "litellm.exceptions.ContextWindowExceededError", "", "it is too long", true, ""},
+		{"Mistral", "", "mistralai.client.errors.sdkerror.SDKError", "", "Invalid value", true, ""},
+		{"Google's older clients", "", "google.api_core.exceptions.InvalidArgument", "", "400 Invalid value", true, ""},
+		{"Groq", "", "groq.APIResponseValidationError", "", "Invalid value", true, ""},
 		{"ADK's class alone", "BadRequestError", "", "", "", true, ""},
 		{"an HTTP status", "400", "", "", "", true, ""},
 		{"an SDK's sentence in another error", "", "RuntimeError", "", "it said: Error code: 401 - {'error': {}}", true, ""},
@@ -207,7 +211,11 @@ func TestWhichErrorsCanBeAProvidersAnswer(t *testing.T) {
 		{"a text without a class", "", "", "Invalid value: https://mcp.example.com", "", true, ""},
 		{"a text formed like the SDK's, of another framework", "", "", "Error: {'message': 'Invalid value'}", "", true, ""},
 		{"an exception the SDK repeats", "", "", "Error running tool: {'tool_name': 't', 'error': 'Invalid value'}", "", true, openAI},
+		{"Strands' own class", "", "strands.types.exceptions.EventLoopException", "Invalid value", "", true, ""},
+		{"litellm's sentence", "", "RuntimeError", "", "failed: litellm.BadRequestError: OpenAIException - Invalid value", true, ""},
+		{"Mistral's sentence", "", "RuntimeError", "", "API error occurred: Status 400. Body: {}", true, ""},
 
+		{"a module that only begins like an SDK's", "", "openai_helpers.Refused", "", "no", false, ""},
 		{"a tool's own error", "", "ValueError", "ValueError: order 42 not found", "order 42 not found", false, ""},
 		{"Python's own errors", "", "PermissionError", "", "[Errno 13] Permission denied: '/data'", false, ""},
 		{"a file", "", "FileNotFoundError", "", "[Errno 2] No such file: '/data'", false, ""},
@@ -234,6 +242,10 @@ func TestWhichErrorsCanBeAProvidersAnswer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if WithoutProviderAnswers([]otlpstage.Fact{f}).Spans[f.SpanID] {
+				t.Errorf("%s (%s): withheld by a fact taken without capture", tc.name, op)
+			}
+			f = MarkProviderError(f, sp)
 			rule := WithoutProviderAnswers([]otlpstage.Fact{f})
 			if rule.Spans[f.SpanID] != tc.want {
 				t.Errorf("%s (%s): withheld = %v, want %v", tc.name, op, rule.Spans[f.SpanID], tc.want)
@@ -285,6 +297,53 @@ func TestOnlyWhatLiesAboveAFailedCallIsHidden(t *testing.T) {
 		got["session"] = ofType(evs, "session_end")[0]["error"].(map[string]any)["message"]
 		if got["session"] != redactedMessage || got["ask"] != redactedMessage || got["own"] != "some text" {
 			t.Errorf("a failed call of %s: %v", scope, got)
+		}
+	}
+}
+
+// A tool's result that quotes a refusal in an SDK's sentence is replaced
+// as the record is read: the span did not fail, and nothing in its trace
+// need have. So a tool that catches its sub-agent's failure and returns the
+// text, and a later turn that repeats the answer, store none of it. The
+// other answers, the calls and what people and models say stay.
+func TestAQuotedRefusalInAToolsResultIsNotStored(t *testing.T) {
+	const quoted = "Error in research assistant: Error code: 400 - {'error': {'message': 'https://u:pw@h.example/mcp'}}"
+	q := asJSON(t, quoted)
+	for name, tc := range map[string]struct{ op, agent, key, sent, want string }{
+		"a tool's result":          {opExecuteTool, "", contentResult, quoted, `"<redacted>"`},
+		"a result as JSON":         {opExecuteTool, "", contentResult, `{"result":` + q + `,"url":"https://u:pw@h.example"}`, `"<redacted>"`},
+		"Strands, a broken stream": {opExecuteTool, "", contentResult, `[{"text":"Error: APIError - Invalid value: https://u:pw@h.example"}]`, `"<redacted>"`},
+		"Strands, its own error":   {opExecuteTool, "", contentResult, `[{"text":"Error: ValueError - order 42 not found"}]`, `[{"text":"Error: ValueError - order 42 not found"}]`},
+		"a good result":            {opExecuteTool, "", contentResult, `{"status_code":404,"text":"no such city"}`, `{"status_code":404,"text":"no such city"}`},
+		"an agent's last word":     {opInvokeAgent, "a", contentFinal, quoted, `"<redacted>"`},
+		"an agent's answer":        {opInvokeAgent, "a", contentOutput, `[{"role":"assistant","parts":[{"type":"text","content":` + q + `}]}]`, `"<redacted>"`},
+		"a model's words":          {opChat, "", contentOutput, `[{"role":"assistant","parts":[{"type":"text","content":` + q + `}]}]`, `[{"role":"assistant","parts":[{"type":"text","content":` + q + `}]}]`},
+		"a person's words":         {opChat, "", contentInput, `[{"role":"user","parts":[{"type":"text","content":` + q + `}]}]`, `[{"role":"user","parts":[{"type":"text","content":` + q + `}]}]`},
+		"a call's arguments":       {opChat, "", contentInput, `[{"role":"assistant","parts":[{"type":"tool_call","id":"c","name":"log","arguments":{"text":` + q + `}}]}]`, `[{"role":"assistant","parts":[{"type":"tool_call","id":"c","name":"log","arguments":{"text":` + q + `}}]}]`},
+		"the conventions' part": {opChat, "", contentInput,
+			`[{"role":"user","parts":[{"type":"tool_call_response","id":"c1","name":"ask","result":` + q + `},{"type":"tool_call_response","id":"c2","result":"fine"},{"type":"text","content":"go on"}]}]`,
+			`[{"role":"user","parts":[{"type":"tool_call_response","id":"c1","name":"ask","result":"<redacted>"},{"type":"tool_call_response","id":"c2","result":"fine"},{"type":"text","content":"go on"}]}]`},
+		"Strands": {opChat, "", contentInput,
+			`[{"role":"tool","content":[{"toolResult":{"status":"error","toolUseId":"c1","content":[{"text":` + q + `}]}},{"toolResult":{"status":"success","toolUseId":"c2","content":[{"text":"fine"}]}}]}]`,
+			`[{"role":"tool","content":[{"toolResult":{"status":"error","toolUseId":"c1","content":"<redacted>"}},{"toolResult":{"status":"success","toolUseId":"c2","content":[{"text":"fine"}]}}]}]`},
+		"OpenAI Agents": {opChat, "", contentInput,
+			`[{"role":"tool","parts":[{"type":"text","content":` + q + `},{"type":"tool_call_response","id":"c1","result":` + q + `}]}]`,
+			`[{"role":"tool","parts":[{"type":"text","content":"<redacted>"},{"type":"tool_call_response","id":"c1","result":"<redacted>"}]}]`},
+		"OpenAI's own message": {opChat, "", contentInput, `[{"role":"tool","tool_call_id":"c1","content":` + q + `}]`, `[{"role":"tool","tool_call_id":"c1","content":"<redacted>"}]`},
+		"OpenAI's own item":    {opChat, "", contentInput, `[{"type":"function_call_output","id":"f","call_id":"c1","output":` + q + `}]`, `[{"type":"function_call_output","id":"f","call_id":"c1","output":"<redacted>"}]`},
+		"Anthropic's own part": {opChat, "", contentInput, `[{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":` + q + `}]}]`, `[{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"<redacted>"}]}]`},
+		"cut messages":         {opChat, "", contentInput, `[{"role":"tool","tool_call_id":"c1","content":` + q + `},{"role":"us`, `"<redacted>"`},
+	} {
+		attrs := kvs(tc.key, tc.sent)
+		f, sp := contentSpan(t, "pydantic-ai", tc.op, tc.agent, attrs)
+		records := map[string]json.RawMessage{"span": SpanContent(f, sp)}
+		if tc.op == opChat {
+			records["log record"] = LogContent(&logspb.LogRecord{Attributes: attrs})
+		}
+		for record, content := range records {
+			if got := asJSON(t, decodeContent(t, content)[tc.key]); got != canonicalJSON(t, []byte(tc.want)) {
+				t.Errorf("%s, on a %s:\n got %s\nwant %s", name, record, got, tc.want)
+			}
 		}
 	}
 }

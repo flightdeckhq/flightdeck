@@ -240,8 +240,10 @@ instrumentations when a provider refuses a call. A stand-in on 127.0.0.1
 answered the frameworks' own SDKs with a 400, or with an error after a stream
 had begun, whose text quotes the request's hosted MCP server; the server's
 password, key, header and token were invented. The cases are the first call,
-a call that fails after it started, the call of a sub-agent run as a tool, and
-a tool that calls a provider itself. Each is one trace, reduced to what the
+a call that fails after it started, the call of a sub-agent run as a tool,
+a tool that calls a provider itself, a tool that catches its sub-agent's
+refusal and returns the text, and the conversation's next turn, which repeats
+a tool's answer. Each is one trace, reduced to what the
 receiver reads of a span: no resource, no stack trace, ids numbered, times
 counted from the run's start. `test_otlp_genai_credentials.py` sends them to
 a running stack, and the mapping's unit tests read them too.

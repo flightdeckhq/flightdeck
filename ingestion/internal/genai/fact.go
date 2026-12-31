@@ -40,9 +40,10 @@ const (
 	attrResponseID       = "gen_ai.response.id"
 	attrConversationID   = "gen_ai.conversation.id"
 	attrADKEventID       = "gcp.vertex.agent.event_id"
-	// attrProviderError is the one key a span's fact adds: that a failed
-	// tool or agent span says by itself that its error is a provider's
-	// answer (see holdsProviderError), which is not itself content.
+	// attrProviderError is the one key a span's fact can add, with capture
+	// on (see MarkProviderError): that a failed tool or agent span says by
+	// itself that its error can be a provider's answer, which is not itself
+	// content.
 	attrProviderError = "provider_error"
 	// attrHasMessages is the one key an ADK log record's fact adds:
 	// whether the record carried messages, which is not itself content.
@@ -90,7 +91,8 @@ var ErrRecordIDs = errors.New("a GenAI record needs a 16-byte trace id and an 8-
 // SpanFact reads a span into its trace id and content-free fact: the
 // span's identity and timing, its status code, the allowlisted
 // attributes and the first exception event's type. Nothing else of the
-// span is read.
+// span is read here; with capture on, SpanContent reads its content and
+// MarkProviderError its error.
 func SpanFact(scope *commonpb.InstrumentationScope, span *tracepb.Span) ([16]byte, otlpstage.Fact, error) {
 	var trace [16]byte
 	var f otlpstage.Fact
@@ -134,11 +136,6 @@ func SpanFact(scope *commonpb.InstrumentationScope, span *tracepb.Span) ([16]byt
 	}
 	f.Op, _ = meta[attrOperation].(string)
 	f.AgentName, _ = meta[attrAgentName].(string)
-	if kind := kindOf(f); f.Status == statusError && (kind == kindTool || kind == kindAgent) {
-		if source, _ := SourceForScope(f.ScopeName); holdsProviderError(source, span) {
-			meta[attrProviderError] = true
-		}
-	}
 	f.Meta = encodeMeta(meta)
 	return trace, f, nil
 }

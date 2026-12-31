@@ -795,8 +795,8 @@ sent. A fault in the decision itself (the shutdown check, the policy
 check, applying a degrade) is raised, with nothing sent.
 
 `FLIGHTDECK_UNAVAILABLE_POLICY` says what an unreachable control plane
-does to an agent. It applies where an event is posted on the caller's own
-thread, and never to a model call. The control plane counts as unreachable
+does to an agent. It applies where the caller waits for an event to be
+posted, and never to a model call. The control plane counts as unreachable
 when the connection of a post fails or times out, or the answer is a 5xx,
 after the post's attempts. A 4xx answer, such as a refused token, loses
 the event with a WARNING and raises nothing, under either value.
@@ -807,16 +807,20 @@ the event with a WARNING and raises nothing, under either value.
 | The events of a call, by the event queue | the call goes to the provider all the same; the events are lost with a WARNING | the same |
 | A hand-off or guardrail signal, by a framework wrap | the signal is lost with a WARNING | the post raises `DirectiveError`, which ends the run in the OpenAI Agents SDK wrap; the LlamaIndex and Google ADK wraps log it and the run goes on |
 | A child's `session_start` or `session_end`, by a framework wrap | the event is lost with a WARNING | the same: every wrap logs the `DirectiveError` and goes on |
-| `session_end`, by `teardown` | a WARNING, and the teardown completes | `teardown` raises `DirectiveError` with the session still in place; a second `teardown` posts nothing and completes. In a process that ends without a `teardown`, Python prints the exception and the exit status stays as it was |
+| `session_end`, by `teardown` | a WARNING, and the teardown completes | `teardown` raises `DirectiveError` with the session still in place; a second `teardown` posts nothing and completes. In a process that exits without a `teardown`, Python prints the exception and the exit status stays as it was. A shutdown by SIGTERM or SIGINT raises no `DirectiveError`: it logs how many posts failed |
 
 So `halt` keeps an agent from starting without the control plane. It does
 not keep a running agent from going on without it: no model call is
-refused because the control plane is unreachable, and a Stop or another
-directive issued meanwhile does not arrive. What the sensor holds by then
-stays in force: the token thresholds and MCP policies fetched at `init`,
-and a Stop that has arrived. The policy fetches of `init` themselves fail
-open under both values, each with a WARNING, so when ingestion answers and
-the API does not, an agent starts with no policy under `halt` too.
+refused because the control plane is unreachable. A Stop or another
+directive issued to the session meanwhile does not arrive until the control
+plane answers again. It stays pending until then, and comes with the answer
+to an event or a heartbeat the sensor sends: one directive with each
+answer, the oldest first. (One that was in an answer lost on the way counts
+as delivered and is not sent again.) What the sensor holds stays in force
+all the while: the token thresholds and MCP policies fetched at `init`, and
+a Stop that has arrived. The policy fetches of `init` themselves fail open
+under both values, each with a WARNING, so when ingestion answers and the
+API does not, an agent starts with no policy under `halt` too.
 
 What the sensor logs about a fault it caught says what it failed to do,
 the exception's class name, and where in the sensor's own code it was
@@ -3185,10 +3189,12 @@ go through them), and the `run` method of `InputGuardrail`,
   starts or hands off. Under the `halt` unavailability policy it raises
   one too when the signal of a hand-off or of a guardrail that fired
   cannot be posted, though a model call whose events cannot be posted goes
-  on. Inside an agent used as a tool the SDK turns the
-  exception into the tool's error for the model; the shutdown stays set,
-  so the calling agent's next model call raises. A `retry_policy` that
-  retries every exception retries a `DirectiveError` too.
+  on. Inside an agent used as a tool the SDK turns the exception into the
+  tool's error for the model. After a shutdown directive the shutdown stays
+  set, so the calling agent's next model call raises; after a signal that
+  could not be posted nothing is set, and the calling agent goes on. A
+  `retry_policy` that retries every exception retries a `DirectiveError`
+  too.
 
 The SDK runs its hooks in tasks of their own, so the wrap keeps a run's
 state in an object a context variable points to, set before the run;

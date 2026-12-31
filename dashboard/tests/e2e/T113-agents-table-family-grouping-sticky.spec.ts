@@ -1,4 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test, expect, type Page } from "@playwright/test";
+import { API_URL } from "./_stack";
 
 /**
  * T113 — /agents family grouping sticks under any sort column.
@@ -34,11 +38,19 @@ import { test, expect, type Page } from "@playwright/test";
  *   * ``e2e-test-langgraph-parent`` → ``e2e-test-langgraph-research``
  *     + ``e2e-test-langgraph-writer``
  *
+ * Independent of the fleet's size: the tests page through the table to
+ * each family, wherever the sort puts it among the other agents.
+ *
  * Theme-agnostic — assertions read DOM attributes
  * (``data-testid``, ``data-agent-id``, ``data-topology``,
- * ``data-agent-topology``) only. Runs under both Playwright theme
- * projects per Rule 40c.3.
+ * ``data-agent-topology``) and agent names only. Runs under both
+ * Playwright theme projects per Rule 40c.3.
  */
+
+const SEED_SCRIPT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../tests/e2e-fixtures/seed.py",
+);
 
 const FAMILIES: Array<{
   parent: string;
@@ -54,78 +66,125 @@ const FAMILIES: Array<{
   },
 ];
 
-/**
- * Walk the parent row's siblings and collect every immediately-
- * following row that carries ``data-topology="child"`` (the
- * rendering-layout-topology stamp set by ``AgentTableRow`` only
- * when the row's agent is in ``deriveFamilyDescendantSet``'s
- * output). Returns the ordered list of child agent_ids that
- * appear directly under the parent — empty when none, which by
- * the family-grouping contract means the family is broken.
- */
-async function descendantAgentIdsBelow(
-  page: Page,
-  parentAgentName: string,
-): Promise<string[]> {
-  const parent = page
-    .locator('[data-testid^="agent-row-"][data-agent-id]')
-    .filter({ hasText: parentAgentName })
-    .first();
-  await parent.scrollIntoViewIfNeeded();
-  await expect(parent).toBeVisible({ timeout: 10_000 });
-  return parent.evaluate((row) => {
-    const ids: string[] = [];
-    let cur = row.nextElementSibling;
-    while (cur && cur.getAttribute("data-topology") === "child") {
-      const id = cur.getAttribute("data-agent-id");
-      if (id) ids.push(id);
-      cur = cur.nextElementSibling;
-    }
-    return ids;
-  });
+/** The page loads the 200 agents seen most recently (``store/fleet.ts``).
+ *  The seed's keep-alive keeps the parents among them, but not the
+ *  children, whose runs are closed. A child past this place in that order
+ *  is moved up before the tests; the places left are room for the agents
+ *  that specs running beside this one start meanwhile. */
+const SAFE_ROSTER_PLACES = 150;
+
+/** How long a family may take to show: the roster's load and one summary
+ *  per agent, which a KPI column sorts by, on a stack busy with parallel
+ *  specs. */
+const FIND_FAMILY_TIMEOUT_MS = 15_000;
+
+/** A family as the table shows it at one moment. */
+interface FamilyReading {
+  /** The parent row's ``data-agent-topology``. */
+  agentTopology: string | null;
+  /** The parent row's ``data-topology``. */
+  rowTopology: string | null;
+  /** The names in the rows directly under the parent's that carry
+   *  ``data-topology="child"`` (the rendering-layout-topology stamp
+   *  ``AgentTableRow`` sets only on a row in
+   *  ``deriveFamilyDescendantSet``'s output), up to the first row that
+   *  does not. Empty when the family is broken. */
+  childrenBelow: string[];
 }
 
-/**
- * Resolve a seeded agent's runtime ``agent_id`` from its
- * ``agent_name``. The seed assigns deterministic agent_ids, but
- * we don't hard-code them here — the spec stays agnostic to UUID
- * format and just reads the row's stamped attribute.
- */
-async function agentIdFromName(
-  page: Page,
-  agentName: string,
-): Promise<string> {
-  const row = page
-    .locator('[data-testid^="agent-row-"][data-agent-id]')
-    .filter({ hasText: agentName })
-    .first();
-  await row.scrollIntoViewIfNeeded();
-  await expect(row).toBeVisible({ timeout: 10_000 });
-  const id = await row.getAttribute("data-agent-id");
-  expect(id, `agent_id missing on row for ${agentName}`).toBeTruthy();
-  return id!;
+/** Read the family of ``parentName`` in one evaluation, so its rows
+ *  belong to the same render; null when its parent is not on the page of
+ *  the table that is showing. Only rows the user can see count. */
+async function readFamily(page: Page, parentName: string): Promise<FamilyReading | null> {
+  return page.evaluate((name) => {
+    const nameIn = (row: Element) =>
+      row.querySelector('[data-testid^="agent-row-name-"]')?.textContent?.trim() ?? "";
+    const parent = [
+      ...document.querySelectorAll('[data-testid^="agent-row-"][data-agent-id]'),
+    ].find((row) => nameIn(row) === name && row.checkVisibility());
+    if (!parent) return null;
+    const childrenBelow: string[] = [];
+    let row = parent.nextElementSibling;
+    while (row?.getAttribute("data-topology") === "child") {
+      if (row.checkVisibility()) childrenBelow.push(nameIn(row));
+      row = row.nextElementSibling;
+    }
+    return {
+      agentTopology: parent.getAttribute("data-agent-topology"),
+      rowTopology: parent.getAttribute("data-topology"),
+      childrenBelow,
+    };
+  }, parentName);
+}
+
+/** Turn the table's page with ``button`` and wait until the footer counts
+ *  other rows; false when there is no such page. A table that fits one
+ *  page has no footer. */
+async function turnPage(page: Page, button: "prev" | "next"): Promise<boolean> {
+  const turn = page.getByTestId(`agent-table-page-${button}`);
+  if (!(await turn.isVisible()) || !(await turn.isEnabled())) return false;
+  const counts = page.getByTestId("agent-table-pagination-counts");
+  const before = (await counts.textContent()) ?? "";
+  await turn.click();
+  await expect(counts).not.toHaveText(before);
+  return true;
+}
+
+/** Page through the table from its first page to the one that holds
+ *  ``parentName``, whichever that is on this fleet, and read its family
+ *  there: pagination never splits a family. The list stays whole, since
+ *  one narrowed to the family would show it contiguous under any sort.
+ *  Retried, because a KPI column goes on moving rows between pages while
+ *  the summaries it sorts by arrive. */
+async function findFamily(page: Page, parentName: string): Promise<FamilyReading> {
+  let family: FamilyReading | null = null;
+  await expect
+    .poll(
+      async () => {
+        while (await turnPage(page, "prev")) {
+          // Back to the first page.
+        }
+        do {
+          family = await readFamily(page, parentName);
+        } while (family === null && (await turnPage(page, "next")));
+        return family;
+      },
+      {
+        timeout: FIND_FAMILY_TIMEOUT_MS,
+        message: `${parentName} is on a page of the table`,
+      },
+    )
+    .not.toBeNull();
+  return family!;
 }
 
 async function assertFamilyContiguous(
   page: Page,
   family: { parent: string; children: string[] },
 ): Promise<void> {
-  const descendantIds = await descendantAgentIdsBelow(page, family.parent);
-  const childIds = await Promise.all(
-    family.children.map((name) => agentIdFromName(page, name)),
-  );
-  // EXACT count — no other rows interleave between parent and
-  // its children.
+  const { childrenBelow } = await findFamily(page, family.parent);
+  // Exactly the family's children: none missing, and no other row
+  // between them and their parent. Their order depends on the active
+  // sort column's per-child values, so both sides are sorted.
   expect(
-    descendantIds,
-    `family ${family.parent} expected exactly ${family.children.length} descendants, ` +
-      `got ${descendantIds.length} (${descendantIds.join(", ")})`,
-  ).toHaveLength(family.children.length);
-  // Child set membership — the order within a family depends on
-  // the active sort column's per-child values; structural
-  // membership (sorted) is the stable contract.
-  expect([...descendantIds].sort()).toEqual([...childIds].sort());
+    [...childrenBelow].sort(),
+    `the rows directly under ${family.parent}`,
+  ).toEqual([...family.children].sort());
 }
+
+test.beforeAll(async ({ request }) => {
+  const resp = await request.get(`${API_URL}/v1/fleet?page=1&per_page=${SAFE_ROSTER_PLACES}`);
+  expect(resp.ok(), `the fleet answers (HTTP ${resp.status()})`).toBe(true);
+  const { agents } = (await resp.json()) as { agents: { agent_name: string }[] };
+  const recent = new Set(agents.map((a) => a.agent_name));
+  if (FAMILIES.every(({ children }) => children.every((name) => recent.has(name)))) return;
+  // The seed's own pass for the closed sub-agent fixtures, which T56 runs
+  // too: it dates their agents' last signal now. It throws, with the
+  // script's stderr, when the script fails.
+  execFileSync(process.env.PYTHON ?? "python3", [SEED_SCRIPT, "--refresh-subagent-events"], {
+    stdio: "pipe",
+  });
+});
 
 test.describe("T113 — /agents family grouping sticks under any sort", () => {
   test("STATUS DESC: both seeded families stay contiguous under their parent", async ({
@@ -227,14 +286,9 @@ test.describe("T113 — /agents family grouping sticks under any sort", () => {
     // the page's default sort.
     await page.goto("/agents");
     for (const family of FAMILIES) {
-      const parent = page
-        .locator('[data-testid^="agent-row-"][data-agent-id]')
-        .filter({ hasText: family.parent })
-        .first();
-      await parent.scrollIntoViewIfNeeded();
-      await expect(parent).toBeVisible({ timeout: 10_000 });
-      await expect(parent).toHaveAttribute("data-agent-topology", "parent");
-      expect(await parent.getAttribute("data-topology")).toBeNull();
+      const reading = await findFamily(page, family.parent);
+      expect(reading.agentTopology).toBe("parent");
+      expect(reading.rowTopology).toBeNull();
     }
   });
 });

@@ -347,3 +347,63 @@ func TestAQuotedRefusalInAToolsResultIsNotStored(t *testing.T) {
 		}
 	}
 }
+
+// What counts as an SDK's sentence, in a tool's result and in the answer a
+// later call repeats: a refusal as an SDK writes it, wherever in the text it
+// begins, and no ordinary text that has a part of one. A text that is JSON
+// itself holds a line end as a backslash and a letter.
+func TestWhichTextsHoldAnSDKsSentence(t *testing.T) {
+	const google = "400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Invalid value', 'status': 'INVALID_ARGUMENT'}}"
+	for text, refusal := range map[string]bool{
+		google:                   true,
+		"it failed:\n" + google:  true,
+		"ClientError: " + google: true,
+		`{"error": "it failed:\n` + google + `"}`:                                  true,
+		`{"error": "it failed:\r\n` + google + `"}`:                                true,
+		"429 RESOURCE_EXHAUSTED. {'code': 429, 'message': 'Quota', 'status': 'R'}": true, // a part of a stream (Vertex AI)
+		"litellm.BadRequestError: OpenAIException - Invalid value":                 true,
+		"litellm.Timeout: the request took 600 s":                                  true,
+		`{"error": "it failed:\nlitellm.BadRequestError: OpenAIException - no"}`:   true,
+		"\x1b[31mlitellm.BadRequestError: OpenAIException - Invalid value\x1b[0m":  true,
+		"Error: APIError - Invalid value":                                          true,
+		`{"error": "it failed:\nError: APIError - Invalid value"}`:                 true,
+		`{"error": "it failed:\tError: EventLoopException - Invalid value"}`:       true,
+		"status_code: 400, model_name: gpt-4o-mini, body: {'message': 'Invalid'}":  true,
+		`{"error": "it failed:\nstatus_code: 400, model_name: m, body: None"}`:     true,
+		"API error occurred: Status 400 Content-Type text/plain. Body: Invalid":    true,
+		`{"error": "it failed:\nError code: 400 - {'message': 'Invalid value'}"}`:  true,
+		`{"error": "it failed:\nAPI error occurred: Status 422. Body: {}"}`:        true,
+
+		"The total is 450 USD. Shipping is free.":            false,
+		"The total is 450 USD. [1] Shipping is free. [2]":    false,
+		"Capacity 400 GB. Free: 12 GB.":                      false,
+		"499 EUR. Breakfast included":                        false,
+		"Founded in 480 BC. Destroyed later.":                false,
+		"status_code: 404":                                   false,
+		"status_code: 404, reason: no such city":             false,
+		"litellm.Router: spreads calls over deployments":     false,
+		"tests/unit/test_litellm.TestRouter: 3 passed":       false,
+		"FetchError: NotFoundError - no such page":           false,
+		`{"log": "started\nFetchError: NotFoundError - no"}`: false,
+		"Error: ValueError - order 42 not found":             false,
+	} {
+		sent := map[string]string{
+			contentResult: asJSON(t, []any{map[string]any{"text": text}}),
+			contentInput:  asJSON(t, []any{map[string]any{"role": "tool", "tool_call_id": "c1", "content": text}}),
+		}
+		hidden := map[string]string{
+			contentResult: `"<redacted>"`,
+			contentInput:  `[{"role":"tool","tool_call_id":"c1","content":"<redacted>"}]`,
+		}
+		for key, op := range map[string]string{contentResult: opExecuteTool, contentInput: opChat} {
+			f, sp := contentSpan(t, "pydantic-ai", op, "", kvs(key, sent[key]))
+			want := sent[key]
+			if refusal {
+				want = hidden[key]
+			}
+			if got := asJSON(t, decodeContent(t, SpanContent(f, sp))[key]); got != canonicalJSON(t, []byte(want)) {
+				t.Errorf("%q in %s:\n got %s\nwant %s", text, key, got, want)
+			}
+		}
+	}
+}

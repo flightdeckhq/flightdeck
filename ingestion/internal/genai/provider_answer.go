@@ -39,7 +39,8 @@ var providerModules = []string{
 // errors that hold a provider's answer, for one that is named without its
 // module (Google ADK's error.type) or that another SDK took over (litellm
 // files one it does not know as an APIConnectionError), and Strands' own
-// for the failure of a model call. Python's own TimeoutError and
+// for the failure of a model call (EventLoopException can wrap any other
+// error of its loop as well). Python's own TimeoutError and
 // PermissionError, which a tool raises for reasons of its own, are not
 // among them, nor is a class that only ends like one (FileNotFoundError).
 var providerErrorNames = map[string]bool{
@@ -64,13 +65,22 @@ var httpStatus = regexp.MustCompile(`^[45]\d\d$`)
 // into its result ("Error: APIError - ..."), when the class is one of
 // providerErrorNames. It is found inside an error of another class that
 // repeats it, and inside a tool's result.
+//
+// Each asks for enough of the sentence that ordinary text is not taken for
+// it: "450 USD. Shipping is free" lacks the brace of Google's details,
+// "status_code: 404" the model, "litellm.Router: " an error's class. None
+// asks for a word boundary alone before it: a text that is JSON itself
+// writes a line end as a backslash and an "n", and there is no boundary
+// between that and the sentence. Strands' allows for such an escape by
+// name, since without a boundary it would take a tool's own "FetchError:
+// NotFoundError - no such page".
 var providerSentence = regexp.MustCompile(strings.Join([]string{
 	`Error code: [45]\d\d\b`,
-	`\b[45]\d\d [A-Z][A-Z_]+\. `,
-	`\blitellm\.[A-Z]\w+: `,
+	`[45]\d\d [A-Z][A-Z_]+\. \{`,
+	`litellm\.(?:[A-Z]\w*(?:Error|Exception)|Timeout): `,
 	`API error occurred: Status [45]\d\d\b`,
-	`status_code: [45]\d\d\b`,
-	`\bError: (?:` + strings.Join(slices.Sorted(maps.Keys(providerErrorNames)), "|") + `) - `,
+	`status_code: [45]\d\d, model_name: `,
+	`(?:\b|\\[nrt])Error: (?:` + strings.Join(slices.Sorted(maps.Keys(providerErrorNames)), "|") + `) - `,
 }, "|"))
 
 // sdkSentence is an error the OpenAI Agents SDK words itself, as its

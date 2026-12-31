@@ -59,7 +59,9 @@ func TestMain(m *testing.M) {
 				}
 			}
 		case childPosts, childReports:
-			_, _ = r.Post(ctx, Event{Type: "tool_call", Session: "s", Unique: fmt.Sprint(os.Getpid())})
+			// The process id alone can be the name of an event the test itself
+			// posted, "8" for example: Windows gives low ids out again.
+			_, _ = r.Post(ctx, tool("s", fmt.Sprintf("child %d", os.Getpid())))
 		case childGates:
 			return childGate(ctx, r)
 		}

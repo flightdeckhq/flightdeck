@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -106,6 +107,9 @@ func ListMCPPolicyAuditLogHandler(s store.Querier) http.HandlerFunc {
 		}
 		logs, err := s.ListMCPPolicyAuditLog(r.Context(), scope, scopeValue, eventType, from, to, limit, offset)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("list mcp policy audit log", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

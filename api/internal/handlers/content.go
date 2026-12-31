@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -18,9 +19,9 @@ import (
 // @Produce      json
 // @Param        id   path      string  true  "Event UUID"
 // @Success      200  {object}  store.EventContent
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "No such event, or its content was not captured"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/events/{id}/content [get]
 func ContentHandler(s store.Querier) http.HandlerFunc {
@@ -32,9 +33,16 @@ func ContentHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "event id is required")
 			return
 		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "event id must be a UUID")
+			return
+		}
 
 		content, err := s.GetEventContent(r.Context(), id)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get event content error", "id", id, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

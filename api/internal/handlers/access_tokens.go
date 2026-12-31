@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -34,6 +35,9 @@ func AccessTokensListHandler(s store.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := s.ListAccessTokens(r.Context())
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("list tokens error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -74,6 +78,9 @@ func AccessTokenCreateHandler(s store.Querier) http.HandlerFunc {
 				writeError(w, http.StatusBadRequest, "name is required")
 				return
 			}
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("create token error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -89,11 +96,12 @@ func AccessTokenCreateHandler(s store.Querier) http.HandlerFunc {
 // @Summary      Revoke an access token
 // @Description  Deletes the access_tokens row. The seeded Development Token row is protected and returns 403. Sessions previously authenticated with the token keep their token_name for auditability (sessions.token_id is set to NULL via ON DELETE SET NULL).
 // @Tags         access-tokens
-// @Param        id  path  string  true  "Token ID"
+// @Param        id  path  string  true  "Token UUID"
 // @Success      204
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      403  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "Token not found"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/access-tokens/{id} [delete]
 func AccessTokenDeleteHandler(s store.Querier) http.HandlerFunc {
@@ -101,6 +109,10 @@ func AccessTokenDeleteHandler(s store.Querier) http.HandlerFunc {
 		id := r.PathValue("id")
 		if id == "" {
 			writeError(w, http.StatusBadRequest, "token id is required")
+			return
+		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "token id must be a UUID")
 			return
 		}
 		err := s.DeleteAccessToken(r.Context(), id)
@@ -112,6 +124,9 @@ func AccessTokenDeleteHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "token not found")
 			return
 		case err != nil:
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("delete token error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -127,13 +142,13 @@ func AccessTokenDeleteHandler(s store.Querier) http.HandlerFunc {
 // @Tags         access-tokens
 // @Accept       json
 // @Produce      json
-// @Param        id     path  string              true  "Token ID"
+// @Param        id     path  string              true  "Token UUID"
 // @Param        token  body  RenameAccessTokenRequest  true  "New name"
 // @Success      200  {object}  store.AccessTokenRow
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID, the body is not valid JSON, or name is empty"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      403  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "Token not found"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/access-tokens/{id} [patch]
 func AccessTokenRenameHandler(s store.Querier) http.HandlerFunc {
@@ -141,6 +156,10 @@ func AccessTokenRenameHandler(s store.Querier) http.HandlerFunc {
 		id := r.PathValue("id")
 		if id == "" {
 			writeError(w, http.StatusBadRequest, "token id is required")
+			return
+		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "token id must be a UUID")
 			return
 		}
 		limitBody(w, r)
@@ -162,6 +181,9 @@ func AccessTokenRenameHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "token not found")
 			return
 		case err != nil:
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("rename token error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

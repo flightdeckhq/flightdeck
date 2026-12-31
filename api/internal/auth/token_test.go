@@ -213,6 +213,38 @@ func TestMiddleware_LogsAFailedLookup(t *testing.T) {
 	}
 }
 
+// A lookup that the client cut short by cancelling its request is no error
+// and gets no answer; the debug line keeps the cause.
+func TestMiddleware_ACancelledLookupIsNoError(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	h := Middleware(NewValidator(nil), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("next must not be called when the lookup fails")
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	const raw = "ftd_a3f8b00b1234567890abcdef01234567"
+	req := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+	req.Header.Set("Authorization", "Bearer "+raw)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("a cancelled request logged an error: %q", logs.String())
+	}
+	if !strings.Contains(logs.String(), "level=DEBUG") || !strings.Contains(logs.String(), errNoDatabase.Error()) {
+		t.Errorf("the debug line lacks the cause: %q", logs.String())
+	}
+	if strings.Contains(logs.String(), raw) {
+		t.Errorf("the log holds the token: %q", logs.String())
+	}
+	if w.Body.Len() != 0 {
+		t.Errorf("a cancelled request was answered: %s", w.Body)
+	}
+}
+
 func TestMiddleware_AcceptsValidToken(t *testing.T) {
 	db := &fakeDB{devRow: &fakeRow{id: "dev-uuid", name: "Development Token"}}
 	v := newValidatorWithDB(db, nil, envFn("dev"))

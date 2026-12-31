@@ -122,8 +122,8 @@ def test_unpatch_restores_adopt_and_build_session() -> None:
 
 def _opened(monkeypatch: pytest.MonkeyPatch, stream: Any, transport: str, address: str) -> None:
     """``stream`` as one that a transport of the SDK has open."""
-    opened = mcp_interceptor._OpenStream(stream, transport, address)
-    monkeypatch.setitem(mcp_interceptor._open_streams, id(stream), opened)
+    monkeypatch.setattr(mcp_interceptor, "_open_streams", {})
+    mcp_interceptor._keep((stream,), transport, address)
 
 
 async def test_client_given_a_transport_keeps_the_streams_server(

@@ -2427,3 +2427,20 @@ an event's `session_id`, `agent_id`, `parent_session_id` and
 SQLite keeps ids as text and has no UUID parser, so the stores, which only
 lower-case an id, would need a copy of Postgres' own, and one id would appear
 in more spellings in URLs, logs and the answers that repeat the id asked for.
+
+## D356 -- The MCP policy holds every request of a session, at the one method they all go through
+
+**Date:** 2026-12-31
+**Decision:** the sensor holds each request a `ClientSession` sends to the MCP
+policy, in `send_request`, and in `listen` for the one request that goes past it.
+The handshake, `ping` and notifications are exempt. A request with no
+`originating_call_context` of its own gets the new value `other_request`, and its
+JSON-RPC method as `tool_name`.
+**Why:** six methods were held, and a tool called as a task, a completion, a
+subscription or a request the application built itself reached a blocked server.
+An operator who blocks a server means all of it.
+**Rejected alternative:** a longer list of methods (the SDK adds some with each
+release, and a request built by hand is in no list); refusing the handshake (the
+refusal and its event could not name the server, which only the handshake tells);
+the nearest of the seven values for the others (an operator who filters by
+`read_resource` would find a log level).

@@ -882,8 +882,8 @@ def test_init_wrapper_notes_the_transport_of_the_read_stream(
 
     wrapped_init = _make_init_wrapper(fake_orig_init)
     read_stream = SimpleNamespace()
-    opened = mcp_interceptor._OpenStream(read_stream, "http", "")
-    monkeypatch.setitem(mcp_interceptor._open_streams, id(read_stream), opened)
+    monkeypatch.setattr(mcp_interceptor, "_open_streams", {})
+    mcp_interceptor._keep((read_stream,), "http", "")
     write_stream = SimpleNamespace()
 
     receiver = SimpleNamespace()

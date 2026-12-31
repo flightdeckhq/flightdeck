@@ -15032,15 +15032,20 @@ missing them are rejected before NATS publish.
 
 ### MCP Protection Policy enforcement on all server-access paths
 
-MCP Protection Policy enforces on all six server-access paths
-the patched `ClientSession` exposes:
+MCP Protection Policy enforces on every request an application can
+send through a `ClientSession`:
 
-- `call_tool`
-- `list_tools`
-- `read_resource`
-- `get_prompt`
-- `list_resources`
-- `list_prompts`
+- `call_tool`, `list_tools`, `read_resource`, `get_prompt`,
+  `list_resources` and `list_prompts`, the six methods whose calls the
+  sensor also reports as events;
+- every other request, by the one method they all go through,
+  `ClientSession.send_request`: `list_resource_templates`, `complete`,
+  `subscribe_resource`, `unsubscribe_resource`, `set_logging_level`, the
+  tasks of mcp 1.x's `session.experimental` (`call_tool_as_task` and the
+  rest), and a request the application builds itself. These get the
+  policy's events and no `mcp_*` event of their own;
+- mcp 2.x's `subscriptions/listen` (`Client.listen`), the one request
+  that goes past `send_request`, in the SDK's `listen` function.
 
 When a server matches a block decision, the sensor raises
 `MCPPolicyBlocked` from every path. An agent blocked from a
@@ -15048,11 +15053,33 @@ server cannot bypass via list_*/read_resource/get_prompt — the
 operator's "this server is blocked" intent means ALL access
 blocked, not just tool execution.
 
+Not held to the policy are:
+
+- the handshake (`initialize`, and mcp 2.x's `server/discover`). It gives
+  the server's own name, which the policy's events and the refusal tell, and
+  records the server for the session with the policy's decision on it
+  (`mcp_server_attached`). It runs no tool and reads no data;
+- `ping`, which says nothing and which keep-alives send that the
+  application did not write;
+- notifications (`initialized`, `cancelled`, `progress`,
+  `roots/list_changed`), which get no answer. The first ends the
+  handshake, and the others tell the server about requests that were
+  allowed, or its own.
+
+One request is decided on once: a request that one of the six methods
+sends is not looked at again in `send_request`. A unit test goes through the
+public methods of the installed mcp's session and fails for one that is
+neither held to the policy nor on the test's list of those that need not be.
+
 The `originating_call_context` enum on every `policy_mcp_warn` /
 `policy_mcp_block` event tells the operator which call site
-fired the decision. `tool_name` is method-specific: populated
+fired the decision: `tool_call` (also for a tool called as a task),
+`list_tools`, `read_resource`, `get_prompt`, `list_resources` (also for
+resource templates), `list_prompts`, `session_boot`, and `other_request`
+for any other request. `tool_name` is method-specific: populated
 for `call_tool` (tool name), `read_resource` (resource URI),
-`get_prompt` (prompt name); omitted for `list_*` paths.
+`get_prompt` (prompt name) and `other_request` (the request's JSON-RPC
+method, such as `completion/complete`); omitted for `list_*` paths.
 
 Discovery family events (`mcp_tool_list`, `mcp_resource_list`,
 `mcp_prompt_list`) carry an `item_names` field — the array of
@@ -15453,27 +15480,49 @@ transports, the same way on both lines: `streamable_http_client` and mcp
 `<command> <args>` for an address). Each is a function that
 `contextlib.asynccontextmanager` made, and the sensor puts a generator of its
 own into that function's closure rather than another function into the module.
-So it does not matter who holds the function or since when: a script that
-imports it before `patch()`, `from mcp import stdio_client`, a framework, the
-SDK's `ClientSessionGroup` and `Client`. While a transport is open, the
-sensor's table `_open_streams` (`interceptor/mcp.py`) holds its read stream with
-the label and the address, by the stream's id: mcp 2.x's streams take neither an
-attribute nor a weak reference. The entry goes when the transport closes, and
-until then it keeps the stream alive, so no other stream can have its id. A
-`ClientSession` looks its read stream up there as it is made, a session that a
-`Client` builds over a dispatcher the dispatcher's stream, and has transport and
-address as attributes of its own from then on. `Client._build_session` is
-patched as well and notes both from the `Client`'s target. An in-process server
-has neither, nor has one behind streams the application made itself.
+So it does not matter who holds the function or since when, as long as it is
+called after `patch()`: a script that imports it before, `from mcp import
+stdio_client`, a framework, the SDK's `ClientSessionGroup` and `Client`. While a
+transport is open, the sensor's table `_open_streams` (`interceptor/mcp.py`)
+holds the two streams it gives to a session with the label and the address, by
+each stream's id: mcp 2.x's streams take neither an attribute nor a weak
+reference. The entry goes when the transport closes, and until then it keeps the
+streams alive, so no other stream can have the id of one. A `ClientSession` looks
+its streams up there as it is made, a session that a `Client` builds over a
+dispatcher the dispatcher's streams, and has transport and address as attributes
+of its own from then on. A stream can be a proxy of the transport's, which is
+what the tracing libraries OpenInference and OpenLLMetry give to the session: the
+sensor looks at what the proxy wraps (`__wrapped__`) and at whose methods it
+hands out (`receive.__self__`).
 
-A policy entry names a server by its address, so the sensor logs a warning
-where it ought to know one and does not: a session is made with a stream that is
-not in the table while a transport with an address waits for its session (an
-application that wraps the stream); a session cannot take the attributes; a
-session from before `patch()` makes a call; the installed mcp has no HTTP
-transport the sensor knows, or makes a transport in another way. A unit test opens
-a session over every transport of the installed mcp and compares the address,
-and runs on the oldest, the locked and the newest mcp the sensor supports.
+Two more places tell the server where no transport function runs that the sensor
+changed. `StreamableHTTPTransport.post_writer` is patched, for that class is given
+the stream a session writes to and has the URL: an application can use it with
+streams of its own, the OpenAI Agents SDK does with
+`ignore_initialized_notification_failure`, and a transport that was made before
+`patch()` and entered after it (`transport = streamable_http_client(url)` at the
+top of a module) does too. `Client._build_session` is patched as well and notes
+both from the `Client`'s target: a URL, a command, or a transport of the SDK that
+was made before `patch()`, which has its arguments until it is entered. An
+in-process server has neither transport nor address, nor has one behind streams
+the application made itself.
+
+A policy entry names a server by its address, so the sensor logs a warning, once
+for each server and without its address, where it ought to know one and does not: a
+session is made with streams that lead to no entry of the table while a transport
+with an address waits for its session (an application that gives the session an
+object which hides both streams, or copies the messages into streams of its own);
+a session cannot take the attributes; a session from before `patch()` makes a
+call; the installed mcp has no HTTP transport the sensor knows, or makes a
+transport in another way. To tell the session of an in-process server from one
+that lost its address, the sensor also keeps the streams of the SDK's own
+in-process pair (`create_client_server_memory_streams`). Nothing is logged, for the
+sensor cannot know of it, when an SSE, stdio or websocket transport that was made
+before `patch()` is entered after it without a `Client`, when an application
+speaks to the server with a transport of its own, or when it copies the messages
+into the SDK's in-process pair. A unit test opens a session over
+every transport of the installed mcp and compares the address, and runs on the
+oldest, the locked and the newest mcp the sensor supports.
 
 The fingerprint's
 `server_url` is the server's shown form (see MCP Protection Policy >
@@ -16085,7 +16134,7 @@ GenAI dialect), which also arrives already closed.
 The MCP Protection Policy gates which Model Context Protocol servers an
 agent is allowed to talk to. It rides on the same `ClientSession` patch
 surface that powers MCP first-class observability — the policy
-machinery evaluates each `call_tool` against a fingerprinted server
+machinery evaluates each request against a fingerprinted server
 identity and emits warn / block decisions through the standard event
 pipeline. The policy is fetched once per session at sensor `init`
 (Python) or `SessionStart` (Claude Code plugin) and cached for the
@@ -16587,9 +16636,9 @@ tab loads on mount and reloads after every mutation.
 
 ### Enforcement contracts
 
-**Sensor.** The MCP interceptor's `call_tool` patch calls
-`PolicyCache.evaluate_mcp(server_url, server_name, tool_name)` before
-invoking the wrapped method. The result is one of `allow` / `warn` /
+**Sensor.** The MCP interceptor calls the policy cache's
+`evaluate(server_url, server_name)` before a session sends a request (see
+MCP Protection Policy enforcement on all server-access paths). The result is one of `allow` / `warn` /
 `block`. On `warn` the sensor emits `policy_mcp_warn` and proceeds. On
 `block` the sensor emits `policy_mcp_block`, flushes the event queue
 synchronously (so the block lands at the dashboard before the agent

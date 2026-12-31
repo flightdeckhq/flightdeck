@@ -3,7 +3,9 @@
 A policy entry names a server by its URL or its command, so a server whose
 address the sensor does not see is on no list: one on the blocklist is let
 through, and one on the allowlist is not. The sensor learns the address from the
-SDK's transports, whose insides change from release to release.
+SDK's transports, whose insides change from release to release. And what the
+policy says of a server it says of every request of a session, whichever of the
+session's methods sends it.
 
 So these tests open the installed SDK's own ``ClientSession`` over each of its
 transports, to a server on this machine that counts the tool calls that reach
@@ -14,7 +16,9 @@ imports at the top and of the frameworks are.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import gc
 import importlib
 import inspect
 import json
@@ -30,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, NamedTuple
 from unittest.mock import MagicMock
 
+import pydantic
 import pytest
 
 pytest.importorskip("mcp")
@@ -38,7 +43,8 @@ import mcp.client
 from mcp import ClientSession, ClientSessionGroup, StdioServerParameters, stdio_client
 from mcp.client.session_group import SseServerParameters, StreamableHttpParameters
 from mcp.client.sse import sse_client
-from mcp.client.streamable_http import streamable_http_client
+from mcp.client.streamable_http import StreamableHTTPTransport, streamable_http_client
+from mcp.shared.memory import create_client_server_memory_streams
 
 import flightdeck_sensor
 from flightdeck_sensor.core.exceptions import MCPPolicyBlocked
@@ -57,8 +63,13 @@ except ImportError:  # nor the older name
     streamablehttp_client = None  # type: ignore[assignment]
 try:
     from mcp import Client
+    from mcp.client.subscriptions import listen
 except ImportError:  # which mcp 1.x does not have
-    Client = None  # type: ignore[assignment,misc]
+    Client = listen = None  # type: ignore[assignment,misc]
+try:
+    import mcp.types as mcp_types
+except ImportError:  # a package of its own on mcp 2.x
+    import mcp_types  # type: ignore[no-redef]
 # Two frameworks that hold the transports by name themselves.
 try:
     from agents.mcp import MCPServerSse, MCPServerStreamableHttp
@@ -68,6 +79,11 @@ try:
     from langchain_mcp_adapters.sessions import create_session
 except ImportError:
     create_session = None  # type: ignore[assignment]
+# What tracing libraries put around a stream.
+try:
+    from wrapt import FunctionWrapper, ObjectProxy
+except ImportError:
+    FunctionWrapper = ObjectProxy = None
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
@@ -94,6 +110,8 @@ def _answer(message: dict[str, Any]) -> dict[str, Any] | None:
     elif message["method"] in ("tools/list", "prompts/list", "resources/list"):
         kind = message["method"].partition("/")[0]
         said = {"result": {kind: []}}
+    elif message["method"] == "ping":
+        said = {"result": {}}
     return {"jsonrpc": "2.0", "id": message["id"], **said}
 
 
@@ -115,10 +133,11 @@ for line in sys.stdin:
 
 class Server:
     """The server, over every transport of the SDK. ``calls`` counts the tool
-    calls that reached it."""
+    calls that reached it, and ``methods`` names all that did over a network."""
 
     def __init__(self, folder: Path) -> None:
         self._calls = 0
+        self.methods: list[str] = []
         self._counted = folder / "calls"
         self._script = folder / "server.py"
         self._script.write_text(f"from __future__ import annotations\n{_STDIO_SERVER}")
@@ -189,7 +208,8 @@ class Server:
             threading.Thread(target=self._websocket.serve_forever, daemon=True).start()
 
     def _take(self, message: dict[str, Any]) -> dict[str, Any] | None:
-        if message.get("method") == "tools/call":
+        self.methods.append(message["method"])
+        if message["method"] == "tools/call":
             self._calls += 1
         return _answer(message)
 
@@ -301,6 +321,12 @@ def agents_sse(url: str, _server: Server) -> Any:
     return _of_an_agents_server(MCPServerSse({"url": url}))
 
 
+def agents_http_with_a_transport_of_its_own(url: str, _server: Server) -> Any:
+    """The option makes the Agents SDK use the SDK's class and not its function."""
+    options: Any = {"url": url, "ignore_initialized_notification_failure": True}
+    return _of_an_agents_server(MCPServerStreamableHttp(options))
+
+
 @asynccontextmanager
 async def _of_the_adapters(connection: Any) -> AsyncIterator[Any]:
     async with create_session(connection) as session:
@@ -314,6 +340,30 @@ def langchain_http(url: str, _server: Server) -> Any:
 
 def langchain_sse(url: str, _server: Server) -> Any:
     return _of_the_adapters({"transport": "sse", "url": url})
+
+
+@asynccontextmanager
+async def _streams_of_the_class(url: str) -> AsyncIterator[Any]:
+    """As an application that makes the streams itself opens the SDK's transport."""
+    import anyio
+
+    make: Any = anyio.create_memory_object_stream
+    if Client is None:
+        import httpx as http_library
+    else:
+        import httpx2 as http_library
+        from mcp.shared._context_streams import create_context_streams as make
+    to_session, read = make(0)
+    write, from_session = make(0)
+    writer = StreamableHTTPTransport(url).post_writer
+    async with http_library.AsyncClient() as client, anyio.create_task_group() as tasks:
+        tasks.start_soon(writer, client, from_session, to_session, write, lambda: None, tasks)
+        yield read, write
+        tasks.cancel_scope.cancel()
+
+
+def http_by_its_class(url: str, _server: Server) -> Any:
+    return _over(_streams_of_the_class(url))
 
 
 class Way(NamedTuple):
@@ -330,6 +380,7 @@ class Way(NamedTuple):
 on_1x = pytest.mark.skipif(streamablehttp_client is None, reason="mcp 1.x only")
 with_websocket = pytest.mark.skipif(websocket_client is None, reason="this mcp has no websocket")
 on_2x = pytest.mark.skipif(Client is None, reason="mcp 2.x only")
+with_wrapt = pytest.mark.skipif(ObjectProxy is None, reason="wrapt is not installed")
 
 
 with_agents = pytest.mark.skipif(MCPServerSse is None, reason="openai-agents is not installed")
@@ -346,6 +397,12 @@ BY_URL = [
     pytest.param(Way(client_transport, "http"), id="Client, transport", marks=on_2x),
     pytest.param(Way(agents_http, "http"), id="Agents SDK, http", marks=with_agents),
     pytest.param(Way(agents_sse, "sse", path="/sse"), id="Agents SDK, sse", marks=with_agents),
+    pytest.param(
+        Way(agents_http_with_a_transport_of_its_own, "http"),
+        id="Agents SDK, http its own way",
+        marks=[with_agents, on_1x],
+    ),
+    pytest.param(Way(http_by_its_class, "http"), id="http by its class"),
     pytest.param(Way(langchain_http, "http"), id="LangChain, http", marks=with_langchain),
     pytest.param(Way(langchain_sse, "sse", path="/sse"), id="LangChain, sse", marks=with_langchain),
 ]
@@ -389,14 +446,14 @@ def start(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Session]]:
     assert mcp_interceptor._open_streams == {}, "every transport has closed"
 
 
-def _policy(mode: str, kind: str, server_url: str) -> dict[str, Any]:
+def _policy(mode: str, kind: str, server_url: str, *, enforcement: str = "block") -> dict[str, Any]:
     entry = {
         "id": "entry-1",
         "fingerprint": "f1",
         "server_url": server_url,
         "server_name": "docs",
         "entry_kind": kind,
-        "enforcement": "block" if kind == "deny" else None,
+        "enforcement": enforcement if kind == "deny" else None,
     }
     return {"id": "policy-1", "scope": "global", "mode": mode, "entries": [entry]}
 
@@ -419,6 +476,35 @@ async def _call(way: Way, url: str, server: Server) -> MCPPolicyBlocked | None:
     except MCPPolicyBlocked as refusal:
         refused = refusal
     return refused
+
+
+def _hidden(stream: Any) -> Any:
+    """Shows nothing of the stream it stands for."""
+
+    class Hidden:
+        async def __aenter__(self) -> Any:
+            await stream.__aenter__()
+            return self
+
+        async def __aexit__(self, *exc: Any) -> Any:
+            return await stream.__aexit__(*exc)
+
+        async def __aiter__(self) -> Any:
+            async for item in stream:
+                yield item
+
+        async def send(self, item: Any) -> None:
+            await stream.send(item)
+
+        async def aclose(self) -> None:
+            await stream.aclose()
+
+    return Hidden()
+
+
+def _open() -> set[Any]:
+    """The transports the sensor holds the streams of."""
+    return set(mcp_interceptor._open_streams.values())
 
 
 def _command_of(server: Server) -> str:
@@ -531,11 +617,11 @@ async def test_two_connections_at_once_and_one_after_them(
         async with http(first, server) as one, http(second, another) as other:
             assert address(one, "docs") == (first, "url")
             assert address(other, "docs") == (second, "url")
-            assert len(mcp_interceptor._open_streams) == 2
+            assert len(_open()) == 2
         for url in (first, second, first) * 5:
             async with http(url, server) as next_one:
                 assert address(next_one, "docs") == (url, "url")
-                assert len(mcp_interceptor._open_streams) == 1
+                assert len(_open()) == 1
     finally:
         another.close()
 
@@ -574,6 +660,67 @@ def test_unpatch_leaves_the_transports_as_they_were() -> None:
     after = [mcp_interceptor._generator_cell(factory).cell_contents for factory in factories]
     assert all(b is a for b, a in zip(before, after, strict=True))
     assert all(b is not d for b, d in zip(before, during, strict=True))
+
+
+def test_unpatch_leaves_the_classes_as_they_were() -> None:
+    owners = [ClientSession, StreamableHTTPTransport]
+    before = [dict(vars(owner)) for owner in owners]
+    mcp_interceptor.patch_mcp_classes(quiet=True)
+    try:
+        assert "send_request" in vars(ClientSession)
+        assert vars(StreamableHTTPTransport)["post_writer"] is not before[1]["post_writer"]
+    finally:
+        mcp_interceptor.unpatch_mcp_classes(quiet=True)
+    assert [dict(vars(owner)) for owner in owners] == before
+    assert mcp_interceptor._generator_labels == {}
+
+
+# A transport that is made before the sensor starts, at the top of a module, and
+# entered after it.
+MADE_BEFORE = [
+    pytest.param(Way(http, "http"), id="http"),
+    pytest.param(Way(http_by_its_older_name, "http"), id="http by its older name", marks=on_1x),
+    pytest.param(Way(client_transport, "http"), id="Client, http", marks=on_2x),
+    pytest.param(
+        Way(lambda url, _server: _of_a_client(sse_client(url)), "sse", path="/sse"),
+        id="Client, sse",
+        marks=on_2x,
+    ),
+    pytest.param(
+        Way(lambda _url, server: _of_a_client(stdio_client(server.command)), "stdio"),
+        id="Client, stdio",
+        marks=on_2x,
+    ),
+]
+
+
+@pytest.mark.parametrize("way", MADE_BEFORE)
+async def test_a_transport_made_before_the_sensor_started(
+    way: Way, server: Server, start: Callable[..., Session]
+) -> None:
+    url = way.url(server)
+    named = _command_of(server) if way.transport == "stdio" else url
+    connecting = way.connect(url, server)
+    session = start(_policy("blocklist", "deny", named))
+    # A Client asks for no list as it connects, so the call is what is refused.
+    async with connecting as connected:
+        with pytest.raises(MCPPolicyBlocked):
+            await connected.call_tool("ask", {})
+    assert server.calls == 0
+    (block,) = _sent(session, "policy_mcp_block")
+    assert block["transport"] == way.transport
+
+
+async def test_an_sse_transport_made_before_the_sensor_and_entered_directly(
+    server: Server, start: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The limit that the README names: nothing the transport runs is the
+    sensor's, so there is no address and nothing to tell of."""
+    connecting = sse(f"http://127.0.0.1:{server.port}/sse", server)
+    start()
+    async with connecting as session:
+        assert mcp_interceptor._server_address(session, "docs")[1] == "entry"
+    assert _lines(caplog) == []
 
 
 # ----- the policy ------------------------------------------------------------------------
@@ -651,18 +798,293 @@ async def test_the_port_tells_two_servers_apart(
     assert server.calls == 1
 
 
-# ----- when it cannot tell ---------------------------------------------------------------
-
-NO_SERVER = "tell which server an MCP session talks to"
+# ----- every request of a session -----------------------------------------------------------
 
 
-def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """The sensor's own."""
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if record.levelno >= logging.WARNING and record.name.startswith("flightdeck_sensor")
+class Request(NamedTuple):
+    """A request an application can have a session send: the arguments of the
+    method, the JSON-RPC method that reaches the server, and what a policy event
+    says of it."""
+
+    arguments: tuple[Any, ...]
+    method: str
+    context: str = "other_request"
+    item: str | None = None
+
+
+def _raw(request: Any) -> Any:
+    """As ``send_request`` takes it."""
+    return request if Client is not None else mcp_types.ClientRequest(request)
+
+
+_URI: Any = "file:///notes" if Client is not None else pydantic.AnyUrl("file:///notes")
+_PROMPT = mcp_types.PromptReference(type="ref/prompt", name="greet")
+_CALL = mcp_types.CallToolRequest(
+    method="tools/call", params=mcp_types.CallToolRequestParams(name="ask", arguments={})
+)
+
+# By the name of the ClientSession method.
+HELD = {
+    "call_tool": Request(("ask", {}), "tools/call", "tool_call", "ask"),
+    "list_tools": Request((), "tools/list", "list_tools"),
+    "read_resource": Request((_URI,), "resources/read", "read_resource", "file:///notes"),
+    "list_resources": Request((), "resources/list", "list_resources"),
+    "list_resource_templates": Request((), "resources/templates/list", "list_resources"),
+    "get_prompt": Request(("greet",), "prompts/get", "get_prompt", "greet"),
+    "list_prompts": Request((), "prompts/list", "list_prompts"),
+    "complete": Request(
+        (_PROMPT, {"name": "who", "value": "w"}), "completion/complete", item="completion/complete"
+    ),
+    "subscribe_resource": Request((_URI,), "resources/subscribe", item="resources/subscribe"),
+    "unsubscribe_resource": Request((_URI,), "resources/unsubscribe", item="resources/unsubscribe"),
+    "set_logging_level": Request(("info",), "logging/setLevel", item="logging/setLevel"),
+    "send_request": Request(
+        (_raw(_CALL), mcp_types.CallToolResult), "tools/call", "tool_call", "ask"
+    ),
+    # Of mcp 1.x's session.experimental.
+    "experimental.call_tool_as_task": Request(("ask", {}), "tools/call", "tool_call", "ask"),
+    "experimental.get_task": Request(("t",), "tasks/get", item="tasks/get"),
+    "experimental.get_task_result": Request(
+        ("t", mcp_types.CallToolResult), "tasks/result", item="tasks/result"
+    ),
+    "experimental.list_tasks": Request((), "tasks/list", item="tasks/list"),
+    "experimental.cancel_task": Request(("t",), "tasks/cancel", item="tasks/cancel"),
+    "experimental.poll_task": Request(("t",), "tasks/get", item="tasks/get"),
+}
+# The methods the policy does not hold, and why each need not be.
+NOT_HELD = {
+    "initialize": "the handshake: it gives the server's name and runs nothing",
+    "discover": "the handshake of mcp 2.x",
+    "send_discover": "the handshake of mcp 2.x",
+    "adopt": "sends nothing: it takes over the result of a handshake",
+    "get_server_capabilities": "sends nothing",
+    "add_response_router": "sends nothing",
+    "send_ping": "says nothing, and keep-alives send it",
+    "send_notification": "no request: it gets no answer",
+    "send_progress_notification": "no request: it gets no answer",
+    "send_roots_list_changed": "no request: it gets no answer",
+    "validate_tool_result": "looks at an answer, and asks for the tools with list_tools",
+    "dispatch_input_request": "answers what the server asked the application",
+}
+
+
+def _methods(owner: type) -> set[str]:
+    """The public ones, inherited ones too."""
+    return {
+        name
+        for each in owner.__mro__
+        if each.__module__.partition(".")[0] == "mcp"
+        for name, value in vars(each).items()
+        if not name.startswith("_") and callable(value)
+    }
+
+
+def _methods_with_requests() -> set[str]:
+    """Every public method of the installed mcp's session, and of what hangs on
+    it as ``session.experimental`` does on mcp 1.x."""
+    streams: tuple[Any, Any] = (_hidden(None), _hidden(None))
+    session = ClientSession(*streams)
+    names = _methods(ClientSession)
+    for name, _property in inspect.getmembers(ClientSession, lambda v: isinstance(v, property)):
+        under = type(getattr(session, name))
+        if not name.startswith("_") and under.__module__.startswith("mcp."):
+            names |= {f"{name}.{each}" for each in _methods(under)}
+    return names
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_every_method_of_a_session_is_held_to_the_policy_or_says_why_not() -> None:
+    """A new one of the SDK's has to be put in one of the two lists: the tests
+    below then show that the policy holds it."""
+    there = _methods_with_requests()
+    assert {"call_tool", "send_request", "send_ping"} <= there
+    assert there - set(HELD) - set(NOT_HELD) == set()
+
+
+@on_2x
+def test_every_method_of_a_client_is_one_of_its_sessions() -> None:
+    assert _methods(Client) - set(HELD) - set(NOT_HELD) == {"listen"}
+
+
+def _of_the_installed(names: Any) -> list[Any]:
+    def there(name: str) -> bool:
+        owner, _, method = f"session.{name}".rpartition(".")
+        if owner == "session.experimental":
+            return Client is None
+        return hasattr(ClientSession, method)
+
+    return [name for name in names if there(name)]
+
+
+async def _send(session: Any, name: str, *arguments: Any) -> None:
+    """Has the session's method send its request. What the server answers, which
+    knows few of them, is not what is asked."""
+    under, _, method = name.rpartition(".")
+    sending = getattr(getattr(session, under) if under else session, method)(*arguments)
+    with contextlib.suppress(mcp_interceptor._MCPError, pydantic.ValidationError):
+        if inspect.isasyncgen(sending):
+            async for _answered in sending:
+                break
+        else:
+            await sending
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning", "ignore::UserWarning")
+@pytest.mark.parametrize("name", _of_the_installed(HELD))
+async def test_a_request_to_a_blocked_server_is_not_sent(
+    name: str, server: Server, start: Callable[..., Session]
+) -> None:
+    url = f"http://127.0.0.1:{server.port}/mcp"
+    session = start(_policy("blocklist", "deny", url))
+    request = HELD[name]
+    async with http(url, server) as connected:
+        with pytest.raises(MCPPolicyBlocked):
+            await _send(connected, name, *request.arguments)
+    assert set(server.methods) <= {"initialize", "notifications/initialized"}
+    (block,) = _sent(session, "policy_mcp_block")
+    assert block["originating_call_context"] == request.context
+    assert block["tool_name"] == request.item
+    assert block["server_url"] == url
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning", "ignore::UserWarning")
+@pytest.mark.parametrize("name", _of_the_installed(HELD))
+async def test_a_request_to_a_server_with_a_warning_is_sent_and_told_once(
+    name: str, server: Server, start: Callable[..., Session]
+) -> None:
+    url = f"http://127.0.0.1:{server.port}/mcp"
+    session = start(_policy("blocklist", "deny", url, enforcement="warn"))
+    request = HELD[name]
+    async with http(url, server) as connected:
+        await _send(connected, name, *request.arguments)
+    sent = [each for each in server.methods if "initialize" not in each]
+    assert sent[0] == request.method
+    warned = _sent(session, "policy_mcp_warn")
+    assert warned[0]["originating_call_context"] == request.context
+    # A tool's answer has the SDK ask for the tools, which is a request as well.
+    assert len(warned) == len(sent)
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning", "ignore::UserWarning")
+async def test_what_is_not_held_reaches_a_blocked_server(
+    server: Server, start: Callable[..., Session]
+) -> None:
+    url = f"http://127.0.0.1:{server.port}/mcp"
+    session = start(_policy("blocklist", "deny", url))
+    async with http(url, server) as connected:
+        await connected.send_ping()
+        await connected.send_roots_list_changed()
+        await connected.send_progress_notification("token", 0.5)
+        await connected.send_ping()  # is answered after the notifications have arrived
+    assert server.methods == [
+        "initialize",
+        "notifications/initialized",
+        "ping",
+        "notifications/roots/list_changed",
+        "notifications/progress",
+        "ping",
     ]
+    assert _sent(session, "policy_mcp_block") == []
+
+
+async def test_a_request_made_beside_a_call_is_held_for_itself(
+    server: Server, start: Callable[..., Session]
+) -> None:
+    """What was decided for a call is for the one request it sends."""
+
+    class Asking(ClientSession):
+        async def send_request(self, *args: Any, **kwargs: Any) -> Any:
+            answer = await super().send_request(*args, **kwargs)
+            await super().send_request(_raw(_CALL), mcp_types.CallToolResult)
+            return answer
+
+    url = f"http://127.0.0.1:{server.port}/mcp"
+    session = start(_policy("blocklist", "deny", url, enforcement="warn"))
+    async with streamable_http_client(url) as streams, Asking(streams[0], streams[1]) as asking:
+        await asking.initialize()
+        before = len(_sent(session, "policy_mcp_warn"))
+        await asking.list_tools()
+    contexts = [e["originating_call_context"] for e in _sent(session, "policy_mcp_warn")]
+    assert contexts[before:] == ["list_tools", "tool_call"]
+
+
+async def test_a_fault_with_the_policy_costs_the_request_nothing(
+    server: Server,
+    start: Callable[..., Session],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(*_args: Any) -> None:
+        raise ValueError("PLANTED-7f3a")
+
+    start()
+    monkeypatch.setattr(mcp_interceptor, "_refusal", broken)
+    async with http(f"http://127.0.0.1:{server.port}/mcp", server) as session:
+        await _send(session, "list_resource_templates")
+    assert server.methods[-1] == "resources/templates/list"
+    (line,) = _lines(caplog)
+    assert "hold an MCP request to the MCP policy; the request is allowed" in line
+    assert "PLANTED" not in caplog.text
+
+
+@with_wrapt
+@pytest.mark.parametrize("when", ["before the sensor", "after it"])
+async def test_a_tracer_that_patches_the_same_method_still_sees_the_requests(
+    when: str, server: Server, start: Callable[..., Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenLLMetry wraps ``send_request`` in the class that defines it, which
+    mcp 1.x's session inherits from."""
+    seen = []
+
+    async def traced(send: Any, session: Any, args: Any, kwargs: Any) -> Any:
+        assert isinstance(session, ClientSession)
+        seen.append(getattr(args[0], "root", args[0]).method)
+        return await send(*args, **kwargs)
+
+    url = f"http://127.0.0.1:{server.port}/mcp"
+    owner = next(each for each in ClientSession.__mro__ if "send_request" in vars(each))
+    with monkeypatch.context() as patched:
+        if when == "after it":
+            start(_policy("blocklist", "deny", url))
+        patched.setattr(owner, "send_request", FunctionWrapper(owner.send_request, traced))
+        if when == "before the sensor":
+            start(_policy("blocklist", "deny", url))
+        async with http(url, server) as session:
+            await session.send_ping()
+            with pytest.raises(MCPPolicyBlocked):
+                await _send(session, "list_resource_templates")
+        if when == "before the sensor":  # the first to come is the last to go
+            mcp_interceptor.unpatch_mcp_classes(quiet=True)
+    assert [each for each in seen if "templates" not in each] == ["initialize", "ping"]
+    assert "resources/templates/list" not in server.methods
+
+
+@on_2x
+@pytest.mark.parametrize("by", ["the client", "the function"])
+async def test_a_blocked_server_is_not_listened_to(by: str, start: Callable[..., Session]) -> None:
+    """``subscriptions/listen`` goes past the session's ``send_request``."""
+    from mcp.server import MCPServer
+
+    def listening(client: Any) -> Any:
+        if by == "the client":
+            return client.listen(tools_list_changed=True)
+        return listen(client.session, tools_list_changed=True)
+
+    session = start(_policy("blocklist", "deny", "named://unidentified/docs"))
+    async with Client(MCPServer("docs")) as client:
+        with pytest.raises(MCPPolicyBlocked):
+            async with listening(client):
+                pass
+        (block,) = _sent(session, "policy_mcp_block")
+        assert block["originating_call_context"] == "other_request"
+        assert block["tool_name"] == "subscriptions/listen"
+
+    start(_policy("blocklist", "deny", "named://unidentified/another"))
+    async with Client(MCPServer("docs")) as client, listening(client) as subscription:
+        assert subscription.honored is not None
+
+
+# ----- a session that is given a proxy of its stream ----------------------------------------
 
 
 class _Tee:
@@ -685,22 +1107,164 @@ class _Tee:
         return self._stream.__aiter__()
 
 
-async def test_a_session_that_has_lost_its_servers_address_says_so(
-    server: Server, start: Callable[..., Session], caplog: pytest.LogCaptureFixture
+class _LoggingTee(_Tee):
+    """One that writes the methods a session calls itself."""
+
+    async def receive(self) -> Any:
+        return await self._stream.receive()
+
+    async def send(self, item: Any) -> None:
+        await self._stream.send(item)
+
+
+def _traced(stream: Any) -> Any:
+    """As OpenInference and OpenLLMetry give it to the session."""
+
+    class Traced(ObjectProxy):  # type: ignore[misc]
+        async def __aenter__(self) -> Any:
+            return await self.__wrapped__.__aenter__()
+
+        async def __aexit__(self, *exc: Any) -> Any:
+            return await self.__wrapped__.__aexit__(*exc)
+
+        async def __aiter__(self) -> Any:
+            async for item in self.__wrapped__:
+                yield item
+
+        async def send(self, item: Any) -> Any:
+            return await self.__wrapped__.send(item)
+
+    return Traced(stream)
+
+
+PROXIES = [
+    pytest.param(_traced, id="a tracer's", marks=with_wrapt),
+    pytest.param(lambda stream: _traced(_traced(stream)), id="two tracers'", marks=with_wrapt),
+    pytest.param(_Tee, id="the application's"),
+    pytest.param(_LoggingTee, id="the application's, with methods of its own"),
+    pytest.param(lambda stream: _LoggingTee(_Tee(stream)), id="one over another"),
+]
+TRANSPORTS = [
+    pytest.param(streamable_http_client, "http", "/mcp", id="http"),
+    pytest.param(sse_client, "sse", "/sse", id="sse"),
+    pytest.param(websocket_client, "websocket", "/mcp", id="websocket", marks=with_websocket),
+    pytest.param(stdio_client, "stdio", "", id="stdio"),
+]
+
+
+@pytest.mark.parametrize(("transport", "label", "path"), TRANSPORTS)
+@pytest.mark.parametrize("proxy", PROXIES)
+async def test_the_server_is_known_behind_a_proxy_of_the_streams(
+    proxy: Any,
+    transport: Any,
+    label: str,
+    path: str,
+    server: Server,
+    start: Callable[..., Session],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    url = f"http://127.0.0.1:{server.port}{path}"
+    if label == "websocket":
+        url = f"ws://127.0.0.1:{server.websocket_port}{path}"
+    named = _command_of(server) if label == "stdio" else url
+    session = start(_policy("blocklist", "deny", named))
+    async with (
+        transport(server.command if label == "stdio" else url) as streams,
+        ClientSession(proxy(streams[0]), proxy(streams[1])) as connected,
+    ):
+        await connected.initialize()
+        with pytest.raises(MCPPolicyBlocked):
+            await connected.call_tool("ask", {})
+    assert server.calls == 0
+    (block,) = _sent(session, "policy_mcp_block")
+    assert block["transport"] == label
+    assert _lines(caplog) == []
+
+
+async def test_one_stream_that_shows_is_enough(
+    server: Server, start: Callable[..., Session]
 ) -> None:
     start()
-    url = f"http://127.0.0.1:{server.port}/mcp?api_key=PLANTED-7f3a"
+    url = f"http://127.0.0.1:{server.port}/mcp"
+    for hides in (0, 1):
+        async with streamable_http_client(url) as streams:
+            given: list[Any] = list(streams[:2])
+            given[hides] = _hidden(given[hides])
+            async with ClientSession(*given) as session:
+                assert mcp_interceptor._server_address(session, "docs") == (url, "url")
+
+
+def test_a_session_without_streams_is_of_no_transport(start: Callable[..., Session]) -> None:
+    """Also when the SDK's transport is given its streams in another order."""
+    start()
+    transport: Any = StreamableHTTPTransport("http://127.0.0.1:9/mcp")
+    writing = transport.post_writer(None, None)
+    assert mcp_interceptor._transport_of((None, None)) is None
+    writing.close()
+
+
+def test_a_proxy_that_answers_everything_with_another_is_left(
+    start: Callable[..., Session],
+) -> None:
+    class Endless:
+        def __getattr__(self, _name: str) -> Any:
+            return Endless()
+
+    class Raising:
+        def __getattr__(self, name: str) -> Any:
+            raise RuntimeError(name)
+
+    assert len(list(mcp_interceptor._behind(Endless()))) == mcp_interceptor._MAX_BEHIND
+    assert len(list(mcp_interceptor._behind(Raising()))) == 1
+
+
+# ----- when it cannot tell ---------------------------------------------------------------
+
+NO_SERVER = "tell which server an MCP session talks to"
+
+
+def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The sensor's own."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.WARNING and record.name.startswith("flightdeck_sensor")
+    ]
+
+
+async def _hide(transport: Any, url: str) -> None:
+    """Connects with streams that do not show the transport's."""
     async with (
-        streamable_http_client(url) as streams,
-        ClientSession(_Tee(streams[0]), streams[1]) as session,  # type: ignore[arg-type]
+        transport(url) as streams,
+        ClientSession(_hidden(streams[0]), _hidden(streams[1])) as session,
     ):
         await session.initialize()
         await session.call_tool("ask", {})
-    (line,) = _lines(caplog)
-    assert NO_SERVER in line
-    assert "(UnidentifiedServerError at interceptor/mcp.py:" in line
+
+
+async def test_a_session_that_has_lost_its_servers_address_says_so(
+    server: Server, start: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Once for each server, and without its address, which can hold a secret."""
+    start()
+    by_http = f"http://127.0.0.1:{server.port}/mcp"
+    for transport, url in (
+        (streamable_http_client, f"{by_http}?api_key=PLANTED-7f3a"),
+        (streamable_http_client, f"{by_http}/another/PLANTED-7f3a"),
+        (sse_client, f"http://127.0.0.1:{server.port}/sse"),
+        (streamable_http_client, f"{by_http}?api_key=PLANTED-8e4b"),
+    ):
+        await _hide(transport, url)
+    lines = _lines(caplog)
+    assert [("MCP http transport" in line, "MCP sse transport" in line) for line in lines] == [
+        (True, False),
+        (True, False),
+        (False, True),
+    ]
+    assert len(set(lines)) == 3
+    assert all(NO_SERVER in line and "(UnidentifiedServerError)" in line for line in lines)
     assert "PLANTED" not in caplog.text
-    assert str(server.port) not in line
+    assert not any(str(server.port) in line for line in lines)
 
 
 async def test_a_connection_from_before_the_sensor_says_so(
@@ -734,6 +1298,7 @@ async def test_a_session_that_takes_no_attribute_says_so(
         await session.initialize()
     (line,) = _lines(caplog)
     assert NO_SERVER in line
+    assert "MCP http transport" in line
     assert "(AttributeError at " in line
 
 
@@ -756,18 +1321,102 @@ async def test_an_address_that_cannot_be_read_costs_the_application_nothing(
     assert "PLANTED" not in caplog.text
 
 
-async def test_nothing_is_said_of_a_server_without_an_address(
-    server: Server, start: Callable[..., Session], caplog: pytest.LogCaptureFixture
-) -> None:
-    """One in the agent's own process, also while another is connected to."""
-    import anyio
+class _Broken(dict[int, Any]):
+    """The table of open streams, that fails at one of the things done to it."""
 
+    def __init__(self, at: str) -> None:
+        super().__init__()
+        self._at = at
+
+    def __setitem__(self, stream: int, opened: Any) -> None:
+        if self._at == "keep":
+            raise ValueError("PLANTED-7f3a")
+        super().__setitem__(stream, opened)
+
+    def __delitem__(self, stream: int) -> None:
+        super().__delitem__(stream)
+        if self._at == "let go":
+            raise ValueError("PLANTED-7f3a")
+
+
+@pytest.mark.parametrize(
+    "way", [Way(http, "http"), Way(http_by_its_class, "http"), Way(sse, "sse")]
+)
+@pytest.mark.parametrize("at", ["keep", "let go"])
+async def test_a_fault_with_the_table_costs_the_application_nothing(
+    at: str,
+    way: Way,
+    server: Server,
+    start: Callable[..., Session],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     start()
-    send, receive = anyio.create_memory_object_stream[Any](1)
-    async with send, receive, http(f"http://127.0.0.1:{server.port}/mcp", server):
-        in_process = ClientSession(receive, send)
+    monkeypatch.setattr(mcp_interceptor, "_open_streams", _Broken(at))
+    path = "/sse" if way.transport == "sse" else "/mcp"
+    async with way.connect(f"http://127.0.0.1:{server.port}{path}", server) as session:
+        await session.call_tool("ask", {})
+    assert server.calls == 1
+    (line,) = _lines(caplog)
+    assert at in line
+    assert "(ValueError at interceptor/mcp.py:" in line
+    assert "PLANTED" not in caplog.text
+    mcp_interceptor._open_streams.clear()
+
+
+async def test_a_transport_task_that_never_starts_leaves_nothing_behind(
+    start: Callable[..., Session],
+) -> None:
+    """As when connecting is cancelled at once."""
+    start()
+    stream = object()
+    transport: Any = StreamableHTTPTransport("http://127.0.0.1:9/mcp")
+    task = asyncio.ensure_future(transport.post_writer(None, None, None, stream, None, None))
+    assert len(_open()) == 1
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    del task
+    await asyncio.sleep(0)  # the loop lets go of it
+    gc.collect()
+    assert _open() == set()
+
+
+@pytest.mark.parametrize("another", ["with a session", "without one"])
+async def test_nothing_is_said_of_a_server_without_an_address(
+    another: str,
+    server: Server,
+    start: Callable[..., Session],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One in the agent's own process, also while another is connected to, or its
+    streams are used without a session (a bridge that passes messages on)."""
+    start()
+    url = f"http://127.0.0.1:{server.port}/mcp"
+    beside = http(url, server) if another == "with a session" else streamable_http_client(url)
+    async with beside, create_client_server_memory_streams() as (mine, _the_servers):
+        in_process = ClientSession(*mine)
         address = mcp_interceptor._server_address(in_process, "docs")
         assert address == ("named://unidentified/docs", "entry")
+        assert not hasattr(in_process, mcp_interceptor._INSTANCE_TRANSPORT_ATTR)
+    assert _lines(caplog) == []
+
+
+@on_2x
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_nothing_is_said_of_a_client_of_a_server_in_this_process(
+    mode: Any, server: Server, start: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    from mcp.server import MCPServer
+
+    started = start()
+    async with (
+        streamable_http_client(f"http://127.0.0.1:{server.port}/mcp"),
+        Client(MCPServer("docs"), mode=mode) as client,
+    ):
+        await client.list_tools()
+    (listed,) = _sent(started, "mcp_tool_list")
+    assert listed["transport"] is None
     assert _lines(caplog) == []
 
 

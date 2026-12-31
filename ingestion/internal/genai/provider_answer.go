@@ -160,8 +160,9 @@ func withoutQuotedRefusals(kind spanKind, content map[string]any) {
 		if !ok {
 			continue
 		}
-		// Messages that are a text are JSON an exporter's length limit cut:
-		// where an answer begins and ends in it is not known.
+		// Messages that are still a text are no readable JSON, as when an
+		// exporter's length limit cut them: where an answer begins and ends in
+		// it is not known.
 		_, unread := messages.(string)
 		content[key] = hideRefusals(messages, unread)
 	}

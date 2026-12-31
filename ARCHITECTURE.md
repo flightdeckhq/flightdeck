@@ -8364,8 +8364,8 @@ Every framework writes it, as the text of the exception, on the failed
 model call's span and on the agent and tool spans that ended with it.
 Strands also writes it into the failed tool's result. In any framework, a
 tool that catches its sub-agent's failure can return it. And a tool's
-result is repeated in the messages of the next model call and of every
-later turn of the conversation, each of which is a trace of its own. The
+result comes back in the messages of the next model call and of later
+turns of the conversation, each of which is a trace of its own. The
 receiver gets the text and never the request, so it cannot know which part
 of it is a credential, and replaces the text whole. It recognises one in
 two ways.
@@ -8382,8 +8382,8 @@ occurred: Status 400` (Mistral), `status_code: 400` (Pydantic AI), or
 `Error: APIError -` with a class of the list below (Strands' wording of a
 tool's exception). The other answers of the same message stay. A good
 result that holds such a sentence is replaced too. Messages that hold one
-and that an exporter's length limit cut are replaced whole, since it is not
-known where an answer in them ends.
+and are no readable JSON, as when an exporter's length limit cut them, are
+replaced whole, since it is not known where an answer in them ends.
 
 *In the error of a failed tool or agent span*, when it can be a refusal:
 
@@ -8418,8 +8418,8 @@ What is not recognised is stored as it was sent:
   caught it, or in a later turn: that of a stream that broke off, whose
   error is the provider's message alone, or `google.api_core`'s, which
   writes `400` and the message;
-- a refusal that a model repeats, in its own words or word for word, or
-  that a person pastes into a prompt;
+- a refusal that a model repeats in a response, in its own words or word
+  for word, or that a person pastes into a prompt;
 - the error of a class nobody can recognise that wraps the provider's words
   without such a sentence, on a span with no failed model call below it;
 - one on a span above a failed model call whose span arrives only after the

@@ -8361,7 +8361,9 @@ as a provider's refusal of a model request is replaced by `<redacted>`.
 
 Such a text can quote the request, with those credentials, and it travels.
 Every framework writes it, as the text of the exception, on the failed
-model call's span and on the agent and tool spans that ended with it.
+model call's span and on the agent and tool spans that ended with it; only
+the OpenAI Agents SDK holds it back from a function tool's span, unless
+the tool has an error handler of its own (`Error details are redacted.`).
 Strands also writes it into the failed tool's result. In any framework, a
 tool that catches its sub-agent's failure can return it. And a tool's
 result comes back in the messages of the next model call and of later
@@ -8377,13 +8379,15 @@ message, and what an agent says at its end (its output messages and
 `final_result`, which become a sub-agent's `outgoing_message`) are
 replaced when a text in them holds one of the sentences the SDKs write an
 answer in: `Error code: 400` (OpenAI, Anthropic, Groq), `400
-INVALID_ARGUMENT.` (google-genai), `litellm.BadRequestError:`, `API error
-occurred: Status 400` (Mistral), `status_code: 400` (Pydantic AI), or
-`Error: APIError -` with a class of the list below (Strands' wording of a
-tool's exception). The other answers of the same message stay. A good
-result that holds such a sentence is replaced too. Messages that hold one
-and are no readable JSON, as when an exporter's length limit cut them, are
-replaced whole, since it is not known where an answer in them ends.
+INVALID_ARGUMENT. {` (google-genai), `litellm.BadRequestError:`, `API error
+occurred: Status 400` (Mistral), `status_code: 400, model_name:` (Pydantic
+AI), or `Error: APIError -` with a class name of the list below (Strands'
+wording of a tool's exception). It is found wherever in the text it begins,
+also behind a line end written as `\n`, as in a text that is JSON itself.
+The other answers of the same message stay. A good result that holds such a
+sentence is replaced too. Messages that hold one and are no readable JSON,
+as when an exporter's length limit cut them, are replaced whole, since it
+is not known where an answer in them ends.
 
 *In the error of a failed tool or agent span*, when it can be a refusal:
 
@@ -8394,8 +8398,13 @@ replaced whole, since it is not known where an answer in them ends.
   is of a provider SDK's module (`anthropic`, `google.api_core`,
   `google.genai`, `groq`, `litellm`, `mistralai`, `openai`), has a name
   those SDKs give such an error in any module (`BadRequestError`,
-  `APIError`, `ClientError` and the like) or is an HTTP error status; or
-  its text holds one of the sentences above; or
+  `APIError`, `ClientError` and the like), is Strands' own for a failed
+  model call (`ContextWindowOverflowException`, `EventLoopException`,
+  `ModelThrottledException`) or is an HTTP error status. Strands also
+  raises `EventLoopException` around other errors in its loop, such as a
+  hook's, with their text, which is then replaced although no provider
+  wrote it; or
+- the error's text holds one of the sentences above; or
 - the span names no class, so that nobody can tell whose text it is.
   Only a sentence the OpenAI Agents SDK words itself is kept then (`Max
   turns exceeded: {...}`, or one that says the SDK held the details back).
@@ -8415,9 +8424,16 @@ gave up.
 What is not recognised is stored as it was sent:
 
 - a refusal without one of those sentences, in the result of a tool that
-  caught it, or in a later turn: that of a stream that broke off, whose
-  error is the provider's message alone, or `google.api_core`'s, which
-  writes `400` and the message;
+  caught it, or in a later turn: for example that of a stream that broke
+  off, whose error is the provider's message alone; `google.api_core`'s,
+  which writes `400` and the message; google-genai's for an answer that is
+  no JSON (`400 Bad Request. {...}`) or names no status (`400 None. {...}`);
+  or Bedrock's, which botocore writes as `An error occurred (...) when
+  calling the ... operation: ...`;
+- one in the messages of a call, in an answer of a shape no mapped framework
+  sends: for example Gemini's own `functionResponse` part in a message of
+  the role `user`, messages sent as a list of JSON texts, or an answer that
+  also has a call's `arguments` or `input`;
 - a refusal that a model repeats in a response, in its own words or word
   for word, or that a person pastes into a prompt;
 - the error of a class nobody can recognise that wraps the provider's words

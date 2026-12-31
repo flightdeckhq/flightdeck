@@ -23,6 +23,23 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// The ids of the rows the mock store holds, and one that names none. The
+// handlers refuse an id that is not a UUID.
+const (
+	testSessionID       = "00000000-0000-4000-8000-0000005e5501"
+	reapedSessionID     = "00000000-0000-4000-8000-0000005e5502"
+	captureOnSessionID  = "00000000-0000-4000-8000-0000005e5503"
+	plainSessionID      = "00000000-0000-4000-8000-0000005e5504"
+	policySessionID     = "00000000-0000-4000-8000-0000005e5505"
+	contentEventID      = "00000000-0000-4000-8000-000000e7e701"
+	systemBlocksEventID = "00000000-0000-4000-8000-000000e7e702"
+	noContentEventID    = "00000000-0000-4000-8000-000000e7e703"
+	testPolicyID        = "00000000-0000-4000-8000-000000b01c01"
+	devTokenID          = "00000000-0000-4000-8000-000000703e01"
+	realTokenID         = "00000000-0000-4000-8000-000000703e02"
+	unknownID           = "00000000-0000-4000-8000-00000000dead"
+)
+
 // --- Mock Store ---
 
 type mockStore struct {
@@ -151,17 +168,17 @@ func (m *mockStore) GetAgentFleet(_ context.Context, limit, offset int, agentTyp
 }
 
 func (m *mockStore) GetSession(_ context.Context, id string) (*store.Session, error) {
-	if id == "unknown" {
+	if id == unknownID {
 		return nil, nil
 	}
-	if id == "sess-reaped" {
+	if id == reapedSessionID {
 		return &store.Session{
 			SessionID: id, Flavor: "test", State: "closed",
 			StartedAt: time.Now(), LastSeenAt: time.Now(),
 			CloseReasons: []string{"orphan_timeout"},
 		}, nil
 	}
-	if id == "sess-capture-on" {
+	if id == captureOnSessionID {
 		on := true
 		return &store.Session{
 			SessionID: id, Flavor: "test", State: "closed",
@@ -169,7 +186,7 @@ func (m *mockStore) GetSession(_ context.Context, id string) (*store.Session, er
 			CapturePrompts: &on,
 		}, nil
 	}
-	if id == "sess-with-policy" {
+	if id == policySessionID {
 		limit := int64(100000)
 		warn := 80
 		block := 100
@@ -223,7 +240,7 @@ func (m *mockStore) GetEvent(_ context.Context, eventID string) (*store.Event, e
 	}
 	return &store.Event{
 		ID:         eventID,
-		SessionID:  "sess-001",
+		SessionID:  testSessionID,
 		EventType:  "post_call",
 		OccurredAt: time.Now(),
 	}, nil
@@ -235,10 +252,10 @@ func (m *mockStore) GetSessionAttachments(_ context.Context, _ string) ([]time.T
 
 func (m *mockStore) GetEventContent(_ context.Context, eventID string) (*store.EventContent, error) {
 	switch eventID {
-	case "evt-with-content":
+	case contentEventID:
 		return &store.EventContent{
 			EventID:      eventID,
-			SessionID:    "sess-001",
+			SessionID:    testSessionID,
 			Provider:     "openai",
 			Model:        "gpt-4",
 			SystemPrompt: "You are a helpful assistant.",
@@ -247,11 +264,11 @@ func (m *mockStore) GetEventContent(_ context.Context, eventID string) (*store.E
 			Response:     map[string]any{"role": "assistant", "content": "hi"},
 			CapturedAt:   time.Now(),
 		}, nil
-	case "evt-with-system-blocks":
+	case systemBlocksEventID:
 		// As the store decodes a system_blocks column.
 		return &store.EventContent{
 			EventID:   eventID,
-			SessionID: "sess-001",
+			SessionID: testSessionID,
 			Provider:  "anthropic",
 			Model:     "claude-haiku-4-5",
 			SystemPrompt: []any{
@@ -271,7 +288,7 @@ func (m *mockStore) GetEffectivePolicy(_ context.Context, flavor, _ string) (*st
 		limit := int64(10000)
 		warn := 80
 		return &store.Policy{
-			ID: "pol-1", Scope: "flavor", ScopeValue: "test-flavor",
+			ID: testPolicyID, Scope: "flavor", ScopeValue: "test-flavor",
 			TokenLimit: &limit, WarnAtPct: &warn,
 		}, nil
 	}
@@ -940,7 +957,7 @@ func TestGetFleetFacetsErrorDoesNotFail(t *testing.T) {
 func TestSessionsHandler_ReturnsEventsInOrder(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-001", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+testSessionID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -963,7 +980,7 @@ func TestSessionsHandler_ReturnsEventsInOrder(t *testing.T) {
 func TestSessionsHandler_IncludesAttachmentsArray(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-001", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+testSessionID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -996,7 +1013,7 @@ func TestSessionsHandler_IncludesAttachmentsArray(t *testing.T) {
 func TestSessionsHandler_SessionCarriesCloseReasons(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-reaped", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+reapedSessionID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1027,8 +1044,8 @@ func TestSessionsHandler_SessionCarriesCapturePrompts(t *testing.T) {
 		id   string
 		want string
 	}{
-		{"sess-capture-on", `"capture_prompts":true`},
-		{"sess-plain", `"capture_prompts":null`},
+		{captureOnSessionID, `"capture_prompts":true`},
+		{plainSessionID, `"capture_prompts":null`},
 	} {
 		req := httptest.NewRequest("GET", "/v1/sessions/"+tc.id, nil)
 		w := httptest.NewRecorder()
@@ -1055,7 +1072,7 @@ func TestSessionsHandler_SessionCarriesCapturePrompts(t *testing.T) {
 func TestSessionsHandler_UnknownID_Returns404(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/unknown", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+unknownID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1071,7 +1088,7 @@ func TestSessionsHandler_UnknownID_Returns404(t *testing.T) {
 func TestSessionsHandler_NoEventsLimit_PassesZeroToStore(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-001", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+testSessionID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1089,7 +1106,7 @@ func TestSessionsHandler_NoEventsLimit_PassesZeroToStore(t *testing.T) {
 func TestSessionsHandler_EventsLimit_PassesThroughAndSortsAsc(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-001?events_limit=1", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+testSessionID+"?events_limit=1", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1120,7 +1137,7 @@ func TestSessionsHandler_EventsLimit_PassesThroughAndSortsAsc(t *testing.T) {
 func TestSessionsHandler_EventsLimit_Zero_Returns400(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-001?events_limit=0", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+testSessionID+"?events_limit=0", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1132,7 +1149,7 @@ func TestSessionsHandler_EventsLimit_Zero_Returns400(t *testing.T) {
 func TestSessionsHandler_EventsLimit_Negative_Returns400(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-001?events_limit=-5", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+testSessionID+"?events_limit=-5", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1144,7 +1161,7 @@ func TestSessionsHandler_EventsLimit_Negative_Returns400(t *testing.T) {
 func TestSessionsHandler_EventsLimit_ExceedsMax_Returns400(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-001?events_limit=99999", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+testSessionID+"?events_limit=99999", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1156,7 +1173,7 @@ func TestSessionsHandler_EventsLimit_ExceedsMax_Returns400(t *testing.T) {
 func TestSessionsHandler_EventsLimit_NonNumeric_Returns400(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-001?events_limit=abc", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+testSessionID+"?events_limit=abc", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1503,12 +1520,12 @@ func TestPolicyCreateHandler_InvalidThresholds(t *testing.T) {
 func TestPolicyUpdateHandler_Succeeds(t *testing.T) {
 	limit := int64(100000)
 	s := &mockStore{
-		policies: []store.Policy{{ID: "pol-1", Scope: "flavor", ScopeValue: "test", TokenLimit: &limit}},
+		policies: []store.Policy{{ID: testPolicyID, Scope: "flavor", ScopeValue: "test", TokenLimit: &limit}},
 	}
 	handler := handlers.PolicyUpdateHandler(store.WrapStore(s))
 	body := `{"scope":"flavor","scope_value":"test","token_limit":200000,"warn_at_pct":80,"degrade_at_pct":90,"block_at_pct":100}`
-	req := httptest.NewRequest("PUT", "/v1/policies/pol-1", bytes.NewBufferString(body))
-	req.SetPathValue("id", "pol-1")
+	req := httptest.NewRequest("PUT", "/v1/policies/"+testPolicyID, bytes.NewBufferString(body))
+	req.SetPathValue("id", testPolicyID)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	handler(w, req)
@@ -1551,17 +1568,17 @@ func TestPolicyUpdateHandler_OnlyAChangedDegradeToIsChecked(t *testing.T) {
 	stale := "claude-3-opus-retired"
 	s := &mockStore{
 		degradeTargets: degradeTargetsFixture,
-		policies:       []store.Policy{{ID: "pol-1", Scope: "flavor", ScopeValue: "x", DegradeTo: &stale}},
+		policies:       []store.Policy{{ID: testPolicyID, Scope: "flavor", ScopeValue: "x", DegradeTo: &stale}},
 	}
 	h := handlers.PolicyUpdateHandler(store.WrapStore(s))
 	base := `{"scope":"flavor","scope_value":"x","warn_at_pct":70,"degrade_at_pct":90,"block_at_pct":100`
-	if w := policyRequest(t, h, "PUT", "pol-1", base+`,"degrade_to":"claude-3-opus-retired"}`); w.Code != http.StatusOK {
+	if w := policyRequest(t, h, "PUT", testPolicyID, base+`,"degrade_to":"claude-3-opus-retired"}`); w.Code != http.StatusOK {
 		t.Errorf("unchanged degrade_to: expected 200, got %d (%s)", w.Code, w.Body)
 	}
-	if w := policyRequest(t, h, "PUT", "pol-1", base+`,"degrade_to":"gpt-nope"}`); w.Code != http.StatusBadRequest {
+	if w := policyRequest(t, h, "PUT", testPolicyID, base+`,"degrade_to":"gpt-nope"}`); w.Code != http.StatusBadRequest {
 		t.Errorf("changed to an unpriced model: expected 400, got %d", w.Code)
 	}
-	if w := policyRequest(t, h, "PUT", "pol-1", base+`,"degrade_to":"claude-haiku-4-5"}`); w.Code != http.StatusOK {
+	if w := policyRequest(t, h, "PUT", testPolicyID, base+`,"degrade_to":"claude-haiku-4-5"}`); w.Code != http.StatusOK {
 		t.Errorf("changed to a priced model: expected 200, got %d", w.Code)
 	}
 }
@@ -1569,14 +1586,14 @@ func TestPolicyUpdateHandler_OnlyAChangedDegradeToIsChecked(t *testing.T) {
 func TestPolicyUpdateHandler_ChecksADegradeToAddedToAPolicyWithout(t *testing.T) {
 	s := &mockStore{
 		degradeTargets: degradeTargetsFixture,
-		policies:       []store.Policy{{ID: "pol-1", Scope: "flavor", ScopeValue: "x"}},
+		policies:       []store.Policy{{ID: testPolicyID, Scope: "flavor", ScopeValue: "x"}},
 	}
 	h := handlers.PolicyUpdateHandler(store.WrapStore(s))
 	base := `{"scope":"flavor","scope_value":"x","warn_at_pct":70,"degrade_at_pct":90,"block_at_pct":100`
-	if w := policyRequest(t, h, "PUT", "pol-1", base+`,"degrade_to":"gpt-nope"}`); w.Code != http.StatusBadRequest {
+	if w := policyRequest(t, h, "PUT", testPolicyID, base+`,"degrade_to":"gpt-nope"}`); w.Code != http.StatusBadRequest {
 		t.Errorf("unpriced degrade_to on a policy without one: expected 400, got %d", w.Code)
 	}
-	if w := policyRequest(t, h, "PUT", "pol-1", base+`,"degrade_to":"claude-haiku-4-5"}`); w.Code != http.StatusOK {
+	if w := policyRequest(t, h, "PUT", testPolicyID, base+`,"degrade_to":"claude-haiku-4-5"}`); w.Code != http.StatusOK {
 		t.Errorf("priced degrade_to on a policy without one: expected 200, got %d (%s)", w.Code, w.Body)
 	}
 }
@@ -1609,11 +1626,11 @@ func TestDegradeTargetsHandler_ListsModels(t *testing.T) {
 
 func TestPolicyDeleteHandler_Succeeds(t *testing.T) {
 	s := &mockStore{
-		policies: []store.Policy{{ID: "pol-del", Scope: "org", ScopeValue: ""}},
+		policies: []store.Policy{{ID: testPolicyID, Scope: "org", ScopeValue: ""}},
 	}
 	handler := handlers.PolicyDeleteHandler(store.WrapStore(s))
-	req := httptest.NewRequest("DELETE", "/v1/policies/pol-del", nil)
-	req.SetPathValue("id", "pol-del")
+	req := httptest.NewRequest("DELETE", "/v1/policies/"+testPolicyID, nil)
+	req.SetPathValue("id", testPolicyID)
 	w := httptest.NewRecorder()
 	handler(w, req)
 	if w.Code != http.StatusNoContent {
@@ -1624,7 +1641,7 @@ func TestPolicyDeleteHandler_Succeeds(t *testing.T) {
 func TestGetSession_IncludesPolicyWhenExists(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-with-policy", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+policySessionID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1650,7 +1667,7 @@ func TestGetSession_IncludesPolicyWhenExists(t *testing.T) {
 func TestGetSession_PolicyFieldsNullWhenNoPolicy(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-no-policy", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+plainSessionID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1685,7 +1702,7 @@ func TestGetSession_PolicyFieldsNullWhenNoPolicy(t *testing.T) {
 func TestGetSession_EventsIsAnEmptyArrayBeforeAnyEventLands(t *testing.T) {
 	s := &mockStore{sessionEventsNone: true}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-fresh", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+plainSessionID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -1706,7 +1723,7 @@ func TestUpdatePolicyByID_NotScope(t *testing.T) {
 	warn := 80
 	s := &mockStore{
 		policies: []store.Policy{{
-			ID: "pol-update", Scope: "flavor", ScopeValue: "old-agent",
+			ID: testPolicyID, Scope: "flavor", ScopeValue: "old-agent",
 			TokenLimit: &limit, WarnAtPct: &warn,
 			CreatedAt: time.Now(), UpdatedAt: time.Now(),
 		}},
@@ -1715,8 +1732,8 @@ func TestUpdatePolicyByID_NotScope(t *testing.T) {
 	// Update with a different scope_value -- should update the existing row by ID
 	handler := handlers.PolicyUpdateHandler(store.WrapStore(s))
 	body := `{"scope":"flavor","scope_value":"new-agent","token_limit":200000,"warn_at_pct":90}`
-	req := httptest.NewRequest("PUT", "/v1/policies/pol-update", bytes.NewBufferString(body))
-	req.SetPathValue("id", "pol-update")
+	req := httptest.NewRequest("PUT", "/v1/policies/"+testPolicyID, bytes.NewBufferString(body))
+	req.SetPathValue("id", testPolicyID)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	handler(w, req)
@@ -1728,8 +1745,8 @@ func TestUpdatePolicyByID_NotScope(t *testing.T) {
 	// Verify the response has the original ID, not a new one
 	var resp map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp["id"] != "pol-update" {
-		t.Errorf("expected id=pol-update, got %v", resp["id"])
+	if resp["id"] != testPolicyID {
+		t.Errorf("expected id=%s, got %v", testPolicyID, resp["id"])
 	}
 	if resp["scope_value"] != "new-agent" {
 		t.Errorf("expected scope_value=new-agent, got %v", resp["scope_value"])
@@ -1804,7 +1821,7 @@ func TestListPoliciesWithData(t *testing.T) {
 	warn := 80
 	s := &mockStore{
 		policies: []store.Policy{
-			{ID: "pol-1", Scope: "flavor", ScopeValue: "agent-a", TokenLimit: &limit1, WarnAtPct: &warn, CreatedAt: time.Now(), UpdatedAt: time.Now()},
+			{ID: testPolicyID, Scope: "flavor", ScopeValue: "agent-a", TokenLimit: &limit1, WarnAtPct: &warn, CreatedAt: time.Now(), UpdatedAt: time.Now()},
 			{ID: "pol-2", Scope: "org", ScopeValue: "", TokenLimit: &limit2, CreatedAt: time.Now(), UpdatedAt: time.Now()},
 		},
 	}
@@ -1822,8 +1839,8 @@ func TestListPoliciesWithData(t *testing.T) {
 	}
 	// Verify first policy has expected fields
 	p1 := policies[0].(map[string]any)
-	if p1["id"] != "pol-1" {
-		t.Errorf("expected first policy id=pol-1, got %v", p1["id"])
+	if p1["id"] != testPolicyID {
+		t.Errorf("expected first policy id=%s, got %v", testPolicyID, p1["id"])
 	}
 	if p1["scope"] != "flavor" {
 		t.Errorf("expected scope=flavor, got %v", p1["scope"])
@@ -1919,7 +1936,7 @@ func TestCreateDirectiveMissingFlavor(t *testing.T) {
 func TestCreateDirectiveInvalidAction(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.CreateDirectiveHandler(store.WrapStore(s))
-	body := `{"action":"reboot","session_id":"abc"}`
+	body := `{"action":"reboot","session_id":"` + testSessionID + `"}`
 	req := httptest.NewRequest("POST", "/v1/directives", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -1930,7 +1947,7 @@ func TestCreateDirectiveInvalidAction(t *testing.T) {
 }
 
 func TestGetSessionIncludesPendingDirective(t *testing.T) {
-	sessID := "sess-with-directive"
+	sessID := plainSessionID
 	s := &mockStore{
 		directives: []store.Directive{
 			{ID: "dir-1", SessionID: &sessID, Action: "shutdown"},
@@ -1954,7 +1971,7 @@ func TestGetSessionIncludesPendingDirective(t *testing.T) {
 func TestGetSessionNoPendingDirective(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.SessionsHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/sessions/sess-no-directive", nil)
+	req := httptest.NewRequest("GET", "/v1/sessions/"+plainSessionID, nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 	if w.Code != http.StatusOK {
@@ -2482,7 +2499,7 @@ func TestGetAnalyticsRejectsUnknownSubagentMetric(t *testing.T) {
 func TestContentHandler_ReturnsContent(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.ContentHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/events/evt-with-content/content", nil)
+	req := httptest.NewRequest("GET", "/v1/events/"+contentEventID+"/content", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -2491,8 +2508,8 @@ func TestContentHandler_ReturnsContent(t *testing.T) {
 	}
 	var resp map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp["event_id"] != "evt-with-content" {
-		t.Errorf("expected event_id=evt-with-content, got %v", resp["event_id"])
+	if resp["event_id"] != contentEventID {
+		t.Errorf("expected event_id=%s, got %v", contentEventID, resp["event_id"])
 	}
 	if resp["provider"] != "openai" {
 		t.Errorf("expected provider=openai, got %v", resp["provider"])
@@ -2507,7 +2524,7 @@ func TestContentHandler_ReturnsContent(t *testing.T) {
 func TestContentHandler_ReturnsSystemBlocksAsAList(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.ContentHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/events/evt-with-system-blocks/content", nil)
+	req := httptest.NewRequest("GET", "/v1/events/"+systemBlocksEventID+"/content", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -2529,7 +2546,7 @@ func TestContentHandler_ReturnsSystemBlocksAsAList(t *testing.T) {
 func TestContentHandler_Returns404WhenNoContent(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.ContentHandler(store.WrapStore(s))
-	req := httptest.NewRequest("GET", "/v1/events/evt-no-content/content", nil)
+	req := httptest.NewRequest("GET", "/v1/events/"+noContentEventID+"/content", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
@@ -2757,7 +2774,7 @@ func TestCreateCustomDirectiveAction(t *testing.T) {
 func TestCreateCustomDirectiveMissingName(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.CreateDirectiveHandler(store.WrapStore(s))
-	body := `{"action":"custom","session_id":"abc","fingerprint":"fp-1"}`
+	body := `{"action":"custom","session_id":"` + testSessionID + `","fingerprint":"fp-1"}`
 	req := httptest.NewRequest("POST", "/v1/directives", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -3796,10 +3813,10 @@ func TestTokenCreateHandler_EmptyName400(t *testing.T) {
 }
 
 func TestTokenDeleteHandler_DevTokenReturns403(t *testing.T) {
-	s := &mockStore{tokens: []store.AccessTokenRow{{ID: "dev", Name: "Development Token"}}}
+	s := &mockStore{tokens: []store.AccessTokenRow{{ID: devTokenID, Name: "Development Token"}}}
 	mux := http.NewServeMux()
 	mux.Handle("DELETE /v1/tokens/{id}", handlers.AccessTokenDeleteHandler(store.WrapStore(s)))
-	req := httptest.NewRequest("DELETE", "/v1/tokens/dev", nil)
+	req := httptest.NewRequest("DELETE", "/v1/tokens/"+devTokenID, nil)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {
@@ -3814,7 +3831,7 @@ func TestTokenDeleteHandler_UnknownIdReturns404(t *testing.T) {
 	s := &mockStore{}
 	mux := http.NewServeMux()
 	mux.Handle("DELETE /v1/tokens/{id}", handlers.AccessTokenDeleteHandler(store.WrapStore(s)))
-	req := httptest.NewRequest("DELETE", "/v1/tokens/missing", nil)
+	req := httptest.NewRequest("DELETE", "/v1/tokens/"+unknownID, nil)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
@@ -3824,27 +3841,27 @@ func TestTokenDeleteHandler_UnknownIdReturns404(t *testing.T) {
 
 func TestTokenDeleteHandler_DeletesRealToken(t *testing.T) {
 	s := &mockStore{tokens: []store.AccessTokenRow{
-		{ID: "real", Name: "Production"},
-		{ID: "dev", Name: "Development Token"},
+		{ID: realTokenID, Name: "Production"},
+		{ID: devTokenID, Name: "Development Token"},
 	}}
 	mux := http.NewServeMux()
 	mux.Handle("DELETE /v1/tokens/{id}", handlers.AccessTokenDeleteHandler(store.WrapStore(s)))
-	req := httptest.NewRequest("DELETE", "/v1/tokens/real", nil)
+	req := httptest.NewRequest("DELETE", "/v1/tokens/"+realTokenID, nil)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Errorf("expected 204, got %d", w.Code)
 	}
-	if len(s.tokens) != 1 || s.tokens[0].ID != "dev" {
+	if len(s.tokens) != 1 || s.tokens[0].ID != devTokenID {
 		t.Errorf("expected only dev token to remain, got %+v", s.tokens)
 	}
 }
 
 func TestTokenRenameHandler_DevToken403(t *testing.T) {
-	s := &mockStore{tokens: []store.AccessTokenRow{{ID: "dev", Name: "Development Token"}}}
+	s := &mockStore{tokens: []store.AccessTokenRow{{ID: devTokenID, Name: "Development Token"}}}
 	mux := http.NewServeMux()
 	mux.Handle("PATCH /v1/tokens/{id}", handlers.AccessTokenRenameHandler(store.WrapStore(s)))
-	req := httptest.NewRequest("PATCH", "/v1/tokens/dev", bytes.NewBufferString(`{"name":"Renamed"}`))
+	req := httptest.NewRequest("PATCH", "/v1/tokens/"+devTokenID, bytes.NewBufferString(`{"name":"Renamed"}`))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {
@@ -3853,10 +3870,10 @@ func TestTokenRenameHandler_DevToken403(t *testing.T) {
 }
 
 func TestTokenRenameHandler_RenamesRealToken(t *testing.T) {
-	s := &mockStore{tokens: []store.AccessTokenRow{{ID: "real", Name: "Old"}}}
+	s := &mockStore{tokens: []store.AccessTokenRow{{ID: realTokenID, Name: "Old"}}}
 	mux := http.NewServeMux()
 	mux.Handle("PATCH /v1/tokens/{id}", handlers.AccessTokenRenameHandler(store.WrapStore(s)))
-	req := httptest.NewRequest("PATCH", "/v1/tokens/real", bytes.NewBufferString(`{"name":"New"}`))
+	req := httptest.NewRequest("PATCH", "/v1/tokens/"+realTokenID, bytes.NewBufferString(`{"name":"New"}`))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -3923,10 +3940,10 @@ func TestPolicyUpdateHandler_MissingID(t *testing.T) {
 
 func TestPolicyUpdateHandler_NotFound(t *testing.T) {
 	handler := handlers.PolicyUpdateHandler(store.WrapStore(&mockStore{}))
-	req := httptest.NewRequest("PUT", "/v1/policies/missing", bytes.NewBufferString(
+	req := httptest.NewRequest("PUT", "/v1/policies/"+unknownID, bytes.NewBufferString(
 		`{"scope":"flavor","scope_value":"x","token_limit":100}`,
 	))
-	req.SetPathValue("id", "missing")
+	req.SetPathValue("id", unknownID)
 	w := httptest.NewRecorder()
 	handler(w, req)
 	if w.Code != http.StatusNotFound {
@@ -3936,10 +3953,10 @@ func TestPolicyUpdateHandler_NotFound(t *testing.T) {
 
 func TestPolicyUpdateHandler_InvalidJSON(t *testing.T) {
 	limit := int64(100)
-	s := &mockStore{policies: []store.Policy{{ID: "p", Scope: "flavor", ScopeValue: "x", TokenLimit: &limit}}}
+	s := &mockStore{policies: []store.Policy{{ID: testPolicyID, Scope: "flavor", ScopeValue: "x", TokenLimit: &limit}}}
 	handler := handlers.PolicyUpdateHandler(store.WrapStore(s))
-	req := httptest.NewRequest("PUT", "/v1/policies/p", bytes.NewBufferString(`{not-json`))
-	req.SetPathValue("id", "p")
+	req := httptest.NewRequest("PUT", "/v1/policies/"+testPolicyID, bytes.NewBufferString(`{not-json`))
+	req.SetPathValue("id", testPolicyID)
 	w := httptest.NewRecorder()
 	handler(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -3949,11 +3966,11 @@ func TestPolicyUpdateHandler_InvalidJSON(t *testing.T) {
 
 func TestPolicyUpdateHandler_InvalidRequest(t *testing.T) {
 	limit := int64(100)
-	s := &mockStore{policies: []store.Policy{{ID: "p", Scope: "flavor", ScopeValue: "x", TokenLimit: &limit}}}
+	s := &mockStore{policies: []store.Policy{{ID: testPolicyID, Scope: "flavor", ScopeValue: "x", TokenLimit: &limit}}}
 	handler := handlers.PolicyUpdateHandler(store.WrapStore(s))
 	body := `{"scope":"flavor","scope_value":"x","token_limit":100,"warn_at_pct":0}`
-	req := httptest.NewRequest("PUT", "/v1/policies/p", bytes.NewBufferString(body))
-	req.SetPathValue("id", "p")
+	req := httptest.NewRequest("PUT", "/v1/policies/"+testPolicyID, bytes.NewBufferString(body))
+	req.SetPathValue("id", testPolicyID)
 	w := httptest.NewRecorder()
 	handler(w, req)
 	if w.Code != http.StatusBadRequest {

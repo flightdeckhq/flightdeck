@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -22,6 +23,9 @@ func DegradeTargetsHandler(s store.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		models, err := s.DegradeTargets(r.Context())
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("list degrade targets error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

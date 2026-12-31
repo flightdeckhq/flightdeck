@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -34,7 +35,7 @@ func SearchHandler(s store.Querier) http.HandlerFunc {
 
 		results, err := s.Search(r.Context(), q)
 		if err != nil {
-			if requestCancelled(r, err) {
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("search error", "err", err)

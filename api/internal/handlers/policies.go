@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -30,6 +31,9 @@ func EffectivePolicyHandler(s store.Querier) http.HandlerFunc {
 
 		policy, err := s.GetEffectivePolicy(r.Context(), flavor, sessionID)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get effective policy error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -101,6 +105,9 @@ func checkDegradeTarget(
 	}
 	ok, err := s.IsDegradeTarget(r.Context(), *degradeTo)
 	if err != nil {
+		if request.Cancelled(r, err) {
+			return false
+		}
 		slog.Error("degrade target check error", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return false
@@ -126,6 +133,9 @@ func PoliciesListHandler(s store.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		policies, err := s.GetPolicies(r.Context())
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("list policies error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -170,6 +180,9 @@ func PolicyCreateHandler(s store.Querier) http.HandlerFunc {
 			BlockAtPct: req.BlockAtPct,
 		})
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("create policy error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -187,12 +200,12 @@ func PolicyCreateHandler(s store.Querier) http.HandlerFunc {
 // @Tags         policies
 // @Accept       json
 // @Produce      json
-// @Param        id      path      string         true  "Policy ID"
+// @Param        id      path      string         true  "Policy UUID"
 // @Param        policy  body      PolicyRequest  true  "Policy definition"
 // @Success      200  {object}  store.Policy
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID, or the body, the thresholds or a changed degrade_to is not valid"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "Policy not found"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/policies/{id} [put]
 func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
@@ -203,9 +216,16 @@ func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "policy id is required")
 			return
 		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "policy id must be a UUID")
+			return
+		}
 		// Check if policy exists
 		existing, err := s.GetPolicyByID(r.Context(), id)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get policy error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -237,6 +257,9 @@ func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
 				writeError(w, http.StatusNotFound, "policy not found")
 				return
 			}
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("update policy error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -251,10 +274,11 @@ func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
 // @Summary      Delete policy
 // @Description  Deletes a token policy
 // @Tags         policies
-// @Param        id  path  string  true  "Policy ID"
+// @Param        id  path  string  true  "Policy UUID"
 // @Success      204
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "Policy not found"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/policies/{id} [delete]
 func PolicyDeleteHandler(s store.Querier) http.HandlerFunc {
@@ -264,10 +288,17 @@ func PolicyDeleteHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "policy id is required")
 			return
 		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "policy id must be a UUID")
+			return
+		}
 		err := s.DeletePolicy(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, store.ErrPolicyNotFound) {
 				writeError(w, http.StatusNotFound, "policy not found")
+				return
+			}
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("delete policy error", "err", err)

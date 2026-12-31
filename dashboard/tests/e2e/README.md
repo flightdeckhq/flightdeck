@@ -325,8 +325,9 @@ with `fanout_group` are pinned by `seed.py::_refresh_fanout` in one
 psql statement, so they share one NOW(), on the full seed and on every
 keep-alive cycle, which also posts the coordinator's spawn event 1 s
 before the workers' events. Every fan-out role declares
-`skip_subagent_refresh`, so T56's `--refresh-subagent-events` never
-moves it, and the lost run is pinned once by the full seed.
+`skip_subagent_refresh`, so `--refresh-subagent-events` (T56 always,
+T113 when its sub-agents are not among the agents seen most recently)
+never moves it, and the lost run is pinned once by the full seed.
 
 The run-glyph lane fixtures (`LANE_FIXTURES`, the `e2e-test-run-*`
 agents) are roles that declare `lane_segments`: the run's segments as
@@ -345,7 +346,7 @@ declare (the reaper's work on a stack left running without the
 keep-alive, or a client closing a fixture run mid-suite), and pins the agents' `last_seen_at` 60 s back
 (`LANE_AGENT_SEEN_AGO_SEC`), so their rows sit just below the Fleet's
 LIVE rows: near enough for the lane specs to scroll to quickly, without
-crowding the LIVE rows other specs read out of view. None is a sub-agent, so T56's refresh leaves them alone.
+crowding the LIVE rows other specs read out of view. None is a sub-agent, so `--refresh-subagent-events` leaves them alone.
 `fixtureSessionId(agent, role)` derives a fixture run's session id the
 way `seed.py::_derive_session_id` does.
 

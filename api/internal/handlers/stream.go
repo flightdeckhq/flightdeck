@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/ws"
 	"github.com/gorilla/websocket"
 )
@@ -62,6 +63,9 @@ func StreamHandler(hub *ws.Hub, validator *auth.Validator) http.HandlerFunc {
 			}
 			result, err := validator.Validate(r.Context(), raw)
 			if err != nil {
+				if request.Cancelled(r, err) {
+					return
+				}
 				slog.Error("stream auth error", "err", err)
 				http.Error(w, `{"error":"auth lookup error"}`, http.StatusInternalServerError)
 				return
@@ -80,6 +84,9 @@ func StreamHandler(hub *ws.Hub, validator *auth.Validator) http.HandlerFunc {
 		client, err := hub.Register(readyCtx)
 		cancel()
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Warn("stream refused: the hub is not listening for fleet notifications, or the server is stopping", "err", err)
 			http.Error(w, `{"error":"live updates are not ready"}`, http.StatusServiceUnavailable)
 			return
@@ -88,6 +95,9 @@ func StreamHandler(hub *ws.Hub, validator *auth.Validator) http.HandlerFunc {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			hub.Unregister(client)
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("websocket upgrade error", "err", err)
 			return
 		}

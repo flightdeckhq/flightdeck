@@ -1,4 +1,11 @@
 import { test, expect } from "@playwright/test";
+import {
+  createPrivateAgent,
+  endPrivateAgent,
+  postPrivateToolCall,
+  startPrivateAgent,
+  type PrivateAgent,
+} from "./_fixtures";
 
 /**
  * T105 — /agents sparkline tooltip + read-only click.
@@ -15,51 +22,49 @@ import { test, expect } from "@playwright/test";
  * test exercises whichever variant the dev-stack seed produces.
  * Theme-agnostic.
  *
- * Seed reality: the canonical E2E fixture seeds every agent's
- * events at or near "now" (no multi-day backdating), so the
- * day-bucketed sparkline for every agent collapses to a single
- * non-zero point and renders as the sparse-data dash. The hover
- * test ``test.skip``s when no chart variant is present — the
- * dash has no data to surface in a tooltip — while the
- * read-only click test exercises both variants because both
- * uniformly swallow the click.
+ * Fixture: the hover test needs a chart, since the dash has no data to
+ * surface in a tooltip, and a chart takes activity on two days of the
+ * last seven. The seed has one agent like that, and only for its first
+ * days: its events keep the dates they were first posted with, the
+ * oldest 30 h before the seed. So the test makes an agent of its own
+ * (``createPrivateAgent``), whose one run has an event on each of two
+ * days, and searches for it. The read-only click test takes the first
+ * tile of the table: both variants swallow the click alike.
  */
+
+/** How long ago the run started. More than a day, so that its start and
+ *  a call now fall on two UTC days, the summary's buckets, at any time of
+ *  day; under the 48 h ingestion accepts. */
+const RUN_STARTED_AGO_MS = 30 * 60 * 60 * 1000;
+
+/** How long the row and its summary may take to load on a stack busy
+ *  with parallel specs. */
+const LOAD_WAIT_MS = 15_000;
+
 test.describe("T105 — /agents sparkline tooltip + read-only click", () => {
+  let agent: PrivateAgent | undefined;
+
+  test.afterEach(async ({ page }) => {
+    if (agent) await endPrivateAgent(page, agent);
+    agent = undefined;
+  });
+
   test("hovering a sparkline shows a tooltip with the formatted value + day", async ({
     page,
   }) => {
+    agent = createPrivateAgent("t105-sparkline", 1);
+    await startPrivateAgent(page, agent, { startedAgoMs: RUN_STARTED_AGO_MS });
+    await postPrivateToolCall(page, agent, agent.sessionIds[0]!, "e2e_sparkline_call", 0);
+
     await page.setViewportSize({ width: 1700, height: 1000 });
     await page.goto("/agents");
-    await page.waitForSelector('[data-testid^="agent-row-"][data-agent-id]', {
-      timeout: 15_000,
-    });
-    // Wait for the KPI summary fetch to settle (one ``/v1/agents/
-    // :id/summary`` per visible row); ``useAgentSummary`` resolves
-    // either to a real chart (``agent-sparkline``) or to the
-    // sparse-data dash (``agent-sparkline-empty``), depending on
-    // whether the agent has ≥ 2 non-zero day buckets in the 7d
-    // window.
-    const chartOrDash = page.locator(
-      '[data-testid="agent-sparkline"], [data-testid="agent-sparkline-empty"]',
-    );
-    await expect
-      .poll(() => chartOrDash.count(), { timeout: 15_000 })
-      .toBeGreaterThan(0);
-
-    // The hover tooltip only renders on the chart variant — the
-    // dash carries no data to surface. If the dev-stack seed
-    // produced only dashes (every agent's activity is in a single
-    // day bucket, which is the canonical fixture's shape),
-    // skip the assertion rather than fail. The read-only click
-    // test below still exercises the contract uniformly.
-    const chart = page.locator('[data-testid="agent-sparkline"]').first();
-    if ((await chart.count()) === 0) {
-      test.skip(
-        true,
-        "no agent has ≥ 2 non-zero day buckets — only sparse-data dashes render; hover contract is not exercisable",
-      );
-      return;
-    }
+    await page.getByTestId("agents-search-input").fill(agent.agentName);
+    // The Sessions column counts the one run on each of the two days, so
+    // its tile is the chart, not the dash, once the summary has loaded.
+    const chart = page
+      .getByTestId(`agent-row-sessions-${agent.agentId}`)
+      .getByTestId("agent-sparkline");
+    await expect(chart).toBeVisible({ timeout: LOAD_WAIT_MS });
     await chart.scrollIntoViewIfNeeded();
     // The tooltip shows only while the pointer is within a few pixels
     // of a data point, and the chart's centre can fall between two
@@ -82,13 +87,10 @@ test.describe("T105 — /agents sparkline tooltip + read-only click", () => {
       )
       .toBeGreaterThan(0);
     await expect(tooltip).toBeVisible();
-    // Tooltip text is always "<short-date>: <formatted-value>".
-    // Assert structurally (colon-separator + non-empty values on
-    // either side) rather than nailing a specific date / value
-    // so the test stays stable across the dev stack's drifting
-    // clock.
-    const text = (await tooltip.textContent()) ?? "";
-    expect(text).toMatch(/\S+:\s*\S+/);
+    // "<short-date>: <formatted-value>". The value is the run, once on
+    // either day; the date is left open, since it is the bucket's in the
+    // browser's own time zone.
+    await expect(tooltip).toHaveText(/^\S.*: 1$/);
   });
 
   test("clicking the sparkline does NOT open the agent drawer; clicking elsewhere on the row does", async ({

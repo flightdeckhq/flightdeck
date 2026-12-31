@@ -16,9 +16,9 @@ import { test, expect } from "@playwright/test";
  *     carries both params, count drops further (or stays). Confirms
  *     filters compose AND across dimensions.
  *
- * Theme-agnostic; uses fixtures the seed already populates (the
- * integration-test sessions carry ``os=Linux`` + ``user=integration``,
- * the Claude Code dev sessions carry ``os=Linux`` + another ``user``).
+ * Theme-agnostic; uses values the seed already provides: most of its
+ * sessions carry ``os=Linux`` + ``user=integration``. On a developer's
+ * own stack, sessions of other users may be there too.
  */
 test.describe("T100 — /events runtime-context facets", () => {
   test("clicking an OS chip filters the event list", async ({ page }) => {

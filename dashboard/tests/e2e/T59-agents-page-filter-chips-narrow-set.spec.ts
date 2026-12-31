@@ -1,13 +1,52 @@
 /**
  * T59 — /agents page filter chips narrow the visible set.
  *
- * Toggling a state chip removes rows whose state doesn't match.
- * The assertion is "post-toggle row count is strictly less
- * than pre-toggle row count" — robust to the canonical
- * fixture set evolving as long as it carries at least one
- * agent in each state bucket.
+ * Toggling a chip removes the rows whose state or framework doesn't
+ * match and keeps the ones that do. Each test first searches for a few
+ * seeded agents, some that match its chip and some that don't, and then
+ * reads those rows. The whole list would not do: a page of the table
+ * holds at most 50 rows, so on a fleet where more agents than that match
+ * the chip, the page is as full after the toggle as before it.
+ *
+ * The agents named are ones the seed's keep-alive refreshes, so they stay
+ * among the 200 agents seen most recently, which are all the page loads.
  */
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { CODING_AGENT, LANE_FIXTURES } from "./_fixtures";
+
+/** Every agent row on the page. */
+function agentRows(page: Page): Locator {
+  return page.locator('[data-testid^="agent-row-"][data-agent-id]');
+}
+
+/** The row of the agent named exactly ``name``. */
+function agentRow(page: Page, name: string): Locator {
+  return agentRows(page).filter({ has: page.getByText(name, { exact: true }) });
+}
+
+/**
+ * Toggle ``chip`` on the agents ``search`` finds, and check that the rows
+ * of ``matching`` stay, those of ``others`` go, and fewer rows are left.
+ */
+async function expectChipNarrows(
+  page: Page,
+  chip: Locator,
+  { search, matching, others }: { search: string; matching: string; others: string[] },
+): Promise<void> {
+  await page.getByTestId("agents-search-input").fill(search);
+  for (const name of [matching, ...others]) {
+    await expect(agentRow(page, name)).toBeVisible();
+  }
+  const beforeCount = await agentRows(page).count();
+
+  await chip.click();
+
+  for (const name of others) {
+    await expect(agentRow(page, name)).toHaveCount(0);
+  }
+  await expect(agentRow(page, matching)).toBeVisible();
+  expect(await agentRows(page).count()).toBeLessThan(beforeCount);
+}
 
 test.describe("T59 — filter chips narrow the rendered set", () => {
   test("toggling state=active reduces the visible row count", async ({
@@ -16,16 +55,13 @@ test.describe("T59 — filter chips narrow the rendered set", () => {
     await page.goto("/agents");
     await expect(page.locator('[data-testid="agent-table"]')).toBeVisible();
 
-    const rows = page.locator('[data-testid^="agent-row-"][data-agent-id]');
-    const beforeCount = await rows.count();
-    expect(beforeCount).toBeGreaterThan(1);
-
-    await page.locator('[data-testid="agent-filter-state-active"]').click();
-
-    // Poll for the row count to settle below the unfiltered total.
-    await expect
-      .poll(async () => rows.count(), { timeout: 5_000 })
-      .toBeLessThan(beforeCount);
+    // The seed's run-lane agents: some hold an open run, some only
+    // closed ones.
+    await expectChipNarrows(page, page.locator('[data-testid="agent-filter-state-active"]'), {
+      search: "e2e-test-run-",
+      matching: LANE_FIXTURES.quiet.name,
+      others: [LANE_FIXTURES.long.name, LANE_FIXTURES.short.name],
+    });
   });
 
   test("active chip reflects its toggle via data-active", async ({ page }) => {
@@ -55,14 +91,12 @@ test.describe("T59 — filter chips narrow the rendered set", () => {
     );
     await expect(langchainChip).toBeVisible();
 
-    const rows = page.locator('[data-testid^="agent-row-"][data-agent-id]');
-    const beforeCount = await rows.count();
-    expect(beforeCount).toBeGreaterThan(1);
-
-    await langchainChip.click();
-
-    await expect
-      .poll(async () => rows.count(), { timeout: 5_000 })
-      .toBeLessThan(beforeCount);
+    // One langchain agent, one on Claude Code and one on crewai, whose
+    // names start alike.
+    await expectChipNarrows(page, langchainChip, {
+      search: "e2e-test-c",
+      matching: "e2e-test-concurrent-runs",
+      others: [CODING_AGENT.name, "e2e-test-crewai-parent"],
+    });
   });
 });

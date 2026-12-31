@@ -47,7 +47,10 @@ definitions:
       reason:
         type: string
       session_id:
-        description: One session to direct (shutdown, custom). Exclusive with agent_id.
+        description: |-
+          One session (UUID) to direct (shutdown, custom). Exclusive with
+          agent_id.
+        format: uuid
         type: string
     type: object
   handlers.ErrorResponse:
@@ -1590,7 +1593,7 @@ paths:
         keep their token_name for auditability (sessions.token_id is set to NULL via
         ON DELETE SET NULL).
       parameters:
-      - description: Token ID
+      - description: Token UUID
         in: path
         name: id
         required: true
@@ -1598,6 +1601,10 @@ paths:
       responses:
         "204":
           description: No Content
+        "400":
+          description: id is not a UUID
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1607,7 +1614,7 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: Not Found
+          description: Token not found
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "500":
@@ -1624,7 +1631,7 @@ paths:
         keep their original token_name snapshot. The Development Token row is protected
         and returns 403.
       parameters:
-      - description: Token ID
+      - description: Token UUID
         in: path
         name: id
         required: true
@@ -1643,7 +1650,7 @@ paths:
           schema:
             $ref: '#/definitions/store.AccessTokenRow'
         "400":
-          description: Bad Request
+          description: id is not a UUID, the body is not valid JSON, or name is empty
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -1655,7 +1662,7 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: Not Found
+          description: Token not found
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "500":
@@ -1994,7 +2001,8 @@ paths:
           schema:
             $ref: '#/definitions/store.AnalyticsResponse'
         "400":
-          description: Bad Request
+          description: A parameter is malformed or outside its vocabulary, for example
+            a filter_agent_id or a filter_parent_session_id that is not a UUID
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -2045,7 +2053,8 @@ paths:
           schema:
             $ref: '#/definitions/store.Directive'
         "400":
-          description: Bad Request
+          description: The body is not valid JSON, its targets do not fit the action,
+            or its session_id or agent_id is not a UUID
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -2239,7 +2248,7 @@ paths:
           type: string
         name: event_type
         type: array
-      - description: Filter by session ID
+      - description: Filter by session (UUID)
         in: query
         name: session_id
         type: string
@@ -2417,7 +2426,8 @@ paths:
           schema:
             $ref: '#/definitions/store.EventsResponse'
         "400":
-          description: Bad Request
+          description: from is missing, or a parameter is malformed, for example a
+            session_id, an agent_id or a before_id that is not a UUID
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -2449,7 +2459,7 @@ paths:
           schema:
             $ref: '#/definitions/store.EventContent'
         "400":
-          description: Bad Request
+          description: id is not a UUID
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -2457,7 +2467,7 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: Not Found
+          description: No such event, or its content was not captured
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "500":
@@ -3066,7 +3076,7 @@ paths:
     delete:
       description: Deletes a token policy
       parameters:
-      - description: Policy ID
+      - description: Policy UUID
         in: path
         name: id
         required: true
@@ -3074,12 +3084,16 @@ paths:
       responses:
         "204":
           description: No Content
+        "400":
+          description: id is not a UUID
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: Not Found
+          description: Policy not found
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "500":
@@ -3096,7 +3110,7 @@ paths:
         a current, priced model (GET /v1/pricing/models); an unchanged one is not
         re-checked.
       parameters:
-      - description: Policy ID
+      - description: Policy UUID
         in: path
         name: id
         required: true
@@ -3115,7 +3129,8 @@ paths:
           schema:
             $ref: '#/definitions/store.Policy'
         "400":
-          description: Bad Request
+          description: id is not a UUID, or the body, the thresholds or a changed
+            degrade_to is not valid
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3123,7 +3138,7 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: Not Found
+          description: Policy not found
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "500":
@@ -3452,7 +3467,8 @@ paths:
           schema:
             $ref: '#/definitions/store.SessionsResponse'
         "400":
-          description: Bad Request
+          description: A parameter is malformed or outside its vocabulary, for example
+            an agent_id or a parent_session_id that is not a UUID
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3491,7 +3507,7 @@ paths:
           schema:
             $ref: '#/definitions/handlers.SessionResponse'
         "400":
-          description: Bad Request
+          description: id is not a UUID, or events_limit is out of range
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3499,7 +3515,7 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: Not Found
+          description: Session not found
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "500":

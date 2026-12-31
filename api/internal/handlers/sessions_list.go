@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -152,7 +153,7 @@ var validEstimatedVias = map[string]bool{
 // @Param        limit      query  int     false  "Max results (default 25, max 100)"
 // @Param        offset     query  int     false  "Offset for pagination (default 0)"
 // @Success      200  {object}  store.SessionsResponse
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "A parameter is malformed or outside its vocabulary, for example an agent_id or a parent_session_id that is not a UUID"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/sessions [get]
@@ -393,6 +394,13 @@ func SessionsListHandler(s store.Querier) http.HandlerFunc {
 			offset = parsed
 		}
 
+		// Single-agent filter. Empty means no filter.
+		agentID := strings.TrimSpace(q.Get("agent_id"))
+		if agentID != "" && !uuidRE.MatchString(agentID) {
+			writeError(w, http.StatusBadRequest, "agent_id must be a UUID")
+			return
+		}
+
 		// Search query
 		search := q.Get("q")
 
@@ -403,6 +411,10 @@ func SessionsListHandler(s store.Querier) http.HandlerFunc {
 		// for the Investigate ROLE facet's multi-select shape;
 		// has_sub_agents / is_sub_agent are boolean toggles.
 		parentSessionID := strings.TrimSpace(q.Get("parent_session_id"))
+		if parentSessionID != "" && !uuidRE.MatchString(parentSessionID) {
+			writeError(w, http.StatusBadRequest, "parent_session_id must be a UUID")
+			return
+		}
 		var agentRoles []string
 		for _, role := range q["agent_role"] {
 			for _, v := range strings.Split(role, ",") {
@@ -494,16 +506,12 @@ func SessionsListHandler(s store.Querier) http.HandlerFunc {
 		}
 
 		params := store.SessionsParams{
-			From:    from,
-			To:      to,
-			Query:   search,
-			States:  states,
-			Flavors: flavors,
-			// Single-agent filter. Empty string = no filter.
-			// Validated at the SQL layer via ``::uuid`` cast so a
-			// malformed value produces a query error rather than a
-			// silently-bypassed filter.
-			AgentID:                 strings.TrimSpace(q.Get("agent_id")),
+			From:                    from,
+			To:                      to,
+			Query:                   search,
+			States:                  states,
+			Flavors:                 flavors,
+			AgentID:                 agentID,
 			AgentTypes:              agentTypes,
 			ClientTypes:             clientTypes,
 			ErrorTypes:              errorTypes,
@@ -531,7 +539,7 @@ func SessionsListHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.GetSessions(r.Context(), params)
 		if err != nil {
-			if requestCancelled(r, err) {
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("list sessions error", "err", err)

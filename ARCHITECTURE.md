@@ -491,6 +491,7 @@ flightdeck/
 │   │   ├── auth/token.go       # Bearer token validation against access_tokens (same rules as ingestion's)
 │   │   ├── auth/revocation.go  # Subscribes to revoked tokens on the storage Bus: evicts them from the validation cache
 │   │   ├── modelid/canonical.go  # Model-id canonicalisation (twin of workers/internal/modelid, same test vectors)
+│   │   ├── request/cancelled.go  # Tells a request the client cancelled from one that failed
 │   │   ├── handlers/
 │   │   │   ├── fleet.go            # GET /v1/fleet
 │   │   │   ├── sessions.go         # GET /v1/sessions/:id
@@ -513,7 +514,7 @@ flightdeck/
 │   │   │   ├── access_tokens.go    # /v1/access-tokens CRUD
 │   │   │   ├── admin_reconcile.go  # POST /v1/admin/reconcile-agents
 │   │   │   ├── stream.go           # WS /v1/stream
-│   │   │   ├── uuid.go             # Shared UUID path / query param validator
+│   │   │   ├── uuid.go             # Shared UUID validator: path, query and body ids
 │   │   │   └── health.go
 │   │   ├── store/
 │   │   │   ├── store.go            # Store on storage.DB; fleet, session detail, session events, token policies,
@@ -10480,13 +10481,33 @@ authoritative parameter-level reference.
 
 A query API request that fails on the server's side is answered 500 with
 a generic message, and the cause goes to the log first (`slog.Error`), so
-no 500 leaves the operator without a reason. A search, or a list of
-sessions or events, that the client cancelled has not failed: the
-dashboard cancels a running one when its text or filter changes. It gets
-no answer, and its cause is logged at debug level only. One the client
-gives up at the end of the 30-second time limit has failed and is logged
-as an error: the dashboard's own limit is as long and mostly ends first,
-so a request cancelled in its last 5 seconds counts as out of time.
+no 500 leaves the operator without a reason. A request that the client
+cancelled has not failed, whichever endpoint it asked and also while its
+token was being looked up: the dashboard cancels a running search or list
+when its text or filter changes, and a closed page cancels all it had
+asked for. Where the work it cut short would have made the answer a 500,
+the handler writes no answer, and the cause is logged at debug level only
+(`api/internal/request`). An optional step, one whose failure the request
+survives, may still leave the warning it leaves on any failure, and the
+request goes on: the previous period's total of the analytics, the lookup
+of a session's pending stop, a token's last-used stamp, or the agents a
+reconcile did not get to, for example. A request the client gives up at
+the end of the 30-second time limit has failed and is logged as an error:
+the dashboard's own limit is as long and mostly ends first, so a request
+cancelled in its last 5 seconds counts as out of time.
+
+An id that the database stores as a UUID (of a session, an agent, an
+event, a token policy or an access token) is checked before the database
+is asked, in a path, a query parameter or a body alike: one that is not a
+UUID in the 36-character hyphenated form is answered 400 with a message
+that names it, on Postgres and on SQLite. The one exception is the session
+of a token policy, which is stored as text beside the flavors
+(`scope_value`): creating or updating a policy takes any text there, and
+`GET /v1/policy` looks its `session_id` up as text, so one that is not a
+UUID is answered like any other: with the policy stored for that text, else
+the flavor's or the organization's, or a 404. A UUID that names nothing
+keeps the answer its endpoint gives, such as 404 for one session asked for
+by its id, or an empty list for an id that filters one.
 
 | Method | Path | Purpose |
 |---|---|---|

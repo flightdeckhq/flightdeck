@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -62,7 +63,7 @@ func parseRangeEnd(raw string) (time.Time, string) {
 // @Param        to                       query  string  false  "End time (ISO 8601; omitted, the range has no upper bound)"
 // @Param        flavor                   query  string  false  "Filter by flavor"
 // @Param        event_type               query  []string false "Filter by event type (repeatable; OR within)"
-// @Param        session_id               query  string  false  "Filter by session ID"
+// @Param        session_id               query  string  false  "Filter by session (UUID)"
 // @Param        agent_id                 query  string  false  "Filter to every event across all of one agent's runs (UUID; resolved via a sessions subquery)"
 // @Param        model                    query  []string false "Filter by model (repeatable)"
 // @Param        framework                query  []string false "Filter by framework — bare name or versioned context entry (repeatable; resolved via a sessions subquery)"
@@ -90,7 +91,7 @@ func parseRangeEnd(raw string) (time.Time, string) {
 // @Param        limit                    query  int     false  "Max results (default 500, max 2000)"
 // @Param        offset                   query  int     false  "Offset for pagination (default 0, max 100000)"
 // @Success      200  {object}  store.EventsResponse
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "from is missing, or a parameter is malformed, for example a session_id, an agent_id or a before_id that is not a UUID"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/events [get]
@@ -209,6 +210,13 @@ func EventsListHandler(s store.Querier) http.HandlerFunc {
 			return
 		}
 
+		// The same for ``session_id``.
+		sessionID := strings.TrimSpace(q.Get("session_id"))
+		if sessionID != "" && !uuidRE.MatchString(sessionID) {
+			writeError(w, http.StatusBadRequest, "session_id must be a UUID")
+			return
+		}
+
 		// Parse optional ``terminal`` boolean facet filter.
 		var terminal *bool
 		if t := q.Get("terminal"); t != "" {
@@ -270,7 +278,7 @@ func EventsListHandler(s store.Querier) http.HandlerFunc {
 			To:                      to,
 			Flavor:                  q.Get("flavor"),
 			EventTypes:              q["event_type"],
-			SessionID:               q.Get("session_id"),
+			SessionID:               sessionID,
 			AgentID:                 agentID,
 			Models:                  q["model"],
 			ErrorTypes:              q["error_type"],
@@ -303,7 +311,7 @@ func EventsListHandler(s store.Querier) http.HandlerFunc {
 		if q.Get("facets") == "true" {
 			facets, err := s.GetEventFacets(r.Context(), params)
 			if err != nil {
-				if requestCancelled(r, err) {
+				if request.Cancelled(r, err) {
 					return
 				}
 				slog.Error("event facets error", "err", err)
@@ -317,7 +325,7 @@ func EventsListHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.GetEvents(r.Context(), params)
 		if err != nil {
-			if requestCancelled(r, err) {
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("list events error", "err", err)

@@ -15470,8 +15470,8 @@ A policy entry names a server by its address, so the sensor logs a warning
 where it ought to know one and does not: a session is made with a stream that is
 not in the table while a transport with an address waits for its session (an
 application that wraps the stream); a session cannot take the attributes; a
-session makes a call that was made before `patch()`; the installed mcp has no
-HTTP transport the sensor knows, or makes one in another way. A unit test opens
+session from before `patch()` makes a call; the installed mcp has no HTTP
+transport the sensor knows, or makes a transport in another way. A unit test opens
 a session over every transport of the installed mcp and compares the address,
 and runs on the oldest, the locked and the newest mcp the sensor supports.
 

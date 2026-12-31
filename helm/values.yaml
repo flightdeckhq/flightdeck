@@ -204,6 +204,9 @@ flightdeck:
     # ``coding`` or ``production``; another value makes
     # flightdeck_sensor.init() raise ConfigurationError.
     type: "production"
+    # What flightdeck_sensor.init() does when it cannot reach the control
+    # plane: ``continue`` starts the agent all the same, ``halt`` raises
+    # DirectiveError. Neither refuses a model call of a running agent.
     unavailablePolicy: "continue"
     capturePrompts: false
 

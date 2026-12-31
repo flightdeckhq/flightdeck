@@ -1,12 +1,14 @@
-"""Unavailability policy -- continue (fail open) vs halt (fail closed).
+"""Unavailability policy -- whether init() starts an agent without the
+control plane.
 
-`FLIGHTDECK_UNAVAILABLE_POLICY=continue` (default) is the safe posture
-for production agents: if the control plane is down, the agent still
-makes LLM calls and drops telemetry silently. `halt` is the opposite
--- `init()` raises `DirectiveError` when the server is unreachable so
-the operator knows telemetry is broken.
+With `FLIGHTDECK_UNAVAILABLE_POLICY=continue` (default) the agent starts,
+its LLM calls go to the provider and their events are lost with a warning.
+With `halt`, `init()` raises `DirectiveError` when the server cannot be
+reached, so the operator knows that nothing is reported. `halt` does not
+refuse the LLM calls of an agent that has started: when the server goes
+away later they go on unreported, as with `continue`.
 
-This file tests both by pointing the sensor at a dead port.
+This file tests both at `init()` by pointing the sensor at a dead port.
 """
 
 from __future__ import annotations

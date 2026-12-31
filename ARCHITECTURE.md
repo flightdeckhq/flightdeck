@@ -794,6 +794,34 @@ its model whatever else failed, a block also when its own event cannot be
 sent. A fault in the decision itself (the shutdown check, the policy
 check, applying a degrade) is raised, with nothing sent.
 
+`FLIGHTDECK_UNAVAILABLE_POLICY` says what an unreachable control plane
+does to an agent. It applies where the caller waits for an event to be
+posted, and never to a model call. The control plane counts as unreachable
+when the connection of a post fails or times out, or the answer is a 5xx,
+after the post's attempts. A 4xx answer, such as a refused token, loses
+the event with a WARNING and raises nothing, under either value.
+
+| What cannot be posted | `continue` (default) | `halt` |
+|---|---|---|
+| `session_start`, by `init` | a WARNING, and the session starts | `init` raises `DirectiveError`, and there is no session |
+| The events of a call, by the event queue | the call goes to the provider all the same; the events are lost with a WARNING | the same |
+| A hand-off or guardrail signal, by a framework wrap | the signal is lost with a WARNING | the post raises `DirectiveError`, which ends the run in the OpenAI Agents SDK wrap; the LlamaIndex and Google ADK wraps log it and the run goes on |
+| A child's `session_start` or `session_end`, by a framework wrap | the event is lost with a WARNING | the same: every wrap logs the `DirectiveError` and goes on |
+| `session_end`, by `teardown` | a WARNING, and the teardown completes | `teardown` raises `DirectiveError` with the session still in place; a second `teardown` posts nothing and completes. In a process that exits without a `teardown`, Python prints the exception and the exit status stays as it was. A shutdown by SIGTERM or SIGINT raises no `DirectiveError`: it logs how many posts failed |
+
+So `halt` keeps an agent from starting without the control plane. It does
+not keep a running agent from going on without it: no model call is
+refused because the control plane is unreachable. A Stop or another
+directive issued to the session meanwhile does not arrive until the control
+plane answers again. It stays pending until then, and comes with the answer
+to an event or a heartbeat the sensor sends: one directive with each
+answer, the oldest first. (One that was in an answer lost on the way counts
+as delivered and is not sent again.) What the sensor holds stays in force
+all the while: the token thresholds and MCP policies fetched at `init`, and
+a Stop that has arrived. The policy fetches of `init` themselves fail open
+under both values, each with a WARNING, so when ingestion answers and the
+API does not, an agent starts with no policy under `halt` too.
+
 What the sensor logs about a fault it caught says what it failed to do,
 the exception's class name, and where in the sensor's own code it was
 raised, the innermost frame inside the package: `Failed to post
@@ -820,10 +848,12 @@ a DEBUG line, and at most every ten minutes it is a WARNING again, with the
 number of times it was not. The transport's three lines are kept the same
 way. A line can then stand for many lost events, so the one about a control
 plane that cannot be reached says that the event is lost and, unless the
-policy is `halt`, that calls go on unreported. The sensor remembers up to
-256 such lines for the process, until a session starts, so that an `init()`
-with another address says again that it reaches no server. When there are
-more, it forgets first the one whose WARNING is the oldest. It takes no lock
+policy is `halt`, that calls go on unreported. Under `halt` a running
+session's calls go on unreported too, and the line does not say so. The
+sensor remembers up to 256 such lines for the process, until a session
+starts, so that an `init()` with another address says again that it reaches
+no server. When there are more, it forgets first the one whose WARNING is
+the oldest. It takes no lock
 for this: the code runs inside the caller's call, on any thread, and a
 signal can interrupt it. The line for an event that a full queue dropped is
 not limited: it is a WARNING for every one, so that the log shows how many
@@ -906,7 +936,11 @@ def init(
         AGENT_FLAVOR / FLIGHTDECK_AGENT_NAME -- persistent agent label
         AGENT_TYPE / FLIGHTDECK_AGENT_TYPE   -- "coding" or "production"
         FLIGHTDECK_HOSTNAME           -- override socket.gethostname
-        FLIGHTDECK_UNAVAILABLE_POLICY -- "continue" (default) or "halt"
+        FLIGHTDECK_UNAVAILABLE_POLICY -- "continue" (default) or "halt":
+                                         "halt" makes init raise
+                                         DirectiveError when it cannot
+                                         reach the control plane; neither
+                                         refuses a model call later
         FLIGHTDECK_CAPTURE_PROMPTS    -- "true" to enable, "false" to disable
         FLIGHTDECK_BILLING_MODE       -- "metered" / "subscription" / "local"
         FLIGHTDECK_ALLOW_INSECURE_TRANSPORT -- "true" allows plain http://
@@ -2752,12 +2786,13 @@ straggler on a closed session. The post is
 one attempt with a 2-second timeout, because a hand-off happens mid-run
 and the transport's own 10-second timeout and retries would hold the
 agent between two turns; a failed post then follows the
-unavailability policy (`halt` raises `DirectiveError`, `continue` drops
-the signal). A directive in that response is applied on the sensor's own
-session and discarded on a child's, as the child `session_start` and
-`session_end` discard theirs. Nothing is sent once the session has
-ended or is shutting down (`end()`, a SIGTERM / SIGINT shutdown, or a
-shutdown directive).
+unavailability policy: `continue` drops the signal, and `halt` raises
+`DirectiveError` into the wrap, which the OpenAI Agents SDK wrap lets out
+of the run and the LlamaIndex and Google ADK wraps log and drop. A
+directive in that response is applied on the sensor's own session and
+discarded on a child's, as the child `session_start` and `session_end`
+discard theirs. Nothing is sent once the session has ended or is shutting
+down (`end()`, a SIGTERM / SIGINT shutdown, or a shutdown directive).
 
 A guardrail that fires is reported the same way with
 `Session.emit_guardrail_tripwire(guardrail=, kind=, agent=)`: the
@@ -3151,10 +3186,15 @@ go through them), and the `run` method of `InputGuardrail`,
   `DirectiveError` or `BudgetExceededError` out of `Runner.run` (or out
   of a streamed result's `stream_events()`). Once a shutdown directive
   has arrived, the wrap also raises `DirectiveError` when an agent
-  starts or hands off. Inside an agent used as a tool the SDK turns the
-  exception into the tool's error for the model; the shutdown stays set,
-  so the calling agent's next model call raises. A `retry_policy` that
-  retries every exception retries a `DirectiveError` too.
+  starts or hands off. Under the `halt` unavailability policy it raises
+  one too when the signal of a hand-off or of a guardrail that fired
+  cannot be posted, though a model call whose events cannot be posted goes
+  on. Inside an agent used as a tool the SDK turns the exception into the
+  tool's error for the model. After a shutdown directive the shutdown stays
+  set, so the calling agent's next model call raises; after a signal that
+  could not be posted nothing is set, and the calling agent goes on. A
+  `retry_policy` that retries every exception retries a `DirectiveError`
+  too.
 
 The SDK runs its hooks in tasks of their own, so the wrap keeps a run's
 state in an object a context variable points to, set before the run;
@@ -4040,9 +4080,12 @@ every signal straight on from then on. Off the main thread a handler
 cannot be changed, so the session's stays installed the same way, and
 the next session's handler, installed on the main thread, chains past it
 to the one before. A failed `init` (its `start` raising, as with
-`FLIGHTDECK_UNAVAILABLE_POLICY=halt` and the control plane down) publishes
-no session and takes down what it set up: the transport, the session's
-event queue and its threads, and anything `start` had registered.
+`FLIGHTDECK_UNAVAILABLE_POLICY=halt` and a control plane that cannot be
+reached when `session_start` is posted) publishes no session and takes
+down what it set up: the transport, the session's event queue and its
+threads, and anything `start` had registered. Under `halt`, a `teardown()`
+that cannot post `session_end` raises `DirectiveError` before it takes back
+what the session registered; a second `teardown()` does.
 
 A signal handler runs on the main thread on top of whatever the signal
 interrupted, which can be inside the session's, the policy cache's or the
@@ -6432,9 +6475,9 @@ changes. Every field goes in verbatim, and the caller substitutes
 Unicode White_Space characters and U+001C..U+001F) is appended as a sixth
 segment, `/{agent_role}`. The sensor's `core/agent_id.py`, the
 plugin's `agent_id.mjs` and the Go package `ingestion/identity` implement
-it, and each asserts the same vector: `coding`, `omria`, `Omri-PC`,
-`claude_code`, `omria@Omri-PC` derive
-`ee76931b-06fa-5da6-a019-5a8237efd496`, and every vector in
+it, and each asserts the same vector: `coding`, `alice`, `Build-01`,
+`claude_code`, `alice@Build-01` derive
+`122dbfc5-631a-596d-b5f9-f7a416059d32`, and every vector in
 `contracts/identity_vectors.json`. A new emitter's tests assert them too.
 The Go package is the only Go implementation: it sits outside ingestion's
 `internal/` so that the `flightdeck` binary, which is another module,
@@ -16459,10 +16502,12 @@ and flavor, keeps the one it has until a fetch succeeds. The global
 policy always exists, so a 404 for it is a failed fetch too. A 404 for
 a flavor says that the flavor has no policy of its own, but only when
 the global one was fetched in the same go: a wrong address or a proxy
-answers both with a 404. Fail-open: if the control plane is unreachable
-AND `FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with
-no MCP enforcement, unless it was started with
-`init(mcp_block_on_uncertainty=True)`. A flavor's
+answers both with a 404. The fetch fails open whatever
+`FLIGHTDECK_UNAVAILABLE_POLICY` says: an agent that could fetch neither
+policy proceeds with no MCP enforcement, unless it was started with
+`init(mcp_block_on_uncertainty=True)`. (`halt` stops an `init` that cannot
+post its `session_start`, so an agent under it gets this far only when
+ingestion answers and the API does not.) A flavor's
 `block_on_uncertainty` cannot apply there, because it is part of the
 policy that was not fetched. With the init argument every MCP server is
 blocked until a policy is fetched, and each block is a
@@ -18532,7 +18577,7 @@ runs the services that way; the split test stack and
 | `FLIGHTDECK_CAPTURE_PROMPTS` | `true` to enable full payload capture, `false` to turn it off; overrides the `capture_prompts=` kwarg |
 | `FLIGHTDECK_BILLING_MODE` | `metered`, `subscription` or `local`; overrides the `billing_mode=` kwarg and the billing mode the sensor detects (see Cost estimation) |
 | `FLIGHTDECK_ALLOW_INSECURE_TRANSPORT` | `true` allows plain `http://` to a non-local control plane; overrides the `allow_insecure_transport=` kwarg |
-| `FLIGHTDECK_UNAVAILABLE_POLICY` | `continue` (default) or `halt` |
+| `FLIGHTDECK_UNAVAILABLE_POLICY` | `continue` (default) or `halt`: whether an `init` that cannot reach the control plane starts the agent all the same or raises `DirectiveError`. Neither refuses a model call once the session has started (see Sensor, Design principles) |
 | `FLIGHTDECK_HOSTNAME` | Override `socket.gethostname` |
 | `AGENT_FLAVOR` / `FLIGHTDECK_AGENT_NAME` | Persistent agent label; default `{user}@{hostname}`. The `agent_name=` kwarg wins over both, `FLIGHTDECK_AGENT_NAME` over `AGENT_FLAVOR`; `AGENT_FLAVOR`, when set, is also the session's `flavor` |
 | `AGENT_TYPE` / `FLIGHTDECK_AGENT_TYPE` | `coding` or `production`. The `agent_type=` kwarg wins over both, `FLIGHTDECK_AGENT_TYPE` over `AGENT_TYPE`. Any other value raises `ConfigurationError` |

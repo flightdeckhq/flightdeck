@@ -170,13 +170,13 @@ def test_non_session_start_event_populates_context_when_session_start_was_empty(
 
     # Step 2: non-session_start event carrying real context.
     real_ctx = dict(DEFAULT_TEST_CONTEXT)
-    real_ctx["hostname"] = "Omri-PC"
+    real_ctx["hostname"] = "Build-01"
     real_ctx["os"] = "Windows"
     post_event(make_event(sid, flavor, "pre_call", context=real_ctx))
 
     def _has_real_context() -> bool:
         ctx = get_session_detail(sid).get("session", {}).get("context") or {}
-        return ctx.get("hostname") == "Omri-PC" and ctx.get("os") == "Windows"
+        return ctx.get("hostname") == "Build-01" and ctx.get("os") == "Windows"
 
     wait_until(
         _has_real_context,
@@ -185,8 +185,8 @@ def test_non_session_start_event_populates_context_when_session_start_was_empty(
     )
 
     ctx = get_session_detail(sid).get("session", {}).get("context") or {}
-    assert ctx.get("hostname") == "Omri-PC", (
-        f"expected hostname='Omri-PC' after upgrade, got {ctx.get('hostname')!r}"
+    assert ctx.get("hostname") == "Build-01", (
+        f"expected hostname='Build-01' after upgrade, got {ctx.get('hostname')!r}"
     )
     assert ctx.get("os") == "Windows", (
         f"expected os='Windows' after upgrade, got {ctx.get('os')!r}"
@@ -208,7 +208,7 @@ def test_non_session_start_event_populates_context_on_lazy_created_session() -> 
     flavor = f"test-ctx-lazy-{uuid.uuid4().hex[:6]}"
 
     ctx_on_wire = dict(DEFAULT_TEST_CONTEXT)
-    ctx_on_wire["hostname"] = "Omri-PC"
+    ctx_on_wire["hostname"] = "Build-01"
     ctx_on_wire["os"] = "Windows"
 
     # No session_start. First event is a pre_call carrying context.
@@ -217,7 +217,7 @@ def test_non_session_start_event_populates_context_on_lazy_created_session() -> 
 
     def _has_context() -> bool:
         ctx = get_session_detail(sid).get("session", {}).get("context") or {}
-        return ctx.get("hostname") == "Omri-PC"
+        return ctx.get("hostname") == "Build-01"
 
     wait_until(
         _has_context,

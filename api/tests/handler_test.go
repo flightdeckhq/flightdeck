@@ -143,7 +143,7 @@ func (m *mockStore) GetAgentFleet(_ context.Context, limit, offset int, agentTyp
 			AgentName:     "dev-helper",
 			AgentType:     "coding",
 			ClientType:    "claude_code",
-			UserName:      "omria",
+			UserName:      "alice",
 			Hostname:      "laptop-1",
 			FirstSeenAt:   time.Now().Add(-time.Hour),
 			LastSeenAt:    time.Now(),

@@ -39,7 +39,7 @@ describe("FacetIcon — icon resolution per dimension", () => {
     { groupKey: "os", value: "Linux" },
     { groupKey: "arch", value: "x86_64" },
     { groupKey: "hostname", value: "dev-box" },
-    { groupKey: "user", value: "omria" },
+    { groupKey: "user", value: "alice" },
     { groupKey: "git_branch", value: "main" },
     { groupKey: "git_repo", value: "flightdeck" },
     { groupKey: "orchestration", value: "docker-compose" },

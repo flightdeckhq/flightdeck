@@ -39,7 +39,7 @@ export function TopologyCell({
   // to the fleet-flavors session-map walk, which fails whenever
   // the parent's spawn-context session is outside the ~100-session
   // /v1/sessions window — a busy parent like a long-lived
-  // omria@Omri-PC mislabels every child as "lone".
+  // alice@Build-01 mislabels every child as "lone".
   const agents = useFleetStore((s) => s.agents);
   const ownSessions = useMemo(() => {
     return flavors.find((f) => f.flavor === agentId)?.sessions ?? [];

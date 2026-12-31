@@ -81,10 +81,14 @@ _PAYLOAD_SCHEMAS: dict[DirectiveAction, type[BaseModel]] = {
 class ControlPlaneClient:
     """Fire-and-forget HTTP client for sensor → control plane communication.
 
-    On connectivity failure the behaviour depends on *unavailable_policy*:
+    When an event cannot be posted the behaviour depends on
+    *unavailable_policy*:
 
     * ``"continue"`` -- log a warning, return ``None``, agent proceeds.
-    * ``"halt"`` -- raise :class:`DirectiveError`, agent must stop.
+    * ``"halt"`` -- log a warning, raise :class:`DirectiveError` to whoever
+      posted the event. ``init()`` lets it out, so the agent does not start.
+      The event queue's drain thread catches it, so the calls of a running
+      agent go on.
     """
 
     # What the server listed in its last answer to an event. Nothing until
@@ -332,13 +336,15 @@ class ControlPlaneClient:
 
     def _handle_unavailable(self, exc: BaseException) -> Directive | None:
         """Say that an event is lost, then apply the unavailability policy,
-        after exhausting retries. Under ``halt`` the line is said too: only
-        ``init()`` shows the application the exception. One raised later is
-        caught where the event was sent, for a call on the drain thread, and
-        is logged by its class name alone."""
+        after exhausting retries. Under ``halt`` the line is said too: the
+        application sees the exception only from ``init()``, ``teardown()``
+        and an OpenAI Agents SDK run that posts a signal. Any other is caught
+        where the event was sent, for a call on the drain thread, and is
+        logged by its class name alone."""
         why = connection_error(exc)
         halt = self._unavailable_policy == "halt"
-        # Under ``halt`` an init() stops here, and no call goes on.
+        # Under ``halt`` an init() stops here, and no call goes on. The calls
+        # of a running session do, which the line leaves unsaid.
         lost = "the event is lost" if halt else "the event is lost and calls go on unreported"
         policy = "halt" if halt else "continue"
         log_warning(_log, f"Control plane unreachable (policy={policy}); {lost}: {why}")

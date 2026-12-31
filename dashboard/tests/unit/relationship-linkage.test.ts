@@ -195,18 +195,18 @@ describe("deriveAgentLinkage", () => {
 
 describe("deriveRelationship", () => {
   it("resolves a child via agents-roster parent_agent_id when fleet flavors miss the spawn session", () => {
-    // The production omria@Omri-PC repro: parent's spawn session
+    // As seen in production: the parent's spawn session
     // is outside both windows; the guarded regression mislabeled the
     // child as "lone". The direct projection on the child's
     // recent_sessions resolves it to "child of <parent name>".
     const ownSessions = [mkSession("s-c1", "s-spawn-old")];
     const flavors = [
-      mkFlavor("agent-parent", "omria@Omri-PC", [mkSession("s-p-newer")]),
-      mkFlavor("agent-child", "omria@Omri-PC/doc-expert", ownSessions),
+      mkFlavor("agent-parent", "alice@Build-01", [mkSession("s-p-newer")]),
+      mkFlavor("agent-child", "alice@Build-01/doc-expert", ownSessions),
     ];
     const agents = [
-      mkAgent("agent-parent", "omria@Omri-PC", [mkRecentSession("s-p-newer")]),
-      mkAgent("agent-child", "omria@Omri-PC/doc-expert", [
+      mkAgent("agent-parent", "alice@Build-01", [mkRecentSession("s-p-newer")]),
+      mkAgent("agent-child", "alice@Build-01/doc-expert", [
         mkRecentSession("s-c1", "s-spawn-old", "agent-parent"),
       ]),
     ];
@@ -214,7 +214,7 @@ describe("deriveRelationship", () => {
     const fallback = deriveRelationship("agent-child", ownSessions, flavors);
     expect(fallback.mode).toBe("lone");
     // With the agents roster: direct projection resolves the
-    // linkage and the pill renders "child of omria@Omri-PC".
+    // linkage and the pill renders "child of alice@Build-01".
     const fixed = deriveRelationship(
       "agent-child",
       ownSessions,
@@ -223,7 +223,7 @@ describe("deriveRelationship", () => {
     );
     expect(fixed).toEqual({
       mode: "child",
-      parentName: "omria@Omri-PC",
+      parentName: "alice@Build-01",
       parentAgentId: "agent-parent",
     });
   });
@@ -235,20 +235,20 @@ describe("deriveRelationship", () => {
     // ``spawns 2`` for the parent.
     const ownSessions = [mkSession("s-p-newer")];
     const flavors = [
-      mkFlavor("agent-parent", "omria@Omri-PC", ownSessions),
-      mkFlavor("agent-c1", "omria@Omri-PC/Plan", [
+      mkFlavor("agent-parent", "alice@Build-01", ownSessions),
+      mkFlavor("agent-c1", "alice@Build-01/Plan", [
         mkSession("s-c1", "s-spawn-old"),
       ]),
-      mkFlavor("agent-c2", "omria@Omri-PC/Explore", [
+      mkFlavor("agent-c2", "alice@Build-01/Explore", [
         mkSession("s-c2", "s-spawn-old"),
       ]),
     ];
     const agents = [
-      mkAgent("agent-parent", "omria@Omri-PC", [mkRecentSession("s-p-newer")]),
-      mkAgent("agent-c1", "omria@Omri-PC/Plan", [
+      mkAgent("agent-parent", "alice@Build-01", [mkRecentSession("s-p-newer")]),
+      mkAgent("agent-c1", "alice@Build-01/Plan", [
         mkRecentSession("s-c1", "s-spawn-old", "agent-parent"),
       ]),
-      mkAgent("agent-c2", "omria@Omri-PC/Explore", [
+      mkAgent("agent-c2", "alice@Build-01/Explore", [
         mkRecentSession("s-c2", "s-spawn-old", "agent-parent"),
       ]),
     ];

@@ -39,12 +39,12 @@ class TestDeriveAgentId:
         # same value in ``plugin/tests/agent_id.test.mjs``.
         aid = derive_agent_id(
             agent_type="coding",
-            user="omria",
-            hostname="Omri-PC",
+            user="alice",
+            hostname="Build-01",
             client_type="claude_code",
-            agent_name="omria@Omri-PC",
+            agent_name="alice@Build-01",
         )
-        assert str(aid) == "ee76931b-06fa-5da6-a019-5a8237efd496"
+        assert str(aid) == "122dbfc5-631a-596d-b5f9-f7a416059d32"
 
     def test_same_inputs_same_uuid(self) -> None:
         a = derive_agent_id(
@@ -112,10 +112,10 @@ class TestSubAgentRoleDerivation:
         # with no role. Repeated here so each test is self-contained.
         return dict(
             agent_type="coding",
-            user="omria",
-            hostname="Omri-PC",
+            user="alice",
+            hostname="Build-01",
             client_type="claude_code",
-            agent_name="omria@Omri-PC",
+            agent_name="alice@Build-01",
         )
 
     def test_omitting_role_kwarg_matches_five_tuple_fixture(self) -> None:
@@ -124,7 +124,7 @@ class TestSubAgentRoleDerivation:
         # produce the legacy uuid byte-for-byte, otherwise every
         # historical agent_id in every deployment is orphaned.
         aid = derive_agent_id(**self._root_kwargs())
-        assert str(aid) == "ee76931b-06fa-5da6-a019-5a8237efd496"
+        assert str(aid) == "122dbfc5-631a-596d-b5f9-f7a416059d32"
 
     def test_role_none_matches_five_tuple_fixture(self) -> None:
         # Callers that pass agent_role=None explicitly must collapse
@@ -133,7 +133,7 @@ class TestSubAgentRoleDerivation:
         # kwarg uniformly, set it to None for non-sub-agent
         # sessions.
         aid = derive_agent_id(**self._root_kwargs(), agent_role=None)
-        assert str(aid) == "ee76931b-06fa-5da6-a019-5a8237efd496"
+        assert str(aid) == "122dbfc5-631a-596d-b5f9-f7a416059d32"
 
     @pytest.mark.parametrize("role", ["", "   ", "\t\n", " \n  \t "])
     def test_empty_or_whitespace_role_collapses_to_5tuple(self, role: str) -> None:
@@ -145,7 +145,7 @@ class TestSubAgentRoleDerivation:
         # the same logical agent across well-typed-vs-blank
         # emissions).
         aid = derive_agent_id(**self._root_kwargs(), agent_role=role)
-        assert str(aid) == "ee76931b-06fa-5da6-a019-5a8237efd496"
+        assert str(aid) == "122dbfc5-631a-596d-b5f9-f7a416059d32"
 
     def test_supplied_role_changes_uuid(self) -> None:
         # The point of the 6th input: a CrewAI Researcher and a

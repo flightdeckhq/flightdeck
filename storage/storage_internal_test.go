@@ -14,8 +14,8 @@ func TestSQLiteFileURI(t *testing.T) {
 		"/data/50%/fd.db":                      "file:///data/50%25/fd.db",
 		"/data/%41/fd.db":                      "file:///data/%2541/fd.db",
 		"/data/My Documents/fd.db":             "file:///data/My%20Documents/fd.db",
-		`C:\Users\omria\flightdeck\fd.db`:      "file:///C:/Users/omria/flightdeck/fd.db",
-		"C:/Users/omria/flightdeck/fd.db":      "file:///C:/Users/omria/flightdeck/fd.db",
+		`C:\Users\alice\flightdeck\fd.db`:      "file:///C:/Users/alice/flightdeck/fd.db",
+		"C:/Users/alice/flightdeck/fd.db":      "file:///C:/Users/alice/flightdeck/fd.db",
 		`d:\Local Settings\flightdeck#1\fd.db`: "file:///d:/Local%20Settings/flightdeck%231/fd.db",
 	}
 	for path, want := range cases {

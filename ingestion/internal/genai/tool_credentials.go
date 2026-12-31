@@ -179,7 +179,7 @@ func storedTools(value any) any {
 		}
 		return x
 	case map[string]any:
-		hideInTool(x)
+		hideInTool(x, "")
 		return x
 	case string:
 		if toolName.MatchString(x) {
@@ -212,7 +212,8 @@ func jsonText(v any) string {
 
 // hideInTool replaces the credentials in one tool's definition, and in
 // those it lists: definitions can come wrapped as {"tools": [...]}.
-func hideInTool(tool map[string]any) {
+// server is the name of what holds it, for an entry without its own.
+func hideInTool(tool map[string]any, server string) {
 	known := anyTool
 	for name, v := range tool {
 		if bareName(name) != "type" || v == nil {
@@ -224,29 +225,30 @@ func hideInTool(tool map[string]any) {
 		}
 		known = hostedTool
 	}
-	hideFields(tool, known, "")
-	hideInToolLists(tool, func(name string) bool { return name == "tools" })
+	hideFields(tool, known, server)
+	hideInToolLists(tool, server, func(name string) bool { return name == "tools" })
 }
 
 // hideInToolLists replaces the credentials in the tools an object lists
 // under the names isList takes. A text there is looked into when it is
 // JSON, or was; any other is a tool's name.
-func hideInToolLists(object map[string]any, isList func(bareName string) bool) {
+func hideInToolLists(object map[string]any, server string, isList func(bareName string) bool) {
+	server = serverName(object, server)
 	for name, v := range object {
 		if isList(bareName(name)) {
-			object[name] = listedTools(v)
+			object[name] = listedTools(v, server)
 		}
 	}
 }
 
-func listedTools(value any) any {
+func listedTools(value any, server string) any {
 	switch x := value.(type) {
 	case []any:
 		for i := range x {
-			x[i] = listedTools(x[i])
+			x[i] = listedTools(x[i], server)
 		}
 	case map[string]any:
-		hideInTool(x)
+		hideInTool(x, server)
 	case string:
 		if t := strings.TrimSpace(x); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
 			return storedTools(x)
@@ -303,7 +305,7 @@ func hideInListedTools(value any) {
 			hideInListedTools(item)
 		}
 	case map[string]any:
-		hideInToolLists(x, func(name string) bool { return toolLists[name] })
+		hideInToolLists(x, "", func(name string) bool { return toolLists[name] })
 		for name, v := range x {
 			if messageParts[bareName(name)] {
 				hideInListedTools(v)

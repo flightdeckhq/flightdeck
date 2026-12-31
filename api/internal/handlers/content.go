@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -35,6 +36,9 @@ func ContentHandler(s store.Querier) http.HandlerFunc {
 
 		content, err := s.GetEventContent(r.Context(), id)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get event content error", "id", id, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

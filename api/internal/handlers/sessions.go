@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -75,6 +76,9 @@ func SessionsHandler(s store.Querier) http.HandlerFunc {
 
 		session, err := s.GetSession(r.Context(), id)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get session error", "id", id, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -86,6 +90,9 @@ func SessionsHandler(s store.Querier) http.HandlerFunc {
 
 		events, err := s.GetSessionEvents(r.Context(), id, eventsLimit)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get session events error", "id", id, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -106,6 +113,9 @@ func SessionsHandler(s store.Querier) http.HandlerFunc {
 		// whole drawer.
 		attachments, attErr := s.GetSessionAttachments(r.Context(), id)
 		if attErr != nil {
+			if request.Cancelled(r, attErr) {
+				return
+			}
 			slog.Warn("get session attachments error", "id", id, "err", attErr)
 			attachments = nil
 		}

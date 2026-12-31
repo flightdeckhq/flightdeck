@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -303,7 +304,7 @@ func EventsListHandler(s store.Querier) http.HandlerFunc {
 		if q.Get("facets") == "true" {
 			facets, err := s.GetEventFacets(r.Context(), params)
 			if err != nil {
-				if requestCancelled(r, err) {
+				if request.Cancelled(r, err) {
 					return
 				}
 				slog.Error("event facets error", "err", err)
@@ -317,7 +318,7 @@ func EventsListHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.GetEvents(r.Context(), params)
 		if err != nil {
-			if requestCancelled(r, err) {
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("list events error", "err", err)

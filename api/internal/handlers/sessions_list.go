@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -531,7 +532,7 @@ func SessionsListHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.GetSessions(r.Context(), params)
 		if err != nil {
-			if requestCancelled(r, err) {
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("list sessions error", "err", err)

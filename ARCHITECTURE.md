@@ -491,6 +491,7 @@ flightdeck/
 │   │   ├── auth/token.go       # Bearer token validation against access_tokens (same rules as ingestion's)
 │   │   ├── auth/revocation.go  # Subscribes to revoked tokens on the storage Bus: evicts them from the validation cache
 │   │   ├── modelid/canonical.go  # Model-id canonicalisation (twin of workers/internal/modelid, same test vectors)
+│   │   ├── request/cancelled.go  # Tells a request the client cancelled from one that failed
 │   │   ├── handlers/
 │   │   │   ├── fleet.go            # GET /v1/fleet
 │   │   │   ├── sessions.go         # GET /v1/sessions/:id
@@ -10443,13 +10444,15 @@ authoritative parameter-level reference.
 
 A query API request that fails on the server's side is answered 500 with
 a generic message, and the cause goes to the log first (`slog.Error`), so
-no 500 leaves the operator without a reason. A search, or a list of
-sessions or events, that the client cancelled has not failed: the
-dashboard cancels a running one when its text or filter changes. It gets
-no answer, and its cause is logged at debug level only. One the client
-gives up at the end of the 30-second time limit has failed and is logged
-as an error: the dashboard's own limit is as long and mostly ends first,
-so a request cancelled in its last 5 seconds counts as out of time.
+no 500 leaves the operator without a reason. A request that the client
+cancelled has not failed, whichever endpoint it asked and also while its
+token was being looked up: the dashboard cancels a running search or list
+when its text or filter changes, and a closed page cancels all it had
+asked for. The handler writes no answer, and the cause is logged at debug
+level only (`api/internal/request`). A request the client gives up at the
+end of the 30-second time limit has failed and is logged as an error: the
+dashboard's own limit is as long and mostly ends first, so a request
+cancelled in its last 5 seconds counts as out of time.
 
 | Method | Path | Purpose |
 |---|---|---|

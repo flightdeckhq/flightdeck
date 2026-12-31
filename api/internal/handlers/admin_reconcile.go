@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -71,6 +72,9 @@ func AdminReconcileAgentsHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.ReconcileAgents(r.Context(), threshold)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("reconcile agents fatal", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

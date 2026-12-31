@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -211,6 +212,9 @@ func AnalyticsHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.QueryAnalytics(r.Context(), params)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("analytics query error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

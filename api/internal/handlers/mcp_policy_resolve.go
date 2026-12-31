@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 	"github.com/flightdeckhq/flightdeck/api/mcpidentity"
 )
@@ -52,6 +53,9 @@ func ResolveMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.ResolveMCPPolicy(r.Context(), flavor, shown, fingerprint)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("resolve mcp policy",
 				"err", err, "flavor", flavor, "fingerprint", fingerprint)
 			writeError(w, http.StatusInternalServerError, "internal server error")

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -34,6 +35,9 @@ func AccessTokensListHandler(s store.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := s.ListAccessTokens(r.Context())
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("list tokens error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -74,6 +78,9 @@ func AccessTokenCreateHandler(s store.Querier) http.HandlerFunc {
 				writeError(w, http.StatusBadRequest, "name is required")
 				return
 			}
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("create token error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -112,6 +119,9 @@ func AccessTokenDeleteHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "token not found")
 			return
 		case err != nil:
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("delete token error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -162,6 +172,9 @@ func AccessTokenRenameHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "token not found")
 			return
 		case err != nil:
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("rename token error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -112,6 +113,9 @@ func CreateDirectiveHandler(s store.Querier) http.HandlerFunc {
 			tmpl.SessionID = &req.SessionID
 			result, err := s.CreateDirective(r.Context(), tmpl)
 			if err != nil {
+				if request.Cancelled(r, err) {
+					return
+				}
 				slog.Error("create directive error", "session_id", req.SessionID, "err", err)
 				writeError(w, http.StatusInternalServerError, "internal server error")
 				return
@@ -129,6 +133,9 @@ func CreateDirectiveHandler(s store.Querier) http.HandlerFunc {
 				Flavor:      req.Flavor,
 			})
 			if err != nil {
+				if request.Cancelled(r, err) {
+					return
+				}
 				slog.Error("get agent directive targets error", "agent_id", req.AgentID, "err", err)
 				writeError(w, http.StatusInternalServerError, "internal server error")
 				return
@@ -152,6 +159,9 @@ func CreateDirectiveHandler(s store.Querier) http.HandlerFunc {
 			}
 			sessionIDs, err := targets(r.Context(), req.Flavor)
 			if err != nil {
+				if request.Cancelled(r, err) {
+					return
+				}
 				slog.Error("get active sessions error", "flavor", req.Flavor, "err", err)
 				writeError(w, http.StatusInternalServerError, "internal server error")
 				return
@@ -178,6 +188,9 @@ func CreateDirectiveHandler(s store.Querier) http.HandlerFunc {
 func customDirectivePayload(w http.ResponseWriter, r *http.Request, s store.Querier, req DirectiveRequest) (*json.RawMessage, bool) {
 	exists, err := s.CustomDirectiveExists(r.Context(), req.Fingerprint, req.Flavor)
 	if err != nil {
+		if request.Cancelled(r, err) {
+			return nil, false
+		}
 		slog.Error("custom directive exists check error", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return nil, false
@@ -205,6 +218,9 @@ func customDirectivePayload(w http.ResponseWriter, r *http.Request, s store.Quer
 func createFanOut(w http.ResponseWriter, r *http.Request, s store.Querier, tmpl store.Directive, sessionIDs []string) {
 	rows, err := s.CreateDirectives(r.Context(), tmpl, sessionIDs)
 	if err != nil {
+		if request.Cancelled(r, err) {
+			return
+		}
 		slog.Error("create directives error", "action", tmpl.Action, "sessions", len(sessionIDs), "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return

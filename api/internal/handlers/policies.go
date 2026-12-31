@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -30,6 +31,9 @@ func EffectivePolicyHandler(s store.Querier) http.HandlerFunc {
 
 		policy, err := s.GetEffectivePolicy(r.Context(), flavor, sessionID)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get effective policy error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -101,6 +105,9 @@ func checkDegradeTarget(
 	}
 	ok, err := s.IsDegradeTarget(r.Context(), *degradeTo)
 	if err != nil {
+		if request.Cancelled(r, err) {
+			return false
+		}
 		slog.Error("degrade target check error", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return false
@@ -126,6 +133,9 @@ func PoliciesListHandler(s store.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		policies, err := s.GetPolicies(r.Context())
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("list policies error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -170,6 +180,9 @@ func PolicyCreateHandler(s store.Querier) http.HandlerFunc {
 			BlockAtPct: req.BlockAtPct,
 		})
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("create policy error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -206,6 +219,9 @@ func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
 		// Check if policy exists
 		existing, err := s.GetPolicyByID(r.Context(), id)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get policy error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -235,6 +251,9 @@ func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
 		if err != nil {
 			if errors.Is(err, store.ErrPolicyNotFound) {
 				writeError(w, http.StatusNotFound, "policy not found")
+				return
+			}
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("update policy error", "err", err)
@@ -268,6 +287,9 @@ func PolicyDeleteHandler(s store.Querier) http.HandlerFunc {
 		if err != nil {
 			if errors.Is(err, store.ErrPolicyNotFound) {
 				writeError(w, http.StatusNotFound, "policy not found")
+				return
+			}
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("delete policy error", "err", err)

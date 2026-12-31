@@ -25,6 +25,7 @@ from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import SensorConfig
 from flightdeck_sensor.interceptor import claude_agent_sdk as sdk_mod
+from flightdeck_sensor.interceptor.tool_credentials import credentials_given
 from flightdeck_sensor.transport.client import ControlPlaneClient
 from tests.unit.test_fault_log_lines import without_place
 
@@ -1701,6 +1702,28 @@ def test_an_error_nothing_explains_waits_for_the_result_and_is_a_failure(
     assert tool["error"]["error_class"] == error_class
     assert tool["error"]["message"] == "bad"
     assert tool["error"].get("interrupted") is interrupted
+
+
+def test_an_error_is_searched_for_the_credentials_of_earlier_calls_before_it_is_cut(
+    play: Any,
+) -> None:
+    """The application gave the token to a tool its provider runs, in a call
+    before this one. The cut would leave the token's beginning."""
+    token = "TOKEN-2b6f73-of-a-hosted-tool"
+    credentials_given({"tools": [{"type": "mcp", "authorization": token}]})
+    said = "x" * (sdk_mod._MAX_ERROR_CHARS - 9) + f" {token}"
+    sdk, run = play
+    queue = run(
+        _ask(sdk, "t1"),
+        _calls_hook("PreToolUse", "t1"),
+        _answer(sdk, "t1", said, is_error=True),
+        _turn_result(sdk, subtype="error_during_execution", is_error=True, errors=[said]),
+    )
+    (tool,) = _tools(queue)
+    (end,) = [e for e in queue.events if e["event_type"] == "session_end"]
+    for error in (tool["error"], end["error"]):
+        assert " <redact" in error["message"]
+        assert "TOKEN" not in error["message"]
 
 
 def test_only_a_call_the_interrupt_cut_off_is_interrupted(play: Any) -> None:

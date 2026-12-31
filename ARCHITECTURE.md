@@ -16127,8 +16127,9 @@ it reads the connection for this alone and keeps nothing of it.
   MCP server's resources and its instructions are.
 - The latest 256 different sets of credentials are remembered at least, and
   twice as many at most. A call gives one set, however many places it gives them
-  in, and a connection one; when its arguments or its token change it gives
-  another. Giving a set again, or quoting it in an event, counts as new. An
+  in, and a connection one, or two where a function of the application's makes its
+  HTTP client; when the arguments or the token change it gives another, and so
+  does an error that shows a value shortened. Giving a set again, or quoting it in an event, counts as new. An
   application whose servers are always the same keeps theirs until the process
   ends; one that gives more sets than that in the meantime has an old one stored
   when it comes back.

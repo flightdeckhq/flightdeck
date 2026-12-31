@@ -358,7 +358,7 @@ func TestConnectionURL_CarriesEveryServicesPostgresParameters(t *testing.T) {
 	}
 	for _, same := range []string{
 		"sqlite:///home/o m/a#b/x?y/50%/flightdeck.db",
-		`sqlite://C:\Users\omria\AppData\Local\flightdeck\flightdeck.db`,
+		`sqlite://C:\Users\alice\AppData\Local\flightdeck\flightdeck.db`,
 	} {
 		if got, err := connectionURL(same); err != nil || got != same {
 			t.Errorf("connectionURL(%q) = %q, %v; want it unchanged", same, got, err)

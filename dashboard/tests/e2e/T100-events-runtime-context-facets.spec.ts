@@ -18,7 +18,7 @@ import { test, expect } from "@playwright/test";
  *
  * Theme-agnostic; uses fixtures the seed already populates (the
  * integration-test sessions carry ``os=Linux`` + ``user=integration``,
- * the Claude Code dev sessions carry ``os=Linux`` + ``user=omria``).
+ * the Claude Code dev sessions carry ``os=Linux`` + another ``user``).
  */
 test.describe("T100 — /events runtime-context facets", () => {
   test("clicking an OS chip filters the event list", async ({ page }) => {

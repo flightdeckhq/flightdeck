@@ -6468,9 +6468,9 @@ changes. Every field goes in verbatim, and the caller substitutes
 Unicode White_Space characters and U+001C..U+001F) is appended as a sixth
 segment, `/{agent_role}`. The sensor's `core/agent_id.py`, the
 plugin's `agent_id.mjs` and the Go package `ingestion/identity` implement
-it, and each asserts the same vector: `coding`, `omria`, `Omri-PC`,
-`claude_code`, `omria@Omri-PC` derive
-`ee76931b-06fa-5da6-a019-5a8237efd496`, and every vector in
+it, and each asserts the same vector: `coding`, `alice`, `Build-01`,
+`claude_code`, `alice@Build-01` derive
+`122dbfc5-631a-596d-b5f9-f7a416059d32`, and every vector in
 `contracts/identity_vectors.json`. A new emitter's tests assert them too.
 The Go package is the only Go implementation: it sits outside ingestion's
 `internal/` so that the `flightdeck` binary, which is another module,

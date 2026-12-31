@@ -1369,14 +1369,14 @@ describe("SessionDrawer — headline relationship pill", () => {
       session: {
         ...baseSession,
         session_id: "p-1",
-        agent_name: "omria@Omri-PC",
+        agent_name: "alice@Build-01",
       },
       events: [],
     });
     render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
     const pill = await screen.findByTestId("drawer-headline-relationship-pill");
     expect(pill.getAttribute("data-mode")).toBe("child");
-    expect(pill.textContent).toContain("omria@Omri-PC");
+    expect(pill.textContent).toContain("alice@Build-01");
   });
 
   it("renders → N for a parent session with children", async () => {
@@ -1427,7 +1427,7 @@ describe("SessionDrawer — headline relationship pill", () => {
       session: {
         ...baseSession,
         session_id: "p-1",
-        agent_name: "omria@Omri-PC",
+        agent_name: "alice@Build-01",
       },
       events: [],
     });

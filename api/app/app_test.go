@@ -130,7 +130,7 @@ func TestDatabaseURL_ChangesPostgresURLsOnly(t *testing.T) {
 	for _, same := range []string{
 		"sqlite:///var/lib/flightdeck/flightdeck.db",
 		"sqlite:///home/o m/a#b/x?y/50%/flightdeck.db",
-		`sqlite://C:\Users\omria\AppData\Local\flightdeck\flightdeck.db`,
+		`sqlite://C:\Users\alice\AppData\Local\flightdeck\flightdeck.db`,
 		"mysql://u:p@h/db",
 		"",
 	} {

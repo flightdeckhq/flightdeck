@@ -51,7 +51,7 @@ function mkSession(
 
 const PARENT_ID = "agent-parent";
 const CHILD_ID = "agent-child";
-const PARENT_NAME = "omria@Omri-PC";
+const PARENT_NAME = "alice@Build-01";
 const parentSession = mkSession("p-1");
 
 function flavor(agentId: string, agentName: string, sessions: Session[]): FlavorSummary {
@@ -101,17 +101,17 @@ beforeEach(() => {
 
 describe("splitRoleSuffix", () => {
   it("splits a name that ends in /role", () => {
-    expect(splitRoleSuffix("omria@Omri-PC/claude", "claude")).toEqual({
-      head: "omria@Omri-PC",
+    expect(splitRoleSuffix("alice@Build-01/claude", "claude")).toEqual({
+      head: "alice@Build-01",
       role: "/claude",
     });
   });
 
   it("does not split without a role, without the suffix, or with nothing before it", () => {
-    expect(splitRoleSuffix("omria@Omri-PC", null)).toBeNull();
-    expect(splitRoleSuffix("omria@Omri-PC", "")).toBeNull();
+    expect(splitRoleSuffix("alice@Build-01", null)).toBeNull();
+    expect(splitRoleSuffix("alice@Build-01", "")).toBeNull();
     expect(splitRoleSuffix("custom-name", "claude")).toBeNull();
-    expect(splitRoleSuffix("omria@Omri-PCclaude", "claude")).toBeNull();
+    expect(splitRoleSuffix("alice@Build-01claude", "claude")).toBeNull();
     expect(splitRoleSuffix("/claude", "claude")).toBeNull();
   });
 });

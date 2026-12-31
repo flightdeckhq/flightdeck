@@ -35,7 +35,7 @@ func TestParse_AcceptsPostgresAndSQLiteURLs(t *testing.T) {
 		"sqlite:///var/lib/flightdeck/flightdeck.db",
 		"sqlite://relative/flightdeck.db",
 		"sqlite:///home/o m/a#b/x?y/50%/flightdeck.db",
-		`sqlite://C:\Users\omria\AppData\Local\flightdeck\flightdeck.db`,
+		`sqlite://C:\Users\alice\AppData\Local\flightdeck\flightdeck.db`,
 	} {
 		o, err := Parse([]string{"--database-url", u}, envOf(nil), &bytes.Buffer{})
 		if err != nil {

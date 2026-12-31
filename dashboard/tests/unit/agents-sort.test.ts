@@ -492,11 +492,11 @@ describe("sortAgentsWithFamilies", () => {
 
   it("AGENT name ASC: family stays together at parent's name position", () => {
     // Children names ("b-doc", "a-plan") would naturally sort BEFORE
-    // the parent ("m-omria") under name ASC. Family grouping
+    // the parent ("m-alice") under name ASC. Family grouping
     // overrides this so children move with their parent.
     const parent = mkAgent({
       agent_id: "p",
-      agent_name: "m-omria",
+      agent_name: "m-alice",
       recent_sessions: [mkRecentSession("s-p")],
     });
     const childDoc = mkAgent({
@@ -525,8 +525,8 @@ describe("sortAgentsWithFamilies", () => {
       { column: "agent_name", direction: "asc" },
     );
     // Families sort by root name ASC: "a-support" (lone-a), then
-    // "m-omria" (parent + its children), then "z-research" (lone-z).
-    // Children inside the omria family sort by their own name ASC:
+    // "m-alice" (parent + its children), then "z-research" (lone-z).
+    // Children inside the alice family sort by their own name ASC:
     // "a-plan" (c-plan) before "b-doc" (c-doc).
     expect(result.map((a) => a.agent_id)).toEqual([
       "lone-a",

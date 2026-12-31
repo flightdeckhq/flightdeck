@@ -461,8 +461,8 @@ describe("AgentDrawer", () => {
     // Orchestration, Frameworks.
     fetchSessionsMock.mockResolvedValueOnce(
       withContextSession("agent-1", {
-        user: "omria",
-        hostname: "Omri-PC",
+        user: "alice",
+        hostname: "Build-01",
         os: "Linux",
         arch: "x64",
         pid: 553196,

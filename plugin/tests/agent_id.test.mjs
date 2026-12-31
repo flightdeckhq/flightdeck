@@ -29,12 +29,12 @@ describe("deriveAgentId", () => {
   it("fixture vector matches the Python twin", () => {
     const aid = deriveAgentId({
       agent_type: "coding",
-      user: "omria",
-      hostname: "Omri-PC",
+      user: "alice",
+      hostname: "Build-01",
       client_type: "claude_code",
-      agent_name: "omria@Omri-PC",
+      agent_name: "alice@Build-01",
     });
-    assert.equal(aid, "ee76931b-06fa-5da6-a019-5a8237efd496");
+    assert.equal(aid, "122dbfc5-631a-596d-b5f9-f7a416059d32");
   });
 
   it("same inputs produce same uuid", () => {

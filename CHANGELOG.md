@@ -75,7 +75,8 @@ a UUID in the form with hyphens.
   as a tool. Calls already stored keep the values: if your requests held
   such credentials, replace them.
 - **Credentials that agent frameworks send over OpenTelemetry are no longer
-  stored.** With `flightdeck.capture_prompts=true`, runs of Pydantic AI,
+  stored in a tool definition or in a provider's error that the server
+  recognises.** With `flightdeck.capture_prompts=true`, runs of Pydantic AI,
   Strands Agents, the OpenAI Agents SDK and Google ADK were stored as
   exported (v0.9.0 to v0.12.1). When a model call failed and the provider's
   error quoted the request, that text, with an MCP server's token, header

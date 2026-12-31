@@ -333,6 +333,15 @@ func TestAQuotedRefusalInAToolsResultIsNotStored(t *testing.T) {
 		"OpenAI's own item":    {opChat, "", contentInput, `[{"type":"function_call_output","id":"f","call_id":"c1","output":` + q + `}]`, `[{"type":"function_call_output","id":"f","call_id":"c1","output":"<redacted>"}]`},
 		"Anthropic's own part": {opChat, "", contentInput, `[{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":` + q + `}]}]`, `[{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"<redacted>"}]}]`},
 		"cut messages":         {opChat, "", contentInput, `[{"role":"tool","tool_call_id":"c1","content":` + q + `},{"role":"us`, `"<redacted>"`},
+		"a function's message": {opChat, "", contentInput,
+			`[{"role":"function","name":"ask","content":` + q + `},{"role":"function","name":"add","content":"fine"}]`,
+			`[{"role":"function","name":"ask","content":"<redacted>"},{"role":"function","name":"add","content":"fine"}]`},
+		"a result with a call_id of its own": {opChat, "", contentInput,
+			`[{"role":"tool","tool_call_id":"c1","content":{"call_id":"phone-7","status":` + q + `,"url":"https://u:pw@h.example"}}]`,
+			`[{"role":"tool","tool_call_id":"c1","content":{"call_id":"phone-7","status":"<redacted>","url":"<redacted>"}}]`},
+		"an answer whose status says it": {opChat, "", contentInput,
+			`[{"role":"tool","tool_call_id":"c1","name":"ask","status":` + q + `,"content":"it failed"}]`,
+			`[{"role":"tool","tool_call_id":"c1","name":"ask","status":"<redacted>","content":"<redacted>"}]`},
 	} {
 		attrs := kvs(tc.key, tc.sent)
 		f, sp := contentSpan(t, "pydantic-ai", tc.op, tc.agent, attrs)
@@ -405,5 +414,23 @@ func TestWhichTextsHoldAnSDKsSentence(t *testing.T) {
 				t.Errorf("%q in %s:\n got %s\nwant %s", text, key, got, want)
 			}
 		}
+	}
+}
+
+// Each object of a message is looked at once, however deep answers nest in
+// answers: 180 KB of them, asked again at every level, took two seconds.
+func TestNestedAnswersAreLookedAtOnce(t *testing.T) {
+	const levels = 9000 // near the depth at which encoding/json gives up (10,000)
+	nested := textValue(strings.Repeat(`{"role":"tool","x":`, levels) + `"Error code: 400 - no"` + strings.Repeat("}", levels))
+	looks := 0
+	hidden, _, _ := hideRefusals(nested, false, func(m map[string]any) bool {
+		looks++
+		return isToolAnswer(m)
+	})
+	if looks != levels {
+		t.Errorf("%d answers in one another took %d looks", levels, looks)
+	}
+	if got := asJSON(t, hidden); !strings.HasSuffix(strings.TrimRight(got, "}"), `"x":"\u003credacted\u003e"`) {
+		t.Errorf("the innermost answer is %s", got[len(got)-levels-80:len(got)-levels])
 	}
 }

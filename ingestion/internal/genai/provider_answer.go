@@ -174,7 +174,7 @@ func withoutQuotedRefusals(kind spanKind, content map[string]any) {
 		// exporter's length limit cut them: where an answer begins and ends in
 		// it is not known.
 		_, unread := messages.(string)
-		content[key] = hideRefusals(messages, unread)
+		content[key], _, _ = hideRefusals(messages, unread, isToolAnswer)
 	}
 }
 
@@ -183,32 +183,38 @@ func withoutQuotedRefusals(kind spanKind, content map[string]any) {
 // answer. inAnswer is whether the value belongs to an answer around it: a
 // text beside the answers of such a message repeats one (OpenAI Agents),
 // and goes alone, so that the others stay.
-func hideRefusals(value any, inAnswer bool) any {
+//
+// It also reports what the object around the value has to know: whether an
+// answer is in it, and whether an answer's text in it held a sentence. So
+// it looks at each object once, however deep they nest. isAnswer is
+// isToolAnswer, which a test counts the calls of.
+func hideRefusals(value any, inAnswer bool, isAnswer func(map[string]any) bool) (hidden any, answers, quotes bool) {
 	switch x := value.(type) {
 	case string:
 		if inAnswer && providerSentence.MatchString(x) {
-			return redactedMessage
+			return redactedMessage, false, true
 		}
 	case []any:
 		for i := range x {
-			x[i] = hideRefusals(x[i], inAnswer)
+			item, a, q := hideRefusals(x[i], inAnswer, isAnswer)
+			x[i], answers, quotes = item, answers || a, quotes || q
 		}
 	case map[string]any:
 		if isCall(x) {
-			return x
+			return x, false, inAnswer && holdsSentence(x)
 		}
-		answer := isToolAnswer(x)
-		if answer && !holdsToolAnswer(x) {
-			if holdsSentence(x) {
-				hideFieldsOfAnswer(x)
-			}
-			return x
-		}
+		answer := isAnswer(x)
+		inAnswer = inAnswer || answer
 		for key, v := range x {
-			x[key] = hideRefusals(v, inAnswer || answer)
+			field, a, q := hideRefusals(v, inAnswer, isAnswer)
+			x[key], answers, quotes = field, answers || a, quotes || q || (inAnswer && providerSentence.MatchString(key))
 		}
+		if answer && quotes && !answers {
+			hideFieldsOfAnswer(x)
+		}
+		answers = answers || answer
 	}
-	return value
+	return value, answers, quotes
 }
 
 // holdsSentence reports whether a text anywhere in a value holds an SDK's
@@ -236,9 +242,10 @@ var toolAnswerTypes = map[string]bool{
 }
 
 // isToolAnswer reports whether an object of a message is a tool's answer:
-// by its type, by the id of the call it answers, or by its role.
+// by its type, by the id of the call it answers, or by its role ("function"
+// is what OpenAI's "tool" was called before).
 func isToolAnswer(m map[string]any) bool {
-	if kind, _ := m["type"].(string); toolAnswerTypes[kind] || m["role"] == "tool" {
+	if kind, _ := m["type"].(string); toolAnswerTypes[kind] || m["role"] == "tool" || m["role"] == "function" {
 		return true
 	}
 	for _, key := range answeredCallKeys {
@@ -247,16 +254,6 @@ func isToolAnswer(m map[string]any) bool {
 		}
 	}
 	return false
-}
-
-// holdsToolAnswer reports whether an object holds another that is a tool's
-// answer.
-func holdsToolAnswer(m map[string]any) bool {
-	found := false
-	for _, v := range m {
-		eachObject(v, func(inner map[string]any) { found = found || isToolAnswer(inner) })
-	}
-	return found
 }
 
 // providerAnswers is where the text of a provider's answer can stand in a

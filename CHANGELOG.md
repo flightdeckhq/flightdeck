@@ -66,9 +66,9 @@ in the form with hyphens.
 
 ### Security
 
-- **An MCP policy entry now applies however your agent connects to the
-  server, and to every request it makes.** Both gaps exist since v0.5.0, the
-  first release with the MCP Protection Policy.
+- **An MCP policy entry now applies to connections and requests it missed
+  before.** Both gaps exist since v0.5.0, the first release with the MCP
+  Protection Policy.
 
   **A server could go unrecognised.** The sensor missed its address, and
   then no entry for its URL or command matched: a server on the blocklist

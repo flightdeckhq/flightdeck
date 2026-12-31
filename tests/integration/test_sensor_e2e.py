@@ -2123,6 +2123,11 @@ def test_pattern_a_shutdown_single_threaded(
                 max_tokens=10,
             )
             _wait_for_event_type(flavor, "post_call", timeout=15)
+            # The event can be stored before the sensor has the answer to it,
+            # and that answer would take a stop posted in between. The queue
+            # is empty once the answer was read, so the next call gets it.
+            assert flightdeck_sensor._session is not None
+            flightdeck_sensor._session.event_queue.flush()
 
             # Post shutdown
             code, _ = _post_directive(

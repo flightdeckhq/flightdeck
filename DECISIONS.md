@@ -2410,3 +2410,19 @@ it, so a SIGTERM the child gets before that is read in the parent as its own.
 Blocking the signal in every thread and waiting for it in one
 (`signal.sigwait`): child processes inherit the block, so a program the
 application starts no longer stops on SIGTERM.
+
+## D353 -- The query API takes a UUID in the canonical form only and answers 400 for any other
+
+**Date:** 2026-12-31
+**Decision:** an id the query API looks up in a UUID column (path, query or
+body) must have the 36-character 8-4-4-4-12 form, its hex digits in upper or
+lower case. The handler answers anything else with a 400 that names the id,
+on both databases, before a store is asked.
+**Why:** for one malformed id Postgres answered 500, SQLite 404 or an empty
+list. The other forms Postgres reads (no hyphens, braces) worked on that
+database only, and only where no handler checked yet. Ingestion refuses them
+in events, and nothing of the project's own sends them.
+**Rejected alternative:** reading every form Postgres reads, on both databases.
+SQLite keeps ids as text and has no UUID parser, so the stores, which only
+lower-case an id, would need a copy of Postgres' own, and one id would appear
+in more spellings in URLs, logs and the answers that repeat the id asked for.

@@ -10448,19 +10448,29 @@ no 500 leaves the operator without a reason. A request that the client
 cancelled has not failed, whichever endpoint it asked and also while its
 token was being looked up: the dashboard cancels a running search or list
 when its text or filter changes, and a closed page cancels all it had
-asked for. The handler writes no answer, and the cause is logged at debug
-level only (`api/internal/request`). A request the client gives up at the
-end of the 30-second time limit has failed and is logged as an error: the
-dashboard's own limit is as long and mostly ends first, so a request
+asked for. Where the work it cut short would have made the answer a 500,
+the handler writes no answer, and the cause is logged at debug level only
+(`api/internal/request`). An optional step, one whose failure the request
+survives, may still leave the warning it leaves on any failure, and the
+request goes on: the previous period's total of the analytics, the lookup
+of a session's pending stop, a token's last-used stamp, or the agents a
+reconcile did not get to, for example. A request the client gives up at
+the end of the 30-second time limit has failed and is logged as an error:
+the dashboard's own limit is as long and mostly ends first, so a request
 cancelled in its last 5 seconds counts as out of time.
 
 An id that the database stores as a UUID (of a session, an agent, an
 event, a token policy or an access token) is checked before the database
 is asked, in a path, a query parameter or a body alike: one that is not a
 UUID in the 36-character hyphenated form is answered 400 with a message
-that names it, on Postgres and on SQLite. A UUID that names nothing keeps
-the answer its endpoint gives, such as 404 for one session asked for by
-its id, or an empty list for an id that filters one.
+that names it, on Postgres and on SQLite. The one exception is the session
+of a token policy, which is stored as text beside the flavors
+(`scope_value`): creating or updating a policy takes any text there, and
+`GET /v1/policy` looks its `session_id` up as text, so one that is not a
+UUID is answered like any session without a policy of its own: with the
+flavor's or the organization's policy, or a 404. A UUID that names nothing
+keeps the answer its endpoint gives, such as 404 for one session asked for
+by its id, or an empty list for an id that filters one.
 
 | Method | Path | Purpose |
 |---|---|---|

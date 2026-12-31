@@ -1665,3 +1665,103 @@ func TestAssembledInMigrationBackfillsMarkedRecords(t *testing.T) {
 		}
 	})
 }
+
+// hideErrors is a ContentRule that hides the content of every failed tool
+// span when a model call of the trace failed, and counts its calls.
+func hideErrors(calls *int) ContentRule {
+	return func(facts []Fact) ReviewContent {
+		*calls++
+		spans, modelFailed := map[[8]byte]bool{}, false
+		for _, f := range facts {
+			modelFailed = modelFailed || (f.Status == statusFailed && f.Op == "chat")
+			if f.Status == statusFailed && f.Op == "execute_tool" && f.Meta != nil {
+				spans[f.SpanID] = true
+			}
+		}
+		if !modelFailed {
+			spans = nil
+		}
+		return ReviewContent{Spans: spans, Rewrite: func(span [8]byte, content json.RawMessage) json.RawMessage {
+			if spans[span] {
+				return json.RawMessage(`{"error.message": "hidden"}`)
+			}
+			return content
+		}}
+	}
+}
+
+func (e *testEnv) stagedContent(key TraceKey, id byte) string {
+	e.t.Helper()
+	var content string
+	if err := e.db.Reader().QueryRowContext(context.Background(), `
+		SELECT content FROM otlp_span_content
+		WHERE token_key = $1 AND trace_id = $2 AND span_id = $3 AND kind = 1`,
+		key.TokenKey, key.TraceID[:], idBytes(id)).Scan(&content); err != nil {
+		e.t.Fatalf("read staged content: %v", err)
+	}
+	return content
+}
+
+// A batch's ContentRule sees the trace's spans, those staged before
+// included, and decides what is staged: in one request, and in two that
+// arrive in either order. A trace in which nothing failed never asks it.
+func TestStageAppliesTheContentRule(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		const raw, hidden = `{"error.message": "raw"}`, `{"error.message": "hidden"}`
+		failed := func(id, parent byte, op string) Record {
+			r := span(id, parent)
+			r.Op, r.Status, r.Capture = op, statusFailed, true
+			if op != "chat" {
+				r.Content = json.RawMessage(raw)
+			}
+			return r
+		}
+		fine := span(9, 1)
+		fine.Capture, fine.Content = true, json.RawMessage(`{"final_result": "kept"}`)
+		tool, model := failed(2, 1, "execute_tool"), failed(3, 2, "chat")
+		for name, requests := range map[string][][]Record{
+			"one request":          {{tool, model, fine}},
+			"the call first":       {{model, fine}, {tool}},
+			"the call last":        {{tool, fine}, {model}},
+			"the call sent again":  {{model}, {model, tool, fine}},
+			"another tool between": {{tool}, {failed(4, 1, "execute_tool"), fine}, {model}},
+		} {
+			e := newTestEnv(t, db)
+			key, calls := e.newKey(), 0
+			for _, records := range requests {
+				b := e.batch(key, records...)
+				b.ContentRule = hideErrors(&calls)
+				e.stage(b)
+			}
+			if got := e.stagedContent(key, 2); got != hidden {
+				t.Errorf("%s: the failed tool's staged content is %s", name, got)
+			}
+			if got := e.stagedContent(key, 9); got != `{"final_result": "kept"}` {
+				t.Errorf("%s: another span's staged content is %s", name, got)
+			}
+		}
+
+		e := newTestEnv(t, db)
+		key, calls := e.newKey(), 0
+		for id := byte(2); id < 5; id++ {
+			r := span(id, 1)
+			r.Capture, r.Content = true, json.RawMessage(raw)
+			b := e.batch(key, r)
+			b.ContentRule = hideErrors(&calls)
+			e.stage(b)
+		}
+		if calls != 0 {
+			t.Errorf("a trace in which nothing failed asked its rule %d times", calls)
+		}
+
+		// A tool that failed with no failed call in the trace keeps its text.
+		e = newTestEnv(t, db)
+		key = e.newKey()
+		b := e.batch(key, tool)
+		b.ContentRule = hideErrors(&calls)
+		e.stage(b)
+		if got := e.stagedContent(key, 2); got != raw {
+			t.Errorf("a tool's own error is staged as %s", got)
+		}
+	})
+}

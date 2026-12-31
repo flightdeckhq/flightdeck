@@ -174,6 +174,8 @@ func SpanContent(f otlpstage.Fact, span *tracepb.Span) json.RawMessage {
 			out[contentError] = msg
 		}
 	}
+	withoutToolCredentials(out)
+	withoutQuotedRefusals(kind, out)
 	return encodeContent(out)
 }
 
@@ -196,6 +198,8 @@ func LogContent(lr *logspb.LogRecord) json.RawMessage {
 			}
 		}
 	}
+	withoutToolCredentials(out)
+	withoutQuotedRefusals(kindModel, out)
 	return encodeContent(out)
 }
 

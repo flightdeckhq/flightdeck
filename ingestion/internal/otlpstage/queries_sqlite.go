@@ -52,6 +52,12 @@ func sqliteQueries(d storage.Dialect) queries {
 		deleteContent: `
 			DELETE FROM otlp_span_content
 			WHERE token_key = $1 AND trace_id = $2 AND ` + keyList,
+		contentOf: `
+			SELECT span_id, content FROM otlp_span_content
+			WHERE token_key = $1 AND trace_id = $2 AND ` + keyList,
+		replaceContent: `
+			UPDATE otlp_span_content SET content = $5
+			WHERE token_key = $1 AND trace_id = $2 AND span_id = $3 AND kind = $4`,
 		sweepTraces: `
 			DELETE FROM otlp_traces
 			WHERE NOT pending AND (token_key, trace_id) IN (

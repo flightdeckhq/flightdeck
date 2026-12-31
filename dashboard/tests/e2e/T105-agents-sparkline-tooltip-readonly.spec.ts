@@ -26,11 +26,10 @@ import {
  * surface in a tooltip, and a chart takes activity on two days of the
  * last seven. The seed has one agent like that, and only for its first
  * days: its events keep the dates they were first posted with, the
- * oldest 30 h before the seed. So the test makes
- * an agent of its own (``createPrivateAgent``), whose one run has an
- * event on each of two days, and searches for it. The read-only click
- * test takes the first tile of the table: both variants swallow the
- * click alike.
+ * oldest 30 h before the seed. So the test makes an agent of its own
+ * (``createPrivateAgent``), whose one run has an event on each of two
+ * days, and searches for it. The read-only click test takes the first
+ * tile of the table: both variants swallow the click alike.
  */
 
 /** How long ago the run started. More than a day, so that its start and

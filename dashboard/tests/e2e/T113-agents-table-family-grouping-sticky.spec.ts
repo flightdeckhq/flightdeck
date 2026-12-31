@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { API_URL } from "./_stack";
 
 /**
@@ -25,9 +25,11 @@ import { API_URL } from "./_stack";
  * T102 already locks family grouping under the default STATE
  * DESC sort and a single column-toggle (Last seen). T113 extends
  * the surface to STATUS DESC explicitly (the most common operator
- * default), AGENT name ASC (a textual column where children's
- * names typically diverge from the parent's), and TOKENS_7D DESC
- * (the column where a busy child would naively sort above its
+ * default), AGENT name in both directions (a textual column: the
+ * seeded families' names are neighbours in the alphabet with the
+ * parent's first, so only DESC, which puts it last, tells a grouped
+ * table from one that sorts each agent on its own), and TOKENS_7D
+ * DESC (the column where a busy child would naively sort above its
  * idle parent).
  *
  * Fixture: the canonical seed at ``tests/e2e-fixtures/canonical.json``
@@ -172,18 +174,34 @@ async function assertFamilyContiguous(
   ).toEqual([...family.children].sort());
 }
 
-test.beforeAll(async ({ request }) => {
+/** The families' children that are not among the ``SAFE_ROSTER_PLACES``
+ *  agents seen most recently. */
+async function childrenOffRoster(request: APIRequestContext): Promise<string[]> {
   const resp = await request.get(`${API_URL}/v1/fleet?page=1&per_page=${SAFE_ROSTER_PLACES}`);
   expect(resp.ok(), `the fleet answers (HTTP ${resp.status()})`).toBe(true);
   const { agents } = (await resp.json()) as { agents: { agent_name: string }[] };
   const recent = new Set(agents.map((a) => a.agent_name));
-  if (FAMILIES.every(({ children }) => children.every((name) => recent.has(name)))) return;
+  return FAMILIES.flatMap(({ children }) => children).filter((name) => !recent.has(name));
+}
+
+test.beforeAll(async ({ request }) => {
+  if ((await childrenOffRoster(request)).length === 0) return;
   // The seed's own pass for the closed sub-agent fixtures, which T56 runs
-  // too: it dates their agents' last signal now. It throws, with the
-  // script's stderr, when the script fails.
-  execFileSync(process.env.PYTHON ?? "python3", [SEED_SCRIPT, "--refresh-subagent-events"], {
-    stdio: "pipe",
-  });
+  // too: it dates their agents' last signal now. The script only warns
+  // and exits 0 when its SQL fails, so the roster, not the exit code,
+  // says whether it worked; what it printed goes into the failure.
+  const refresh = spawnSync(
+    process.env.PYTHON ?? "python3",
+    [SEED_SCRIPT, "--refresh-subagent-events"],
+    { encoding: "utf8" },
+  );
+  const printed = [refresh.error?.message, refresh.stderr, refresh.stdout].filter(Boolean).join("\n");
+  expect(
+    await childrenOffRoster(request),
+    `seed.py --refresh-subagent-events (exit code ${refresh.status}) did not bring these ` +
+      `sub-agents among the ${SAFE_ROSTER_PLACES} agents seen most recently, so the Agents ` +
+      `page may not load them. It printed:\n${printed}`,
+  ).toEqual([]);
 });
 
 test.describe("T113 — /agents family grouping sticks under any sort", () => {
@@ -220,7 +238,7 @@ test.describe("T113 — /agents family grouping sticks under any sort", () => {
     }
   });
 
-  test("AGENT name ASC: both seeded families stay contiguous under their parent", async ({
+  test("AGENT name ASC and DESC: both seeded families stay contiguous under their parent", async ({
     page,
   }) => {
     await page.goto("/agents");
@@ -245,6 +263,14 @@ test.describe("T113 — /agents family grouping sticks under any sort", () => {
       )
       .toBe("asc");
 
+    for (const family of FAMILIES) {
+      await assertFamilyContiguous(page, family);
+    }
+
+    // DESC is the direction that fails when each agent sorts on its own:
+    // the parent's name would then come below its children's.
+    await nameHead.click();
+    await expect(nameHead).toHaveAttribute("data-sort-direction", "desc");
     for (const family of FAMILIES) {
       await assertFamilyContiguous(page, family);
     }

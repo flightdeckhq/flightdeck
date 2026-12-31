@@ -59,9 +59,9 @@ alone does not stop it.
 
 The sensor of v0.12.1 and earlier stores the credentials a request gives to the
 tools its provider runs, when capture is enabled. Updating the sensor stops it,
-except for a key in the path of the URL such a tool connects to, for one among
-the plain `env` values of a Gemini interaction's environment, and where later
-content repeats such a credential, for example when the text of a provider's
+except in cases such as a key in the path of the URL such a tool connects to,
+one among the plain `env` values of a Gemini interaction's environment, and a
+credential that later content repeats, for example when the text of a provider's
 error that quotes it is put into a later call; what was stored stays in the
 database and its backups, readable by everyone who may read prompts. Runs of
 agent frameworks that a server of v0.9.0 to v0.12.1 received over OpenTelemetry,

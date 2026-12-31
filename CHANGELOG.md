@@ -31,8 +31,10 @@ a UUID in the form with hyphens.
   hosted MCP server's token or a search API's key, was stored with the
   calls, and the database and its backups keep it. Update first, then
   replace them: updating stops that, the sensor for the calls it reports and
-  the server for runs that arrive over OpenTelemetry, except in the cases
-  that Security names as still stored, and it clears nothing. Under Security
+  the server for runs that arrive over OpenTelemetry, except in cases such
+  as those that Security names as still stored, and it clears nothing. The
+  full lists are in the sensor's README ("Not covered") and, for runs
+  received over OpenTelemetry, in `guides/opentelemetry.md`. Under Security
   is what was stored and since which release, with statements that clear the
   old rows of OpenTelemetry runs.
 - **Update each part you use.** The sensor's fixes come with `pip install -U

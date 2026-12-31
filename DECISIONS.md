@@ -2418,10 +2418,11 @@ application starts no longer stops on SIGTERM.
 body) must have the 36-character 8-4-4-4-12 form, its hex digits in upper or
 lower case. The handler answers anything else with a 400 that names the id,
 on both databases, before a store is asked.
-**Why:** for one malformed id Postgres answered 500, SQLite 404 or an empty
-list. The other forms Postgres reads (no hyphens, braces) worked on that
-database only, and only where no handler checked yet. Ingestion refuses them
-in events, and nothing of the project's own sends them.
+**Why:** for one malformed id Postgres answered 500, SQLite mostly 404 or an
+empty list. The other forms Postgres reads (no hyphens, braces) worked on that
+database only, and only where no handler checked yet. Ingestion refuses them in
+an event's `session_id`, `agent_id`, `parent_session_id` and
+`directive_session_ids`, and nothing of the project's own sends them.
 **Rejected alternative:** reading every form Postgres reads, on both databases.
 SQLite keeps ids as text and has no UUID parser, so the stores, which only
 lower-case an id, would need a copy of Postgres' own, and one id would appear

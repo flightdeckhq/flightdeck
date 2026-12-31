@@ -366,6 +366,7 @@ flightdeck/
 │           ├── test_llm_event_enrichment.py
 │           ├── test_mcp_2x_paths.py
 │           ├── test_mcp_availability.py
+│           ├── test_mcp_connection_credentials.py
 │           ├── test_mcp_identity.py
 │           ├── test_mcp_interceptor.py
 │           ├── test_mcp_policy_emission_enriched.py
@@ -15761,9 +15762,10 @@ and in the `error` of its items. So the credentials the call's arguments give
 hosted tools, Anthropic's `mcp_servers` and what is in an `extra_body`
 included, are taken out of these texts before they are cut to size: each value
 of five characters or more, a URL as a whole by its shown form, and alone its
-user name, its password, its query with the fragment and each setting in that,
-with a name or without, and a token without the word before it (`Bearer`); all
-of these also as JSON, Python and a URL escape them. A shorter value stays, since `1` or `true` would be taken
+user name, its password, the two as HTTP's `Basic` sends them, its query with
+the fragment and each setting in that, with a name or without, and a token
+without the word before it (`Bearer`); all of these also as JSON, Python and a
+URL escape them. A shorter value stays, since `1` or `true` would be taken
 out of ordinary words. A piece of a value is found where an ellipsis marks the
 cut, as in the errors google-genai's own validation raises, which quote the
 arguments shortened; one cut in another way is not.
@@ -15807,6 +15809,21 @@ sub-agents, and the texts of errors, of any later call and any session of the
 process. The call's own answer is included, in which a model can repeat what a
 server said. The provider gets what the application sent.
 
+An application can also connect to an MCP server itself, and give that
+connection credentials of the same kinds. httpx names the whole URL in the
+error of a refused request, and a server can quote the request in the error or
+the result of a tool. The first is captured when the application hands the text
+to a model, the second in the MCP call's event too. So with capture on the
+sensor remembers these credentials as well, where it reads the server's address
+(`interceptor/mcp.py`): the URL's, the values of the headers given to the
+transport or set on its HTTP client, and what its `auth` sends, for httpx's own
+`Basic` and the token the SDK's OAuth has. It reads them before the transport
+connects and again after each call, since an application can renew a token. The
+headers `Accept`, `Accept-Encoding`, `Connection`, `Content-Type` and
+`User-Agent` are left out: they say how the client speaks HTTP, httpx sets them
+itself, and their values are ordinary text. With capture off nothing is
+remembered, and the text of a failed MCP request is not sent at all.
+
 - The values are those looked for in an error, found as above: five
   characters or more, in the same forms. A value that is an ordinary word, a
   header's `production` or `application/json`, is replaced in later content too.
@@ -15815,22 +15832,25 @@ server said. The provider gets what the application sent.
   the error showed it.
 - What says whose event it is and what kind of event (the flavor, the model,
   names, ids, an error's type) is not searched, and stays.
-- The credentials of the latest 256 calls that gave different ones are
-  remembered at least, and twice as many at most; giving them again, or
-  quoting them in an event, counts as new. An application whose servers are
+- The credentials of the latest 256 calls and connections that gave different
+  ones are remembered at least, and twice as many at most; giving them again,
+  or quoting them in an event, counts as new. An application whose servers are
   always the same keeps theirs until the process ends.
 - The search is made on the JSON of an event as it is sent, before it is cut to
   the size limit: on the sensor's own thread for the events of model calls. In
   the caller's call the sensor only notes the values, which takes about 0.2 ms
-  for a server with five of them, and searches the text of a failed call's
+  for a server with five of them (about 0.1 ms for each call to an MCP
+  server the application connects to), and searches the text of a failed call's
   error, before it is cut to size. With no credential remembered nothing is
   searched.
 - Should the search fail, the event is sent without its content, with
   `<redacted>` for the captured texts outside it, and a warning is logged.
 
 Not found is a credential in one of the shapes above that are not looked into,
-and one that comes back in another form than an error can quote it in, such as
-cut in two by the framework that hands it on.
+a token that another `auth` object of an MCP connection makes, and one that comes
+back in another form than an error can quote it in, such as cut in two by the
+framework that hands it on. A secret in the command line or the environment of
+an MCP server the application starts is not remembered.
 
 This is the rule for errors and for what comes back later. In the stored
 content of a call the tools are what JSON holds, and only what is a tool there
@@ -15842,8 +15862,8 @@ has a field that is named like a secret, or that the SDK marks as
 sensitive, and is neither replaced nor listed there as none.
 
 It covers these fields only. A key somebody wrote into a message or gave to
-a function as an argument is content, unless a call of the same process has
-given it to a hosted tool.
+a function as an argument is content, unless the same process has given it to
+a hosted tool or to an MCP server it connects to.
 
 ### Why two knobs
 

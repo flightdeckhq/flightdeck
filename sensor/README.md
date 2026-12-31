@@ -331,8 +331,8 @@ Where the sensor does not know which server a session talks to, its calls are
 reported, but no MCP policy entry for the server's URL or command applies to
 them. That is so for:
 
-- a session opened before `patch()`. The sensor logs a warning when it makes a
-  call.
+- a session opened before `patch()`. The sensor logs one warning for all such
+  sessions, at the first call one of them makes. It names no server.
 - an `sse_client(...)`, `stdio_client(...)` or `websocket_client(...)` object
   made before `patch()`, at the top of a module for example, and entered after
   it with `async with`. **Nothing is logged.** A `streamable_http_client(...)`

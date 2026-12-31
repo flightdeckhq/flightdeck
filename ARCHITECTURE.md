@@ -15614,17 +15614,20 @@ streams of its own, the OpenAI Agents SDK does with
 top of a module) does too. `Client._build_session` is patched as well and notes
 both from the `Client`'s target: a URL, a command, or a transport of the SDK that
 was made before `patch()`, which has its arguments until it is entered. An
-in-process server has neither transport nor address, nor has one behind streams
-the application made itself.
+in-process server has neither transport nor address. Nor has a server behind
+streams the application made itself, unless it gave them to a
+`StreamableHTTPTransport` before it made the session.
 
-A policy entry names a server by its address, so the sensor logs a warning, once
-for each server and without its address, where it ought to know one and does not: a
-session is made with streams that lead to no entry of the table while a transport
-with an address waits for its session (an application that gives the session an
-object which hides both streams, or copies the messages into streams of its own);
-a session cannot take the attributes; a session from before `patch()` makes a
-call; the installed mcp has no HTTP transport the sensor knows, or makes a
-transport in another way. To tell the session of an in-process server from one
+A policy entry names a server by its address, so the sensor logs a warning,
+without the address, where it ought to know one and does not. It is one warning
+for each server when a session is made with streams that lead to no entry of the
+table while a transport with an address waits for its session (an application that
+gives the session an object which hides both streams, or copies the messages into
+streams of its own), and when a session cannot take the attributes. For sessions
+opened before `patch()` it is one warning for all of them, at the first call one
+makes, and it names no server. An installed mcp that has no HTTP transport the
+sensor knows gets one, and so does each transport function that it makes in
+another way. To tell the session of an in-process server from one
 that lost its address, the sensor also keeps the streams of the SDK's own
 in-process pair (`create_client_server_memory_streams`). Nothing is logged, for the
 sensor cannot know of it, when an SSE, stdio or websocket transport that was made

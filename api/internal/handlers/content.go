@@ -19,9 +19,9 @@ import (
 // @Produce      json
 // @Param        id   path      string  true  "Event UUID"
 // @Success      200  {object}  store.EventContent
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "No such event, or its content was not captured"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/events/{id}/content [get]
 func ContentHandler(s store.Querier) http.HandlerFunc {
@@ -31,6 +31,10 @@ func ContentHandler(s store.Querier) http.HandlerFunc {
 		id := strings.TrimSuffix(path, "/content")
 		if id == "" || id == path {
 			writeError(w, http.StatusBadRequest, "event id is required")
+			return
+		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "event id must be a UUID")
 			return
 		}
 

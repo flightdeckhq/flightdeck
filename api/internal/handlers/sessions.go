@@ -42,9 +42,9 @@ type SessionResponse struct {
 // @Param        id            path      string  true   "Session UUID"
 // @Param        events_limit  query     int     false  "Return at most N newest events (1-1000). Omit for the full history."
 // @Success      200  {object}  SessionResponse
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID, or events_limit is out of range"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "Session not found"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/sessions/{id} [get]
 func SessionsHandler(s store.Querier) http.HandlerFunc {
@@ -52,6 +52,10 @@ func SessionsHandler(s store.Querier) http.HandlerFunc {
 		id := strings.TrimPrefix(r.URL.Path, "/v1/sessions/")
 		if id == "" {
 			writeError(w, http.StatusBadRequest, "session id is required")
+			return
+		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "session id must be a UUID")
 			return
 		}
 

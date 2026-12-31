@@ -91,7 +91,7 @@ var validGranularities = map[string]bool{
 // @Param        filter_has_sub_agents    query bool   false "When true, restrict to parent sessions only (those referenced as a parent_session_id by at least one other session)."
 // @Param        filter_is_sub_agent      query bool   false "When true, restrict to child sessions only (parent_session_id IS NOT NULL)."
 // @Success      200  {object}  store.AnalyticsResponse
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "A parameter is malformed or outside its vocabulary, for example a filter_agent_id or a filter_parent_session_id that is not a UUID"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/analytics [get]
@@ -188,6 +188,12 @@ func AnalyticsHandler(s store.Querier) http.HandlerFunc {
 				"filter_agent_id must be a UUID")
 			return
 		}
+		filterParentSessionID := strings.TrimSpace(q.Get("filter_parent_session_id"))
+		if filterParentSessionID != "" && !uuidRE.MatchString(filterParentSessionID) {
+			writeError(w, http.StatusBadRequest,
+				"filter_parent_session_id must be a UUID")
+			return
+		}
 
 		params := store.AnalyticsParams{
 			Metric:           metric,
@@ -205,7 +211,7 @@ func AnalyticsHandler(s store.Querier) http.HandlerFunc {
 			// Sub-agent observability filters. Bool
 			// parsing reuses the lenient parseBoolQuery helper from
 			// sessions_list.go (true / 1 / yes case-insensitive).
-			FilterParentSessionID: strings.TrimSpace(q.Get("filter_parent_session_id")),
+			FilterParentSessionID: filterParentSessionID,
 			FilterHasSubAgents:    parseBoolQuery(q.Get("filter_has_sub_agents")),
 			FilterIsSubAgent:      parseBoolQuery(q.Get("filter_is_sub_agent")),
 		}

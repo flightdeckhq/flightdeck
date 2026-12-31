@@ -514,7 +514,7 @@ flightdeck/
 │   │   │   ├── access_tokens.go    # /v1/access-tokens CRUD
 │   │   │   ├── admin_reconcile.go  # POST /v1/admin/reconcile-agents
 │   │   │   ├── stream.go           # WS /v1/stream
-│   │   │   ├── uuid.go             # Shared UUID path / query param validator
+│   │   │   ├── uuid.go             # Shared UUID validator: path, query and body ids
 │   │   │   └── health.go
 │   │   ├── store/
 │   │   │   ├── store.go            # Store on storage.DB; fleet, session detail, session events, token policies,
@@ -10453,6 +10453,14 @@ level only (`api/internal/request`). A request the client gives up at the
 end of the 30-second time limit has failed and is logged as an error: the
 dashboard's own limit is as long and mostly ends first, so a request
 cancelled in its last 5 seconds counts as out of time.
+
+An id that the database stores as a UUID (of a session, an agent, an
+event, a token policy or an access token) is checked before the database
+is asked, in a path, a query parameter or a body alike: one that is not a
+UUID in the 36-character hyphenated form is answered 400 with a message
+that names it, on Postgres and on SQLite. A UUID that names nothing keeps
+the answer its endpoint gives, such as 404 for one session asked for by
+its id, or an empty list for an id that filters one.
 
 | Method | Path | Purpose |
 |---|---|---|

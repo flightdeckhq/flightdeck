@@ -200,12 +200,12 @@ func PolicyCreateHandler(s store.Querier) http.HandlerFunc {
 // @Tags         policies
 // @Accept       json
 // @Produce      json
-// @Param        id      path      string         true  "Policy ID"
+// @Param        id      path      string         true  "Policy UUID"
 // @Param        policy  body      PolicyRequest  true  "Policy definition"
 // @Success      200  {object}  store.Policy
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID, or the body, the thresholds or a changed degrade_to is not valid"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "Policy not found"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/policies/{id} [put]
 func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
@@ -214,6 +214,10 @@ func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
 		id := r.PathValue("id")
 		if id == "" {
 			writeError(w, http.StatusBadRequest, "policy id is required")
+			return
+		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "policy id must be a UUID")
 			return
 		}
 		// Check if policy exists
@@ -270,10 +274,11 @@ func PolicyUpdateHandler(s store.Querier) http.HandlerFunc {
 // @Summary      Delete policy
 // @Description  Deletes a token policy
 // @Tags         policies
-// @Param        id  path  string  true  "Policy ID"
+// @Param        id  path  string  true  "Policy UUID"
 // @Success      204
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "Policy not found"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/policies/{id} [delete]
 func PolicyDeleteHandler(s store.Querier) http.HandlerFunc {
@@ -281,6 +286,10 @@ func PolicyDeleteHandler(s store.Querier) http.HandlerFunc {
 		id := r.PathValue("id")
 		if id == "" {
 			writeError(w, http.StatusBadRequest, "policy id is required")
+			return
+		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "policy id must be a UUID")
 			return
 		}
 		err := s.DeletePolicy(r.Context(), id)

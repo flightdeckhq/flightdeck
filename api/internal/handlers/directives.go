@@ -42,8 +42,9 @@ type customPayload struct {
 type DirectiveRequest struct {
 	// shutdown, shutdown_flavor or custom.
 	Action string `json:"action"`
-	// One session to direct (shutdown, custom). Exclusive with agent_id.
-	SessionID string `json:"session_id,omitempty"`
+	// One session (UUID) to direct (shutdown, custom). Exclusive with
+	// agent_id.
+	SessionID string `json:"session_id,omitempty" format:"uuid"`
 	// An agent (UUID) whose live runs that can act on the directive all
 	// receive it (shutdown, custom). Exclusive with session_id; not
 	// accepted with shutdown_flavor.
@@ -70,7 +71,7 @@ type DirectiveRequest struct {
 // @Param        directive  body      DirectiveRequest  true  "Directive definition"
 // @Success      201  {object}  store.Directive
 // @Header       201  {integer}  X-Directive-Count  "Number of directive rows created: 1 for one session, one per session reached for a flavor or an agent"
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "The body is not valid JSON, its targets do not fit the action, or its session_id or agent_id is not a UUID"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      404  {object}  ErrorResponse  "No live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive"
 // @Failure      422  {object}  ErrorResponse  "Unknown custom directive fingerprint"
@@ -282,6 +283,9 @@ func validateDirectiveRequest(r DirectiveRequest) string {
 		if r.SessionID == "" && r.Flavor == "" && r.AgentID == "" {
 			return "session_id, flavor or agent_id is required when action is 'custom'"
 		}
+	}
+	if r.SessionID != "" && !uuidRE.MatchString(r.SessionID) {
+		return "session_id must be a UUID"
 	}
 	return ""
 }

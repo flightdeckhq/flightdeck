@@ -16510,9 +16510,9 @@ interceptor can read has no address there and is not gated.
 
 **Entries for a reported name.** Whether the sensor knows a server's address
 depends on how the application connects to it, and an operator who denies a
-name does not see that. So a deny entry for `named://unidentified/<name>`
-applies in the sensor to every MCP session whose server reports that name, also
-to one it knows by a URL or a command. There the sensor decides twice: by the
+name does not see that. So the sensor also holds a server that it knows by a URL
+or a command to the entries for the name it reports,
+`named://unidentified/<name>`. There it decides twice: by the
 address (see Per-server resolution, the mode default included), and by the name,
 whose entries are resolved like those of any address, so when the flavor has one
 the global ones are not consulted. The decision by name counts only when it comes

@@ -32,7 +32,7 @@ Write a server's URL as `https://host/path`, or its command as the agent starts 
 
 **An entry for a reported name** depends on what it says, since the sensor knows most servers by their URL or command and a server chooses the name it reports:
 
-- A **deny** entry applies in the sensor to every server that reports the name, also one with a URL or a command. If that server has an entry of its own too, the stricter of the two decides. A server that reports no name counts as `unnamed`.
+- A **deny** entry applies in the sensor to every server that reports the name, also one with a URL or a command, unless the flavor has an entry of its own for the name. If that server has an entry of its own too, the stricter of the two decides. A server that reports no name counts as `unnamed`.
 - An **allow** entry allows only a server without a URL or a command. For any other, write the entry for its URL or command.
 - A **flavor's** entry for the name comes before a global one, as for a URL. So a flavor's allow entry is its exception to a global deny entry for the same name: for that flavor the server's URL or command alone decides.
 - In allowlist mode a **deny** entry set to warn does not let a server with a URL or a command through either: it needs an allow entry, or one set to warn, for its URL or command.

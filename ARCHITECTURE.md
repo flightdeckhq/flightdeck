@@ -8025,9 +8025,9 @@ and version, name, start, end and status code) and these attributes:
   `gcp.vertex.agent.event_id` (kept for tracing a call back to ADK);
 - for an ADK log record, `has_messages`: whether it carried messages,
   which is not itself content;
-- for a failed tool or agent span, `provider_error`: whether the span says
-  by itself that its error can be a provider's answer (Capture, below),
-  which is not itself content.
+- for a failed tool or agent span whose resource declares capture,
+  `provider_error` when the span says by itself that its error can be a
+  provider's refusal (Capture, below), which is not itself content.
 
 Stack traces and attributes not on that list are never kept. A GenAI
 span without a 16-byte trace id and an 8-byte span id, or an ADK log
@@ -8036,8 +8036,8 @@ included), cannot be placed in a trace and is counted as
 rejected (`a GenAI record needs a 16-byte trace id and an 8-byte span
 id`), so a malformed record never fails the staging write. Message text, tool definitions, arguments and results,
 and error text are staged, in `otlp_span_content`, only under the
-capture rules below, without a hosted tool's credentials and without a
-text that can be a provider's answer to a model request (Capture, below),
+capture rules below, without a hosted tool's credentials and without what
+is recognised as a provider's refusal (Capture, below),
 and are deleted once the trace is assembled. A
 resent span is ignored, and leaves the trace's timers as they were. A
 trace holds at most 10,000 staged records; records past that are
@@ -8196,7 +8196,7 @@ block when the span failed: `error_class` from `error.type`, else the
 exception type (cut to 256 bytes at a UTF-8 boundary, as on a failed
 tool or model call), and `message`, the span's error text cut as a
 failed tool's is, only with capture on, and `<redacted>` where that text
-can be a provider's answer (Capture, below); a span that names no class and
+can be a provider's refusal (Capture, below); a span that names no class and
 has no message to give ends in error with no block. Its
 `session_start` carries `sensor_version` (the framework's version),
 `capture_prompts` (the trace's posture, below) and a `context` of
@@ -8290,7 +8290,7 @@ carries the error block `{error_type: other, error_class, message}`,
 256 bytes at a UTF-8 boundary (left out when the span names neither); its
 message is the status message, else the exception message, cut to 200
 characters, with capture on (left out when the span has neither, and
-`<redacted>` where it can be a provider's answer: Capture, below), and
+`<redacted>` where it can be a provider's refusal: Capture, below), and
 `<redacted>` with capture off.
 
 **Identity.** `client_type` is `otlp` and `framework` is the framework
@@ -8353,51 +8353,88 @@ content switch off) count as no content. Content is cut to fit the 768
 KiB event body limit when it is staged, so a staged record is never
 larger than the event it becomes.
 
-Two things are kept out of what a record is read for, before anything is
-staged. The credentials a call's tool definitions, or tools a message
-lists, give hosted tools are replaced as the sensor replaces them (Content
-Capture, Credentials for hosted tools). And a provider's answer to a model
-request that it refused is not stored. It can quote the request, with
-those credentials: the four frameworks write it, as the text of the
-exception, on the failed model call's span, on every tool and agent span
-that ended with it, in a failed tool's result, and in the messages of the
-next model call, which answer the tool's call. The receiver gets the text
-and never the request, so it cannot know which part is a credential. The
-text of a failed tool or agent span is therefore `<redacted>` when it can
-be such an answer:
+Two things are kept out of what a record is read for. The credentials a
+call's tool definitions, or tools a message lists, give hosted tools are
+replaced as the record is read, as the sensor replaces them (Content
+Capture, Credentials for hosted tools). And what the receiver recognises
+as a provider's refusal of a model request is replaced by `<redacted>`.
+
+Such a text can quote the request, with those credentials, and it travels.
+Every framework writes it, as the text of the exception, on the failed
+model call's span and on the agent and tool spans that ended with it.
+Strands also writes it into the failed tool's result. In any framework, a
+tool that catches its sub-agent's failure can return it. And a tool's
+result is repeated in the messages of the next model call and of every
+later turn of the conversation, each of which is a trace of its own. The
+receiver gets the text and never the request, so it cannot know which part
+of it is a credential, and replaces the text whole. It recognises one in
+two ways.
+
+*In a tool's result, by an SDK's sentence.* As a record is read, before
+anything of it is staged, and whatever the status of its span and whichever
+its trace: the result of a tool span, the answer to a tool call in any
+message, and what an agent says at its end (its output messages and
+`final_result`, which become a sub-agent's `outgoing_message`) are
+replaced when a text in them holds one of the sentences the SDKs write an
+answer in: `Error code: 400` (OpenAI, Anthropic, Groq), `400
+INVALID_ARGUMENT.` (google-genai), `litellm.BadRequestError:`, `API error
+occurred: Status 400` (Mistral), `status_code: 400` (Pydantic AI), or
+`Error: APIError -` with a class of the list below (Strands' wording of a
+tool's exception). The other answers of the same message stay. A good
+result that holds such a sentence is replaced too. Messages that hold one
+and that an exporter's length limit cut are replaced whole, since it is not
+known where an answer in them ends.
+
+*In the error of a failed tool or agent span*, when it can be a refusal:
 
 - a failed model call (`chat` or `generate_content`, of any scope) lies
   below the span in the trace, at any depth; or
 - the span says so itself, as it does for a tool that calls a provider
-  with code of its own. Its class (`error.type` or the first exception's
-  type) has the name the provider SDKs give such an error
-  (`BadRequestError`, `APIError`, `ClientError` and the like, in any
-  module) or is an HTTP error status; or its text holds the sentence the
-  SDKs begin an answer with (`Error code: 400`, `400 INVALID_ARGUMENT.`,
-  `status_code: 400`); or
+  with code of its own. Its class (`error.type`, or an exception's type)
+  is of a provider SDK's module (`anthropic`, `google.api_core`,
+  `google.genai`, `groq`, `litellm`, `mistralai`, `openai`), has a name
+  those SDKs give such an error in any module (`BadRequestError`,
+  `APIError`, `ClientError` and the like) or is an HTTP error status; or
+  its text holds one of the sentences above; or
 - the span names no class, so that nobody can tell whose text it is.
   Only a sentence the OpenAI Agents SDK words itself is kept then (`Max
   turns exceeded: {...}`, or one that says the SDK held the details back).
 
-With the text go the failed tool's result, what a sub-agent run through it
-answers its parent with, and in every later call's messages the answer to
-that tool call, found by the call's id, or by the tool's name where the
-span gives none (OpenAI Agents, Google ADK). `error_class` stays, and so
-do the call itself and the rest of the conversation. Every other failure
-keeps its text: a tool's own `ValueError`, Python's `TimeoutError` or
-`PermissionError`, an agent that gave up. A model that repeats the text in
-its own words is not looked for.
+With that error go the failed tool's result, what a sub-agent run through
+it answers its parent with, and, in the messages of the same trace, the
+answer to that tool call. It is found by the call's id; where the span
+gives none (OpenAI Agents, and Google ADK's `<not specified>`), by the
+tool's name, and then the answers to that tool's other calls in the trace
+go too.
+
+`error_class` stays, and so do the call itself, the other answers and what
+people and models say. Every other failure keeps its text: a tool's own
+`ValueError`, Python's `TimeoutError` or `PermissionError`, an agent that
+gave up.
+
+What is not recognised is stored as it was sent:
+
+- a refusal without one of those sentences, in the result of a tool that
+  caught it, or in a later turn: that of a stream that broke off, whose
+  error is the provider's message alone, or `google.api_core`'s, which
+  writes `400` and the message;
+- a refusal that a model repeats, in its own words or word for word, or
+  that a person pastes into a prompt;
+- the error of a class nobody can recognise that wraps the provider's words
+  without such a sentence, on a span with no failed model call below it;
+- one on a span above a failed model call whose span arrives only after the
+  trace was assembled, when the span above gives no sign of its own.
 
 Which model calls failed is known from the trace, not from the request
-that brings a span, so the store decides while it holds the trace's lock:
-with the records of a request it looks at every span staged before, when
-one of them failed, and only then writes content. A span ends, and is
-exported, after those below it, so the failed call is there by then.
-Should it arrive later all the same (from another process), the text of
-the spans above it is replaced in staging when it does, and the assembler
-applies the rule to the whole trace again, answers in messages included,
-so no event is made of such a text. Only a call that arrives after its
-trace was assembled comes too late.
+that brings a span, so for the errors of failed spans the store decides
+while it holds the trace's lock: with the records of a request it looks at
+every span staged before, when one of them failed, and only then writes
+content. A span ends, and is exported, after those below it, so the failed
+call is there by then. Should it arrive in a later request all the same
+(from another process), the text of the spans above it waits in staging
+until it does and is replaced then; the assembler applies the rule to the
+whole trace again, answers in messages included, so that no event is made
+of such a text.
 
 Captured content is the one content Flightdeck writes outside
 `event_content`, and only transiently: it waits in
@@ -15737,7 +15774,7 @@ for that. They open something outside the conversation, and the content is
 read by everyone who may read prompts. So the sensor replaces each of them
 before the content is put on an event, and the OTLP receiver in what a
 framework exports, before anything is staged. Apart from the cuts that fit
-an event into its size limit, and the refusals the receiver leaves out
+an event into its size limit, and the refusals the receiver replaces
 (below), this is the one way in which stored content differs from what the
 provider received.
 
@@ -15789,10 +15826,12 @@ environment's `env` values, which the API defines as plain text beside such
 an id for the secret ones, the addresses of its `sources`, and the `uris` of
 its `webhook_config`.
 
-A field counts only in its place in one of these tools, and an MCP server
-is known by its `type` or by standing in `mcpServers`, never by the names of
-its fields. So a function whose parameters include `headers`, `url` or
-`api_key` is stored as it is. The tools are looked for wherever a
+A field counts only in its place in one of these tools. An MCP server is
+known by its `type`, by standing in `mcpServers`, or by having no `type`, in
+which case the fields of its own that are named so are replaced; an entry
+of another `type` keeps them. So a function whose parameters include
+`headers`, `url` or `api_key` is stored as it is. Tools that an entry lists
+itself, as in `{"tools": [...]}`, are looked into like the others. The tools are looked for wherever a
 conversation lists them: the request's `tools`; the items of its `input`
 that add some (OpenAI's `additional_tools` and `tool_search_output`,
 Gemini's `system_input`); and the same places of the response. OpenAI
@@ -15811,7 +15850,8 @@ The receiver does the same in `ingestion/internal/genai/tool_credentials.go`,
 to `gen_ai.tool.definitions` (as JSON in a text, as array and map values, or
 as a list of JSON texts) and to the tools a message or a part of one lists.
 A definition that cannot be read, such as JSON an exporter's length limit
-cut, is stored as `<redacted>`; the bare name of a tool stays. Both
+cut, is stored as `<redacted>`; the bare name of a tool stays, and so does a
+name in a list an entry or a message holds. Both
 implementations pass the cases of `contracts/tool_credentials_vectors.json`,
 so a call looks the same whichever way it arrived; a change to the rule
 starts there. None of the four mapped instrumentations exports a hosted
@@ -15860,8 +15900,8 @@ the event has the class name alone, and the call is reported without content.
 The exception the caller gets is the provider's.
 
 The OTLP receiver never has the call's arguments to search with, so it
-stores no text that can be a provider's answer (OTLP ingest > GenAI dialect >
-Capture).
+replaces whole what it recognises as a provider's refusal (OTLP ingest >
+GenAI dialect > Capture, which also says what it does not recognise).
 
 This is the rule for errors. In the stored content of a call the tools are
 what JSON holds, and only what is a tool there is looked into, also in a list

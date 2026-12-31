@@ -413,6 +413,27 @@ def test_what_the_caller_takes_back_while_a_stream_is_open(
     assert text.endswith(f"cannot use {REDACTED}" if noted else "Error")
 
 
+def test_a_stream_that_outlasts_more_calls_than_are_remembered(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    """Its own are known when it is over, though the caller has taken them back."""
+    control_plane = sending()
+    body = collections.OrderedDict(mcp_servers=[ANTHROPIC_SERVER])
+    providers.says = f"no {TOKEN}"
+    stream = credentials._openai(providers).responses.create(
+        **credentials._request([]), extra_body=body, stream=True
+    )
+    next(iter(stream))
+    body.clear()
+    for at in range(3 * tool_credentials._SETS_REMEMBERED):
+        _give(authorization=_token(at))
+    list(stream)
+    (event,) = control_plane.events("post_call")
+    credentials._assert_no_secret(json.dumps(event))
+    assert f"no {REDACTED}" in json.dumps(event["content"]["response"])
+
+
 def test_a_call_gives_one_set_wherever_its_credentials_stand(
     providers: Providers,  # noqa: F811
     sending: Callable[..., ControlPlane],

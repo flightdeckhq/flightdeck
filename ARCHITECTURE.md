@@ -7067,6 +7067,10 @@ listener, and logs it.
 Directives are delivered in the HTTP response envelope of the sensor's next
 `POST /v1/events` call. Delivery latency equals the time between LLM calls.
 Idle agents do not receive directives until they make their next LLM call.
+The lookup runs once the event is published, so a directive the worker
+writes for that same event (the stop of a token budget the call used up)
+is already in its response when the worker is done first, and waits for
+the next one otherwise.
 
 `directive.session_id` is the session the directive was addressed to, in
 the spelling the request used. For a directive addressed to a flavor and

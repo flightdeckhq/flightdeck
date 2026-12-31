@@ -2410,3 +2410,19 @@ it, so a SIGTERM the child gets before that is read in the parent as its own.
 Blocking the signal in every thread and waiting for it in one
 (`signal.sigwait`): child processes inherit the block, so a program the
 application starts no longer stops on SIGTERM.
+
+## D354 -- The OTLP receiver replaces hosted tools' credentials, and stores no error text that can repeat a model request
+
+**Date:** 2026-12-31
+**Decision:** extends D348 to what agent frameworks export over OpenTelemetry.
+Before anything is staged, the receiver replaces a hosted tool's credentials in
+tool definitions by the sensor's rule, and writes `<redacted>` for a failed agent
+or tool span's error text that can be a provider's answer; the class stays.
+ARCHITECTURE, OTLP ingest > GenAI dialect > Capture, says which texts those are.
+**Why:** a provider's refusal can quote the request. With one that did, 3 of 5
+runs of the four mapped instrumentations left an invented key, header or password
+in the 200 characters `events.payload` keeps of the agent's error; a failed tool's
+result and the next call's messages held all of it.
+**Rejected alternative:** searching the text for the credentials, as the sensor
+does: the receiver never gets the call's arguments, so it cannot know which part
+is one. Dropping every error text: a tool's own error says what went wrong.

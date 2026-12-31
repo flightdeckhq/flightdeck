@@ -403,7 +403,7 @@ async def test_with_capture_off_no_way_of_connecting_is_remembered(
     (attached,) = control_plane.events("mcp_server_attached")
     assert attached["instructions"] == f"no {REDACTED} and {REDACTED}"
     assert tool_credentials._latest.given == {}
-    assert _held_by(caplog.text) == []
+    assert _held_by(later_content.logged_by_the_sensor(caplog)) == []
 
 
 @pytest.mark.parametrize(

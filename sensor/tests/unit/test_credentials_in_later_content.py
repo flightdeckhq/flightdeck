@@ -476,6 +476,12 @@ def test_with_capture_off_nothing_is_remembered(
     credentials._assert_no_secret(control_plane.text())
 
 
+def logged_by_the_sensor(caplog: pytest.LogCaptureFixture) -> str:
+    """An SDK can log a provider's error itself, whole (openai-agents 0.6)."""
+    records = [r for r in caplog.records if r.name.startswith("flightdeck_sensor")]
+    return " ".join(record.getMessage() for record in records)
+
+
 @every_path
 @pytest.mark.parametrize("answered", [True, False], ids=["answered", "refused"])
 def test_with_capture_off_no_path_remembers_sends_or_logs_any(
@@ -494,7 +500,7 @@ def test_with_capture_off_no_path_remembers_sends_or_logs_any(
         _refusal(providers, call, f"bad: {' and '.join(path.values)}")
     assert control_plane.events("post_call" if answered else "llm_error") != []
     credentials._assert_no_secret(control_plane.text())
-    credentials._assert_no_secret(caplog.text)
+    credentials._assert_no_secret(logged_by_the_sensor(caplog))
     assert tool_credentials._latest.given == {}
 
 

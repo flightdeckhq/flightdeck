@@ -18,21 +18,23 @@ the credentials was stored. Upgrade the Claude Code plugin if you block MCP
 servers with a policy: an outage could switch the policy off in a running
 session. Compared with v0.12.1 the database schema is unchanged and no event
 field, endpoint or setting is added or removed, but `<redacted>` is stored
-in place of such a credential and, for OpenTelemetry runs, of a provider's
-error; the result of a custom directive whose handler raised an exception
-names the exception's class only; and the query API answers 400 for an id
-that is not a UUID in the form with hyphens.
+in place of such a credential in the request that gives it and, for
+OpenTelemetry runs, of a provider's error that the server recognises; the
+result of a custom directive whose handler raised an exception names the
+exception's class only; and the query API answers 400 for an id that is not
+a UUID in the form with hyphens.
 
 **Upgrade notes**
 
 - **Replace the credentials that stored calls may hold.** With prompt
   capture on, what your agents gave to tools their provider runs, such as a
   hosted MCP server's token or a search API's key, was stored with the
-  calls, and the database and its backups keep it. Updating stops that, the
-  sensor for the calls it reports and the server for runs that arrive over
-  OpenTelemetry, but clears nothing. Under Security is what was stored and
-  since which release, with statements that clear the old rows of
-  OpenTelemetry runs.
+  calls, and the database and its backups keep it. Update first, then
+  replace them: updating stops that, the sensor for the calls it reports and
+  the server for runs that arrive over OpenTelemetry, except in the cases
+  that Security names as still stored, and it clears nothing. Under Security
+  is what was stored and since which release, with statements that clear the
+  old rows of OpenTelemetry runs.
 - **Update each part you use.** The sensor's fixes come with `pip install -U
   flightdeck-sensor`, and the plugin's with `claude plugin update
   flightdeck@flightdeck-plugins` and a restart of Claude Code (marketplace
@@ -51,23 +53,27 @@ that is not a UUID in the form with hyphens.
 ### Security
 
 - **The credentials a request gives to the tools its provider runs are no
-  longer stored.** With `capture_prompts` on, the sensor stored a request's
-  tools as sent, and with them the credentials some tools need to reach
-  something: an MCP server's token, header values and the password or key in
-  its URL, an OpenAI container's `domain_secrets`, and the API keys and
-  tokens of Gemini's Exa and Parallel search, Google Maps and external
-  retrieval tools. Everyone who may read prompts could read them. This held
-  in every release up to v0.12.1 (at least since v0.5.0) for OpenAI's `mcp`
-  tool and containers, also through litellm and the OpenAI Agents SDK, and
-  for the MCP servers and Google Maps keys given to Anthropic and Gemini
-  through litellm; and from v0.12.0 on for Gemini's own SDK. Now each is
-  stored as `<redacted>`, and the URL such a tool connects to without its
-  user-info, query and fragment; the provider still gets them as you wrote
-  them. An error that quotes the request is stored without them too; where
-  the sensor cannot look into the arguments, for example when Anthropic's
-  `mcp_servers` is a generator, only the error's class is stored. A key that
-  is part of a URL's path is still stored. Calls already stored keep the
-  values: if your requests held such credentials, replace them.
+  longer stored with that request.** With `capture_prompts` on, the sensor
+  stored a request's tools as sent, and with them the credentials some tools
+  need to reach something: an MCP server's token, header values and the
+  password or key in its URL, an OpenAI container's `domain_secrets`, and
+  the API keys and tokens of Gemini's Exa and Parallel search, Google Maps
+  and external retrieval tools. Everyone who may read prompts could read
+  them. This held in every release up to v0.12.1 (at least since v0.5.0) for
+  OpenAI's `mcp` tool and containers, also through litellm and the OpenAI
+  Agents SDK, and for the MCP servers and Google Maps keys given to
+  Anthropic and Gemini through litellm; and from v0.12.0 on for Gemini's own
+  SDK. Now each is stored as `<redacted>`, and the URL such a tool connects
+  to without its user-info, query and fragment; the provider still gets them
+  as you wrote them. An error that quotes the request is stored without them
+  too; where the sensor cannot look into the arguments, for example when
+  Anthropic's `mcp_servers` is a generator, only the error's class is
+  stored. A key that is part of a URL's path is still stored. So is a
+  credential that later content repeats, for example when a provider's error
+  quotes it and the text of that error is put into a later call; some
+  versions of the OpenAI Agents SDK do this by themselves for an agent used
+  as a tool. Calls already stored keep the values: if your requests held
+  such credentials, replace them.
 - **Credentials that agent frameworks send over OpenTelemetry are no longer
   stored.** With `flightdeck.capture_prompts=true`, runs of Pydantic AI,
   Strands Agents, the OpenAI Agents SDK and Google ADK were stored as
@@ -296,11 +302,12 @@ that is not a UUID in the form with hyphens.
   `FLIGHTDECK_UNAVAILABLE_POLICY=halt` too, there without the words on
   calls. "Event queue full" is unchanged: one warning for every dropped
   event.
-- **The sensor's README says what `FLIGHTDECK_UNAVAILABLE_POLICY=halt`
-  does.** It keeps an agent from starting: `init()` raises `DirectiveError`
-  when it cannot reach the server. It refuses no model call of an agent that
-  is already running, which the old text, "`halt` when the control plane is
-  down", did not say. The behaviour has not changed.
+- **Documentation only: what `FLIGHTDECK_UNAVAILABLE_POLICY=halt` does.**
+  The setting works as it did. The sensor's README described it as "`halt`
+  when the control plane is down", which can be read as stopping a running
+  agent. It now says that `init()` raises `DirectiveError` when it cannot
+  reach the server, and that no model call of an agent that is already
+  running is refused.
 
 ### Fixed
 

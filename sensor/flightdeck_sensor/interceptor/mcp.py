@@ -59,6 +59,10 @@ up there and to note both on the session. Nothing is written to a stream: mcp
 2.x's take no attribute. What a transport yields is preserved unchanged. For a
 stream no transport of the SDK opened (e.g. a caller constructs ClientSession
 with manually-built streams) ``transport`` is ``None``.
+
+What the application connects with (the URL, the headers, a token) is noted in the
+same places, so that its credentials are taken out of what is captured afterwards
+(:func:`_remember_connection`).
 """
 
 from __future__ import annotations

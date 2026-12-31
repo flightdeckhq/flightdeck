@@ -386,6 +386,24 @@ async def test_every_way_of_connecting(
     assert later["content"]["messages"][1]["content"] == f"no {REDACTED} and {REDACTED}"
 
 
+@pytest.mark.parametrize("way", identity.BY_URL)
+async def test_with_capture_off_no_way_of_connecting_is_remembered(
+    way: identity.Way,
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    control_plane = sending(capture=False)
+    caplog.set_level(logging.DEBUG, logger="flightdeck_sensor")
+    async with way.connect(_address(way, quoting), quoting) as session:
+        await session.call_tool("ask", {"q": "x"})
+    (call,) = control_plane.events("mcp_tool_call")
+    assert _held_by(json.dumps(call)) == []
+    assert "content" not in call
+    assert tool_credentials._latest.given == {}
+    assert _held_by(caplog.text) == []
+
+
 @pytest.mark.parametrize(
     "way", [each for each in identity.MADE_BEFORE if "stdio" not in str(each.id)]
 )
@@ -415,6 +433,21 @@ async def test_an_sse_transport_made_before_the_sensor_and_entered_directly(
     mcp_interceptor.patch_mcp_classes(quiet=True)
     control_plane = sending()
     async with connecting as session:
+        await session.call_tool("ask", {"q": "x"})
+    (call,) = control_plane.events("mcp_tool_call")
+    assert _held_by(json.dumps(call["content"])) == [PASSWORD, KEY]
+
+
+async def test_a_session_opened_before_the_sensor_patched(
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    """The other limit that ARCHITECTURE.md names."""
+    mcp_interceptor.unpatch_mcp_classes(quiet=True)
+    url = f"http://127.0.0.1:{quoting.port}/mcp?api_key={KEY}"
+    async with identity.http(url, quoting) as session:
+        mcp_interceptor.patch_mcp_classes(quiet=True)
+        control_plane = sending()
         await session.call_tool("ask", {"q": "x"})
     (call,) = control_plane.events("mcp_tool_call")
     assert _held_by(json.dumps(call["content"])) == [PASSWORD, KEY]

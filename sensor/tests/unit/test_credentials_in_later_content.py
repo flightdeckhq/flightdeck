@@ -442,6 +442,28 @@ def test_with_capture_off_nothing_is_remembered(
     credentials._assert_no_secret(control_plane.text())
 
 
+@every_path
+@pytest.mark.parametrize("answered", [True, False], ids=["answered", "refused"])
+def test_with_capture_off_no_path_remembers_sends_or_logs_any(
+    path: Path,
+    answered: bool,
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    control_plane = sending(capture=False)
+    caplog.set_level(logging.DEBUG, logger="flightdeck_sensor")
+    if answered:
+        path.call(providers, [copy.deepcopy(path.tool)])
+    else:
+        call = lambda: path.call(providers, [copy.deepcopy(path.tool)])  # noqa: E731
+        _refusal(providers, call, f"bad: {' and '.join(path.values)}")
+    assert control_plane.events("post_call" if answered else "llm_error") != []
+    credentials._assert_no_secret(control_plane.text())
+    credentials._assert_no_secret(caplog.text)
+    assert tool_credentials._latest.given == {}
+
+
 def _helper_of_anthropic(providers: Providers) -> Any:  # noqa: F811
     import anthropic
 

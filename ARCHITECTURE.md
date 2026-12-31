@@ -1251,8 +1251,9 @@ other thread runs before it returns, and on a free-threaded build it
 holds the container's own lock, which every write takes.
 
 The stored content is the JSON the provider received, with one exception,
-the credentials a request gives its hosted tools (see Content Capture,
-Credentials for hosted tools), and never an object's string form: a
+the credentials the application gives hosted tools and MCP servers, also where
+later content repeats them (see Content Capture, Credentials for hosted
+tools), and never an object's string form: a
 pydantic model in an argument the sensor reads (the
 model's reply passed back in a tool-use loop, such as an OpenAI
 `ChatCompletionMessage`, Responses output items or Anthropic content
@@ -15958,8 +15959,8 @@ content capture stores.
   `litellm_proxy` and what follows it, is no URL and stays; another text that
   is none can be a key put there by mistake, and is an address that cannot be
   read.
-- Everything else stays as it was sent, in the provider's own fields and
-  order: the type, label and description, the allowed tools and domains,
+- Everything else stays as it was sent, unless it repeats such a value (see
+  below), in the provider's own fields and order: the type, label and description, the allowed tools and domains,
   the approval setting, a domain secret's name and domain, a search's own
   settings, and every other tool.
 
@@ -16078,9 +16079,9 @@ sensor remembers these credentials as well (`interceptor/mcp.py`):
 - the URL's, given as text or as httpx's own object;
 - the values of the headers given to the transport;
 - of the HTTP client that the application gives the transport, or that a function
-  of its own makes for `sse_client`: its headers, its cookies, the query
-  parameters it adds, and what its `auth` (or the transport's) sends, for httpx's
-  own `Basic` and the token the SDK's OAuth has.
+  of its own makes for `sse_client`: its headers, its cookies (those the server
+  has set too), the query parameters it adds, and what its `auth` (or the
+  transport's) sends, for httpx's own `Basic` and the token the SDK's OAuth has.
 
 They are read as the transport opens, before it connects, and again after each
 request of the session, since an application can renew a token and the sensor's

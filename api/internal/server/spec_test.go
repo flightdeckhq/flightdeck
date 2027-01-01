@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,8 +26,9 @@ type apiSpec struct {
 	Security []map[string][]string `json:"security"`
 	Paths    map[string]map[string]struct {
 		Parameters []struct {
-			Name string `json:"name"`
-			In   string `json:"in"`
+			Name        string `json:"name"`
+			In          string `json:"in"`
+			Description string `json:"description"`
 		} `json:"parameters"`
 		Responses map[string]json.RawMessage `json:"responses"`
 	} `json:"paths"`
@@ -86,6 +91,38 @@ func TestSessionContextFiltersAreInTheSpec(t *testing.T) {
 			t.Errorf("GET /v1/sessions filters on %s, which the spec does not name", key)
 		}
 	}
+}
+
+// The values the session list's originating_call_context filter documents
+// are the ones clients send: the sensor's own list, which holds the
+// plugin's single value.
+func TestOriginatingCallContextValuesAreInTheSpec(t *testing.T) {
+	src, err := os.ReadFile("../../../sensor/flightdeck_sensor/core/types.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := regexp.MustCompile(`(?s)\nOriginatingCallContext = Literal\[(.*?)\]`).FindSubmatch(src)
+	if list == nil {
+		t.Fatal("the sensor no longer declares OriginatingCallContext")
+	}
+	var sent []string
+	for _, m := range regexp.MustCompile(`"(\w+)"`).FindAllSubmatch(list[1], -1) {
+		sent = append(sent, string(m[1]))
+	}
+	for _, p := range loadSpec(t).Paths["/v1/sessions"]["get"].Parameters {
+		if p.Name != "originating_call_context" {
+			continue
+		}
+		_, vocabulary, _ := strings.Cut(p.Description, "Vocabulary: ")
+		documented := strings.Split(strings.TrimSuffix(vocabulary, "."), ", ")
+		slices.Sort(documented)
+		slices.Sort(sent)
+		if !slices.Equal(documented, sent) {
+			t.Errorf("documented %v, sent %v", documented, sent)
+		}
+		return
+	}
+	t.Error("GET /v1/sessions documents no originating_call_context")
 }
 
 // Every answer the stream route gives a request that is not a WebSocket

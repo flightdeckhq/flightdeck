@@ -2566,7 +2566,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter to sessions that emitted at least one event with originating_call_context matching one of the listed values (repeatable/comma; OR within, AND across dimensions). Vocabulary: call_tool, read_resource, list_tools, get_prompt, list_resources, list_prompts.",
+                        "description": "Filter to sessions that emitted at least one event with originating_call_context matching one of the listed values (repeatable/comma; OR within, AND across dimensions). Vocabulary: tool_call, list_tools, read_resource, get_prompt, list_resources, list_prompts, session_boot, other_request.",
                         "name": "originating_call_context",
                         "in": "query"
                     },

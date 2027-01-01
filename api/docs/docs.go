@@ -719,7 +719,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "No live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive",
+                        "description": "No session has the session_id, or no live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive. Nothing is stored.",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2085,7 +2085,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "invalid body, thresholds, or a degrade_to that is not a current, priced model",
+                        "description": "invalid body, scope_value (not a UUID for a session) or thresholds, or a degrade_to that is not a current, priced model",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2144,7 +2144,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "id is not a UUID, or the body, the thresholds or a changed degrade_to is not valid",
+                        "description": "id is not a UUID, or the body, the scope_value (not a UUID for a session), the thresholds or a changed degrade_to is not valid",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2932,9 +2932,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "scope": {
+                    "description": "org, flavor or session.",
                     "type": "string"
                 },
                 "scope_value": {
+                    "description": "The flavor's name, or the session's id (a UUID, also of a session\nthat has not started yet). Empty for org.",
                     "type": "string"
                 },
                 "token_limit": {

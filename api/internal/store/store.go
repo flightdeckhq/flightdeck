@@ -45,6 +45,10 @@ const NotifyDirectiveRegistered = "directive_registered"
 // token policy has the given id; handlers answer 404.
 var ErrPolicyNotFound = errors.New("policy not found")
 
+// ErrSessionNotFound is returned by CreateDirective for a directive
+// addressed to a session that does not exist.
+var ErrSessionNotFound = errors.New("session not found")
+
 // Querier is the interface for fleet data access.
 // Implemented by Store and mocks in tests.
 type Querier interface {
@@ -1021,11 +1025,21 @@ func scanPolicy(row interface{ Scan(dest ...any) error }) (Policy, error) {
 	return p, err
 }
 
+// policyScopeValue is a policy's scope value as it is stored: a session's
+// id in the lower case the sessions have it in, since the workers compare
+// the two as text, and any other value as it is.
+func policyScopeValue(scope, value string) string {
+	if scope == "session" {
+		return uuidArg(value)
+	}
+	return value
+}
+
 // GetEffectivePolicy returns the most specific policy for a given flavor/session.
 // Cascading lookup: session > flavor > org. Returns nil if no policy found.
 func (s *Store) GetEffectivePolicy(ctx context.Context, flavor, sessionID string) (*Policy, error) {
 	for _, pair := range []struct{ scope, value string }{
-		{"session", sessionID},
+		{"session", policyScopeValue("session", sessionID)},
 		{"flavor", flavor},
 		{"org", ""},
 	} {
@@ -1380,7 +1394,7 @@ func (s *Store) UpsertPolicy(ctx context.Context, p Policy) (*Policy, error) {
 		              block_at_pct = EXCLUDED.block_at_pct,
 		              updated_at = `+s.d.Now()+`
 		RETURNING `+policyColumns+`
-	`, p.Scope, p.ScopeValue, p.TokenLimit, p.WarnAtPct, p.DegradeAtPct, p.DegradeTo, p.BlockAtPct))
+	`, p.Scope, policyScopeValue(p.Scope, p.ScopeValue), p.TokenLimit, p.WarnAtPct, p.DegradeAtPct, p.DegradeTo, p.BlockAtPct))
 	if err != nil {
 		return nil, fmt.Errorf("upsert policy: %w", err)
 	}
@@ -1397,7 +1411,7 @@ func (s *Store) UpdatePolicy(ctx context.Context, id string, p Policy) (*Policy,
 		    block_at_pct = $8, updated_at = `+s.d.Now()+`
 		WHERE id = $1
 		RETURNING `+policyColumns+`
-	`, uuidArg(id), p.Scope, p.ScopeValue, p.TokenLimit, p.WarnAtPct, p.DegradeAtPct, p.DegradeTo, p.BlockAtPct))
+	`, uuidArg(id), p.Scope, policyScopeValue(p.Scope, p.ScopeValue), p.TokenLimit, p.WarnAtPct, p.DegradeAtPct, p.DegradeTo, p.BlockAtPct))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("update policy %s: %w", id, ErrPolicyNotFound)
 	}
@@ -1487,9 +1501,22 @@ func (s *Store) liveSessionIDsByFlavor(ctx context.Context, flavor string, subAg
 	return ids, nil
 }
 
-// CreateDirective inserts a new directive and returns the full record.
-// CreateDirectives (directives.go) inserts a set in one transaction.
+// CreateDirective inserts a new directive and returns the full record. One
+// addressed to a session that does not exist is not stored, and the error
+// is ErrSessionNotFound. CreateDirectives (directives.go) inserts a set in
+// one transaction.
 func (s *Store) CreateDirective(ctx context.Context, d Directive) (*Directive, error) {
+	if d.SessionID != nil {
+		var exists bool
+		if err := s.reader().QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM sessions WHERE session_id = $1)`, uuidArg(*d.SessionID),
+		).Scan(&exists); err != nil {
+			return nil, fmt.Errorf("create directive: session lookup: %w", err)
+		}
+		if !exists {
+			return nil, ErrSessionNotFound
+		}
+	}
 	result, err := insertDirective(ctx, s.db, d)
 	if err != nil {
 		return nil, fmt.Errorf("create directive: %w", err)

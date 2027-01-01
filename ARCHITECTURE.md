@@ -10471,7 +10471,8 @@ narrows to the runs of that flavor. By flavor a sub-agent (a session with
 a `parent_session_id`) is left out because it runs in its parent's
 process, so reaching both would run the handler there once per live
 sub-agent; name its `session_id` to address one. A `shutdown_flavor`
-stops sub-agents too. A request that reaches no session answers 404, and
+stops sub-agents too. A request that reaches no session, or whose
+`session_id` no session has, answers 404 and stores nothing, and
 a fingerprint no flavor registered (or not the given one) answers 422.
 
 `has_pending_directive` on `GET /v1/sessions/:id` says that an undelivered
@@ -10621,14 +10622,16 @@ An id that the database stores as a UUID (of a session, an agent, an
 event, a token policy or an access token) is checked before the database
 is asked, in a path, a query parameter or a body alike: one that is not a
 UUID in the 36-character hyphenated form is answered 400 with a message
-that names it, on Postgres and on SQLite. The one exception is the session
-of a token policy, which is stored as text beside the flavors
-(`scope_value`): creating or updating a policy takes any text there, and
-`GET /v1/policy` looks its `session_id` up as text, so one that is not a
-UUID is answered like any other: with the policy stored for that text, else
-the flavor's or the organization's, or a 404. A UUID that names nothing
+that names it, on Postgres and on SQLite. The `scope_value` of a token
+policy for a session is such an id too, though the column is text, which it
+shares with the flavors. It is stored in lower case, as session ids are.
+The one exception is the `session_id` of `GET /v1/policy`, which is looked
+up as text, in lower case: one that is not a UUID is answered with the
+flavor's policy or the organization's, or a 404. A UUID that names nothing
 keeps the answer its endpoint gives, such as 404 for one session asked for
-by its id, or an empty list for an id that filters one.
+by its id or sent a directive, or an empty list for an id that filters one.
+A token policy is accepted for a session that does not exist: a client can
+choose its session id, so the policy can be there before the session is.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -10643,11 +10646,11 @@ by its id, or an empty list for an id that filters one.
 | `GET` | `/v1/events/:id/content` | Event prompt content; 404 when capture was off for the session |
 | `GET` | `/v1/policy` | Sensor preflight: returns the policy applicable to a flavor + session_id |
 | `GET` | `/v1/policies` | List all token policies (org + flavor + session scopes) |
-| `POST` | `/v1/policies` | Create a policy, or replace the one with the same scope and scope value; validates `warn < degrade < block`, and that `degrade_to` is one of the models `GET /v1/pricing/models` lists (always checked, even when re-sending a policy's stored value) |
+| `POST` | `/v1/policies` | Create a policy, or replace the one with the same scope and scope value; validates `warn < degrade < block`, that the `scope_value` of a `session` policy is a UUID, and that `degrade_to` is one of the models `GET /v1/pricing/models` lists (always checked, even when re-sending a policy's stored value) |
 | `PUT` | `/v1/policies/:id` | Update a policy; the same validation as `POST`, except that an unchanged `degrade_to` is not re-checked |
 | `DELETE` | `/v1/policies/:id` | Delete a policy |
 | `GET` | `/v1/pricing/models` | The models a policy may degrade to: `model_pricing` rows priced on the provider's own API (the sensor passes `degrade_to` to the SDK as the model id, so a cloud-platform-only id would fail), with an output price (embedding models have none), that are not an operator alias from `pricing.yaml` or an `ft:<base>` fine-tune price key (a callable fine-tune id adds an org and suffix), and whose `deprecated_on` date (from the catalogue or a `pricing.yaml` override) has not passed; `[{model_id, provider}]` ordered by provider then model id |
-| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); `X-Directive-Count` carries how many rows were created |
+| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); 404, with nothing stored, when it reaches no session or names one that does not exist; `X-Directive-Count` carries how many rows were created |
 | `GET` | `/v1/directives/custom` | List registered custom directives; optional `flavor` filter |
 | `DELETE` | `/v1/directives/custom` | Delete custom directives by name prefix (`name_prefix` query param). Registered only when `ENVIRONMENT=dev`; the route does not exist otherwise |
 | `POST` | `/v1/directives/sync` | Sensor uploads its registered fingerprints; returns unknowns |

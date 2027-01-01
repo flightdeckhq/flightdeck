@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -444,6 +445,33 @@ func TestGetSession_APendingStopMarksOnlyTheSessionsItWillReach(t *testing.T) {
 			t.Fatal(err)
 		}
 		expect("a custom directive", false, false)
+	})
+}
+
+// A directive for a session that does not exist is not stored.
+func TestCreateDirective_NeedsTheSession(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		unknown := randomUUID(t)
+		if d, err := s.CreateDirective(ctx, Directive{SessionID: &unknown, Action: "shutdown"}); !errors.Is(err, ErrSessionNotFound) || d != nil {
+			t.Errorf("an unknown session: %+v, %v; want ErrSessionNotFound", d, err)
+		}
+		var stored int
+		if err := s.db.Reader().QueryRowContext(ctx,
+			`SELECT count(*) FROM directives WHERE session_id = $1`, unknown).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored != 0 {
+			t.Errorf("%d directives stored for a session that does not exist", stored)
+		}
+
+		agent := seedTargetAgent(t, s, "flightdeck_sensor")
+		known := strings.ToUpper(seedTargetRun(t, s, agent, testNow(),
+			targetRun{clientType: "flightdeck_sensor", state: "closed", flavor: uniqueTargetFlavor(t), context: "{}"}))
+		d, err := s.CreateDirective(ctx, Directive{SessionID: &known, Action: "shutdown"})
+		if err != nil || d == nil || *d.SessionID != strings.ToLower(known) {
+			t.Errorf("a known session, in upper case: %+v, %v", d, err)
+		}
 	})
 }
 

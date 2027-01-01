@@ -105,6 +105,8 @@ type mockStore struct {
 	agentRuns            map[string][]mockAgentRun
 	lastAgentTargetQuery *store.AgentDirectiveTargetQuery
 	createDirectivesErr  error
+	// createDirectiveErr fails CreateDirective.
+	createDirectiveErr error
 }
 
 // mockAgentRun is one live run of an agent in the mock store.
@@ -420,6 +422,9 @@ func (m *mockStore) RenameAccessToken(_ context.Context, id, newName string) (*s
 }
 
 func (m *mockStore) CreateDirective(_ context.Context, d store.Directive) (*store.Directive, error) {
+	if m.createDirectiveErr != nil {
+		return nil, m.createDirectiveErr
+	}
 	d.ID = "dir-new-id"
 	d.IssuedBy = "dashboard"
 	d.IssuedAt = time.Now()
@@ -1548,6 +1553,37 @@ func policyRequest(t *testing.T, h http.HandlerFunc, method, id, body string) *h
 
 var degradeTargetsFixture = []store.PricedModel{{ModelID: "claude-haiku-4-5", Provider: "anthropic"}}
 
+// The scope value of a session policy is a session id, on create and on
+// update. Whether the session exists is not asked. A flavor's is any text.
+func TestPolicyHandlers_ASessionPolicyNeedsASessionID(t *testing.T) {
+	s := &mockStore{policies: []store.Policy{{ID: testPolicyID, Scope: "flavor", ScopeValue: "x"}}}
+	create, update := handlers.PolicyCreateHandler(store.WrapStore(s)), handlers.PolicyUpdateHandler(store.WrapStore(s))
+	for _, tc := range []struct {
+		scope, value string
+		ok           bool
+	}{
+		{"session", "not-a-session", false},
+		{"session", "00000000000000000000000000000001", false},
+		{"session", " 00000000-0000-0000-0000-000000000001", false},
+		{"session", "00000000-0000-0000-0000-000000000001", true},
+		{"session", "ABCDEF00-0000-0000-0000-000000000001", true},
+		{"flavor", "not-a-session", true},
+	} {
+		body := fmt.Sprintf(`{"scope":%q,"scope_value":%q,"token_limit":100}`, tc.scope, tc.value)
+		for method, w := range map[string]*httptest.ResponseRecorder{
+			"POST": policyRequest(t, create, "POST", "", body),
+			"PUT":  policyRequest(t, update, "PUT", testPolicyID, body),
+		} {
+			if tc.ok && w.Code >= 400 {
+				t.Errorf("%s %s: %d %s, want it accepted", method, body, w.Code, w.Body)
+			}
+			if !tc.ok && (w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "must be a session id")) {
+				t.Errorf("%s %s: %d %s, want a 400 that says so", method, body, w.Code, w.Body)
+			}
+		}
+	}
+}
+
 func TestPolicyCreateHandler_DegradeToMustBeAPricedModel(t *testing.T) {
 	s := &mockStore{degradeTargets: degradeTargetsFixture}
 	h := handlers.PolicyCreateHandler(store.WrapStore(s))
@@ -1881,6 +1917,22 @@ func TestCreateDirectiveShutdown(t *testing.T) {
 	}
 	if resp["action"] != "shutdown" {
 		t.Errorf("expected action=shutdown, got %v", resp["action"])
+	}
+}
+
+// A directive for a session that does not exist is a 404, not a 500.
+func TestCreateDirectiveUnknownSession(t *testing.T) {
+	s := &mockStore{createDirectiveErr: store.ErrSessionNotFound, customDirectives: []store.CustomDirective{{Fingerprint: "fp", Flavor: "f"}}}
+	handler := handlers.CreateDirectiveHandler(store.WrapStore(s))
+	for _, body := range []string{
+		`{"action":"shutdown","session_id":"00000000-0000-0000-0000-000000000001"}`,
+		`{"action":"custom","session_id":"00000000-0000-0000-0000-000000000001","directive_name":"d","fingerprint":"fp"}`,
+	} {
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest("POST", "/v1/directives", bytes.NewBufferString(body)))
+		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "session not found") {
+			t.Errorf("%s: %d %s, want 404 session not found", body, w.Code, w.Body)
+		}
 	}
 }
 

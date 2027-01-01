@@ -301,10 +301,10 @@ func (pe *PolicyEvaluator) Evaluate(ctx context.Context, sessionID string) error
 // writeStopSQL stores a stop for the session $1 unless one is pending for
 // it, whoever issued that one. A delivered stop does not count: the
 // session went on calling, so it is told again. Nor does one issued at or
-// before $2, which has expired and will never be delivered. The writing statement
-// makes the check itself; two worker replicas running it for one session
-// at the same moment can still both write, which costs that session one
-// stop more.
+// before $2, which has expired and will never be delivered. The writing
+// statement makes the check itself; two worker replicas running it for one
+// session at the same moment can still both write, which costs that
+// session one stop more.
 const writeStopSQL = `
 	INSERT INTO directives (session_id, flavor, action, reason, issued_by)
 	SELECT s.session_id, s.flavor, 'shutdown', 'token_budget_exceeded', 'policy_evaluator'

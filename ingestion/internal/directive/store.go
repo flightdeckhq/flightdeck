@@ -55,19 +55,19 @@ func NewStore(db *storage.DB) *Store {
 	return s
 }
 
-// queryTakePending marks the oldest undelivered directive addressed to
-// one of n sessions ($3 onwards), or to the first one's flavor with no
+// queryTakePending marks the oldest undelivered directive addressed to one
+// of n sessions ($3 onwards), or to the first one's flavor with no
 // session, delivered and returns it with the session it is addressed to
 // (empty for a flavor's). One issued at or before $2 has expired and is
-// not taken. It is one statement whatever n is: on SQLite every
-// UPDATE takes the write lock, so one lookup per session would multiply
-// that on the hot path. The ids are read as text on both backends (CAST
-// is a no-op on SQLite, where the columns are text) and the session ids
-// are bound as text, which Postgres compares against its uuid column. Two
-// lookups that share a session cannot both take one row: the outer WHERE
-// repeats delivered_at IS NULL, so on Postgres (READ COMMITTED) the
-// lookup that waited on the row lock re-checks the updated row and
-// updates nothing, and on SQLite the one writer runs them in turn.
+// not taken. It is one statement whatever n is: on SQLite every UPDATE
+// takes the write lock, so one lookup per session would multiply that on
+// the hot path. The ids are read as text on both backends (CAST is a no-op
+// on SQLite, where the columns are text) and the session ids are bound as
+// text, which Postgres compares against its uuid column. Two lookups that
+// share a session cannot both take one row: the outer WHERE repeats
+// delivered_at IS NULL, so on Postgres (READ COMMITTED) the lookup that
+// waited on the row lock re-checks the updated row and updates nothing,
+// and on SQLite the one writer runs them in turn.
 //
 // Directives issued at the same instant are delivered in the order they
 // were issued: issued_at resolves one millisecond on SQLite, where two
@@ -111,9 +111,9 @@ func orderColumns(d storage.Dialect) string {
 const notExpired = ` AND issued_at > $2`
 
 // pendingFor selects the undelivered directives addressed to one of
-// sessions (a list of parameters), or to the flavor of the session $3
-// with no session, that have not expired. The two are branches of a UNION ALL, not terms of an
-// OR, for which SQLite reads every undelivered directive.
+// sessions (a list of parameters), or to the flavor of the session $3 with
+// no session, that have not expired. The two are branches of a UNION ALL,
+// not terms of an OR, for which SQLite reads every undelivered directive.
 //
 // Both branches search the index on session_id. The CAST keeps SQLite
 // from the one on flavor, which it prefers while it has no statistics on

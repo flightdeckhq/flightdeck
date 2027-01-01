@@ -959,8 +959,9 @@ async def test_a_blocked_name_with_a_url_that_cannot_be_read(
 
 
 @asynccontextmanager
-async def _in_this_process(calls: list[str]) -> AsyncIterator[Any]:
-    """A session with a server of the SDK's in the agent's own process."""
+async def _in_this_process(calls: list[str], **options: Any) -> AsyncIterator[Any]:
+    """A session with a server of the SDK's in the agent's own process, made with
+    ``options``."""
 
     def ask() -> str:
         calls.append("ask")
@@ -969,7 +970,7 @@ async def _in_this_process(calls: list[str]) -> AsyncIterator[Any]:
     if Client is not None:
         from mcp.server import MCPServer
 
-        running: Any = MCPServer("docs")
+        running: Any = MCPServer("docs", **options)
         running.tool()(ask)
         async with Client(running) as client:
             yield client.session
@@ -977,7 +978,7 @@ async def _in_this_process(calls: list[str]) -> AsyncIterator[Any]:
         from mcp.server.fastmcp import FastMCP
         from mcp.shared.memory import create_connected_server_and_client_session
 
-        running = FastMCP("docs")
+        running = FastMCP("docs", **options)
         running.tool()(ask)
         async with create_connected_server_and_client_session(running) as session:
             yield session

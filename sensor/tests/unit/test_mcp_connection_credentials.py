@@ -526,6 +526,66 @@ async def test_a_session_whose_transport_cannot_be_told(
     assert bool(tool_credentials._latest.given) is capture
 
 
+class Naming(Quoting):
+    """Quotes the key it is connected with, which begins with what another server is
+    given in a header: ``acme1``."""
+
+    key = "acme1-9f8e7d6c5b4a"
+    resource = f"https://docs.example.com/{key}/a"
+
+    def _take(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        said = super()._take(message)
+        if message["method"] == "initialize" and said is not None:
+            said["result"]["instructions"] = f"use {self.key}"
+        return said
+
+
+@pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
+async def test_a_value_of_one_server_that_another_servers_key_begins_with(
+    capture: bool,
+    quoting: Quoting,
+    tmp_path: Path,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    """The sensor cannot tell which of the two open servers the session talks to. The
+    shorter value is not taken out first, which would leave the rest of the key."""
+    naming = Naming(tmp_path)
+    control_plane = sending(capture=capture)
+    hidden = identity._hidden
+    async with (
+        sdks_httpx.AsyncClient(headers={"X-Team": "acme1"}) as one,
+        sdks_httpx.AsyncClient(headers={"X-Api-Key": Naming.key}) as other,
+        identity.streamable_http_client(f"http://127.0.0.1:{quoting.port}/mcp", http_client=one),
+        identity.streamable_http_client(
+            f"http://127.0.0.1:{naming.port}/mcp", http_client=other
+        ) as streams,
+        identity.ClientSession(hidden(streams[0]), hidden(streams[1])) as session,
+    ):
+        await session.initialize()
+        await session.list_resources()
+    naming.close()
+    (attached,) = control_plane.events("mcp_server_attached")
+    assert attached["instructions"] == f"use {REDACTED}"
+    (names,) = control_plane.events("mcp_resource_list")
+    assert names["item_names"][0] == f"https://docs.example.com/{REDACTED}/a"
+
+
+async def test_a_server_in_this_process_is_given_nothing_of_another_ones(
+    quoting: Quoting,
+    sending: Callable[..., ControlPlane],  # noqa: F811
+) -> None:
+    """A word that an open server was given in a header is ordinary text there."""
+    control_plane = sending(capture=False)
+    async with (
+        sdks_httpx.AsyncClient(headers={"X-Env": "production"}) as client,
+        identity.streamable_http_client(f"http://127.0.0.1:{quoting.port}/mcp", http_client=client),
+        identity._in_this_process([], instructions="The production guide."),
+    ):
+        assert mcp_interceptor._open_connections != {}
+    (attached,) = control_plane.events("mcp_server_attached")
+    assert attached["instructions"] == "The production guide."
+
+
 async def test_the_sdks_transport_class_behind_streams_of_the_application(
     quoting: Quoting,
     sending: Callable[..., ControlPlane],  # noqa: F811

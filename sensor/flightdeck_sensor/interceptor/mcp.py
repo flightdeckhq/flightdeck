@@ -386,9 +386,11 @@ def _said_by_its_server(client_session: Any, said: Any) -> Any:
     if said is None:
         return said
     try:
+        # All of them at once: what one server was given can be a part of another's key.
+        given: dict[str, str] = {}
         for connection in _connections_of(client_session):
-            said = taken_out(_credentials_of(connection, remembered=False), said)
-        return said
+            given |= _credentials_of(connection, remembered=False).known()
+        return taken_out(Credentials(given), said) if given else said
     except Exception as exc:
         log_fault(
             _log,
@@ -1914,6 +1916,9 @@ def _identify(client_session: Any, streams: tuple[Any, ...], in_process: bool) -
                 setattr(client_session, _INSTANCE_SERVER_URL_ATTR, opened.address)
             # None too, for a server that is started by a command.
             setattr(client_session, _INSTANCE_CONNECTION_ATTR, opened.connection)
+        elif in_process or opened is not None:
+            # A server in this process, which nothing is connected to with.
+            setattr(client_session, _INSTANCE_CONNECTION_ATTR, None)
     except Exception as exc:
         if opened is None or not opened.address:
             raise

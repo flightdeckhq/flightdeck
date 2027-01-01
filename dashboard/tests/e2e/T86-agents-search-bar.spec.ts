@@ -55,6 +55,8 @@ test.describe("T86 — /agents search bar narrows the roster", () => {
     // (because fixture names are distinct) at most a handful of
     // siblings, so the count never grows.
     await search.fill(name);
+    // Until the API has answered the search, the whole list stays.
+    await expect(page.getByTestId("agents-count")).toHaveText(/^\d+ of \d+ agents$/);
     await expect
       .poll(async () => rows.count(), { timeout: 10_000 })
       .toBeLessThanOrEqual(before);

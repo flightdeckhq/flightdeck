@@ -31,6 +31,9 @@ async function expectChipNarrows(
   { search, matching, others }: { search: string; matching: string; others: string[] },
 ): Promise<void> {
   await page.getByTestId("agents-search-input").fill(search);
+  // Until the API has answered the search, the whole list stays, and may
+  // hold these agents too: the count would be that of other rows.
+  await expect(page.getByTestId("agents-count")).toHaveText(/^\d+ of \d+ agents$/);
   for (const name of [matching, ...others]) {
     await expect(agentRow(page, name)).toBeVisible();
   }

@@ -13,7 +13,7 @@ client the sensor never saw, with no session and the SDKs unpatched, then
 on a sensored one, with a session active and the SDK patched, or wrapped
 by ``flightdeck_sensor.wrap()``. The expectations come from the
 unsensored SDK in the same environment, so they hold for the release each
-lane installs (anthropic 0.86 builds a ``stream()`` request when
+lane installs (anthropic 0.87 builds a ``stream()`` request when
 ``stream()`` is called, anthropic 2.x when the manager is entered).
 """
 

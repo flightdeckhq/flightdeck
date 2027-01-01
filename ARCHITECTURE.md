@@ -1206,16 +1206,16 @@ which then raises the same exception. So the SDK raises it where it reads
 that argument, as without the sensor, whichever release is installed:
 the call itself, the await of an async call, or the entering of a stream
 manager (`messages.stream()`, `chat.completions.stream()`,
-`with_streaming_response`): anthropic 0.86 raises it when `stream()` is
+`with_streaming_response`): anthropic 0.87 raises it when `stream()` is
 called, 2.x when the manager is entered. The call is reported as any call
 the SDK rejects before sending: an `llm_error` after its `pre_call`
-(raised by anthropic 0.86's `stream()`, which makes no request, it has
+(raised by anthropic 0.87's `stream()`, which makes no request, it has
 no policy check, so the caller gets the SDK's exception). An
 SDK that never reads that argument sends the call, which is metered as
 any other. The sensor reads an Anthropic
 `messages.stream()` call's iterators when `stream()` is called, so that
 the estimate is made before the manager is returned.
-anthropic 0.86 reads them there too, but anthropic 2.x reads them only
+anthropic 0.87 reads them there too, but anthropic 2.x reads them only
 when the manager is entered, so on 2.x a lazy generator's own side
 effects run earlier than without the sensor. With no session active the
 arguments are not read, except a stream helper's on a patched class or
@@ -1290,7 +1290,7 @@ made (an async one when awaited), when `create(stream=True)` or a raw
 view is called (awaited), and when a streaming view
 (`with_streaming_response`) is entered. An Anthropic `messages.stream()`
 call reaches the SDK's own `stream()` when the caller makes it, and the
-SDK builds the request then (anthropic 0.86) or when the manager is
+SDK builds the request then (anthropic 0.87) or when the manager is
 entered (2.x). So the arguments are copied at both moments, the second
 time as the SDK holds them then, with each pydantic model in them read
 again. When the two copies differ (the caller changed its arguments in
@@ -1401,10 +1401,10 @@ different levels:
   first touched after `patch` is intercepted too, while a view first
   touched before `patch` keeps the unpatched method and is not metered
   (a strict `xfail` test pins it). The patch imports the SDK's private module
-  layout; the floor is `anthropic>=0.86`, the lowest release carrying
-  it, and CI's `SDK floors` lane runs the unit suite against 0.86.0. An
-  installed SDK below the
-  floor is reported once, when the sensor first patches it, with a
+  layout; the floor is `anthropic>=0.87` (0.86 carries that layout too,
+  but has published advisories that 0.87.0 fixes), and CI's `SDK floors`
+  lane runs the unit suite against 0.87.0. An installed SDK without the
+  layout is reported once, when the sensor first patches it, with a
   warning rather than silently left unmetered. The raw view returns a response whose body is
   already read, and is metered like a plain call, from the message its
   `parse()` returns (see the response side of the stored content under
@@ -1709,7 +1709,7 @@ package-level `litellm.responses` / `aresponses` -- both patched
 wrappers; and a call with `fallbacks` runs every attempt, the caller's
 own model first, through the package-level `litellm.acompletion`. (The
 global `litellm.model_fallbacks` reaches the same loop, but in litellm
-1.83.0 and 1.104.2 every attempt re-reads it and opens a new loop, so a
+1.95.0 and 1.104.2 every attempt re-reads it and opens a new loop, so a
 call with it set never returns, with or without the sensor.) The interceptors
 coordinate through an outer-call mark in `interceptor/base.py`: each
 litellm wrapper runs the underlying litellm call inside
@@ -1727,7 +1727,7 @@ past the OpenAI SDK's and the sensor's frames, then past any frames a
 proxy around the client adds to forward an attribute lookup or a call
 (`__getattr__`, `__getattribute__`, `__get__`, `__call__` outside those
 two packages), the next frame is one of `LITELLM_SDK_REQUESTS` in
-`interceptor/_litellm_requests.py` (measured on litellm 1.83, 1.104 and
+`interceptor/_litellm_requests.py` (measured on litellm 1.95, 1.104 and
 1.113);
 an SDK or sensor frame met after a forwarding frame means the call is not
 litellm's. So a callback's own frame stops the walk, through a proxy of
@@ -1850,8 +1850,8 @@ deployment attempt it makes through `completion`, `acompletion`,
 `text_completion`, `atext_completion`, `responses`, `aresponses`,
 `embedding` or `aembedding`, its retries and fallbacks included, is a
 call of its own, policed and reported. The Router inspects the stream an
-attempt returns: it wraps a `CustomStreamWrapper` (on litellm 1.104 an
-`aresponses` stream too) in a stream wrapper of its own, which runs its
+attempt returns: it wraps a `CustomStreamWrapper` (and an
+`aresponses` stream) in a stream wrapper of its own, which runs its
 fallbacks when the stream fails before its first chunk, copies the
 stream's `_hidden_params` for its response headers, and on litellm 1.104
 calls `fetch_sync_stream` / `fetch_stream` on a stream that sends its
@@ -1866,7 +1866,7 @@ primary whose stream fails and a fallback that answers land as two
 `pre_call`s, one `llm_error` and one `post_call`, one per request the
 provider received. (litellm's sync `Router.completion` answers a stream
 that fails before its first chunk by calling the failed model group
-again until Python's recursion limit, on 1.83 and 1.104, with or without
+again until Python's recursion limit, on 1.95 and 1.104, with or without
 the sensor; each of those requests is reported.)
 
 The caller's loop sees exactly the chunks litellm shows without the
@@ -1915,8 +1915,8 @@ be had that way, in three tiers by the route litellm takes:
   provider's counts whatever the caller asked for.
 - **OpenAI-shaped, sent by litellm's own HTTP handler** (groq, deepseek,
   xai, fireworks_ai, hosted_vllm, azure_ai, github_copilot, chatgpt and
-  cometapi; in litellm 1.104 also together_ai, which 1.83 sends through
-  the SDK, and edenai, which 1.83 does not have): the sensor asks in the
+  cometapi; in litellm 1.104 also together_ai, which 1.95 sends through
+  the SDK, and edenai, which 1.95 does not have): the sensor asks in the
   provider's request body only, setting `include_usage: true` in the
   `stream_options` of the call's `extra_body` where the body litellm
   sends does not ask for usage. litellm merges `extra_body` over its body
@@ -1937,7 +1937,7 @@ be had that way, in three tiers by the route litellm takes:
   so the sensor asks for nothing. The counts come from the usage litellm
   shows when it shows it, else from the usage on the chunks litellm keeps
   on its stream. That record holds the provider's counts for Anthropic
-  and Gemini (measured on litellm 1.83 and 1.104); for Vertex AI,
+  and Gemini (measured on litellm 1.95 and 1.104); for Vertex AI,
   Bedrock, Cohere and Ollama it is expected by reading, not measured:
   their stream iterators put the provider's usage on a chunk, and
   litellm keeps every chunk before it removes the usage from the one it
@@ -1952,9 +1952,9 @@ pre-call estimate, never a count litellm worked out itself, and the
 estimate only where none of this yields the provider's counts:
 
 - an OpenAI-shaped call litellm sends with its own handler, on a litellm
-  release that discards the usage chunk it does not show (1.83 does;
+  release that discards the usage chunk it does not show (1.95 does;
   1.104 keeps it), when the caller's `stream_options` argument does not
-  ask for usage. The sensor's ask in the body is made on 1.83 as well,
+  ask for usage. The sensor's ask in the body is made on 1.95 as well,
   so there the request gains `include_usage` with no metering gain; the
   ask is not gated by litellm release;
 - an OpenAI-shaped call litellm sends with its own handler whose
@@ -2011,7 +2011,7 @@ protocol: `CustomStreamWrapper` and `TextCompletionStreamWrapper`
 iterate both ways, `SyncResponsesAPIStreamingIterator` only with `for`
 and `ResponsesAPIStreamingIterator` only with `async for`. On 1.113
 `CustomStreamWrapper` is a context manager, sync and async, with
-`close()`, and the sync Responses stream has `close()`; on 1.83 and 1.104
+`close()`, and the sync Responses stream has `close()`; on 1.95 and 1.104
 neither is so. `aclose()` is on the chat stream in every one of them, and
 on 1.113 on the async Responses stream too. Closing a stream, with either
 method or by leaving its `with` block, reports the call then, as a stream
@@ -14614,7 +14614,7 @@ metered from the usage the provider sends inside the stream:
   provider's counts, it is replaced by the usage object the provider
   returned, with the fields it returned. That is where litellm never saw
   the usage chunk (the interceptor took it out) or did not keep it
-  (litellm 1.83 discards a usage chunk it does not show), and assembled
+  (litellm 1.95 discards a usage chunk it does not show), and assembled
   zeros or its own count of the prompt instead. On litellm's own
   OpenAI-shaped handlers, and on the providers asked nothing, the stored
   response is litellm's assembled response as it is. On litellm's own
@@ -14985,7 +14985,7 @@ and mapped by name, but the SDK's status mapping delivers a 504 as
 litellm raises some providers' 404 as its general `APIError`. litellm
 also raises some provider errors inside one of its own: a stream that
 fails before its first chunk as `MidStreamFallbackError`, classified as
-the error it carries (`original_exception`), and, on 1.83, a 404 of the
+the error it carries (`original_exception`), and, on 1.95, a 404 of the
 providers it has no mapping for (Ollama, Voyage) as an
 `APIConnectionError` with a status of 500 the provider never sent,
 classified as the 404 it was raised from. `error_message` names the class
@@ -20046,9 +20046,8 @@ Each suite has a test that guards this:
   skip, and with Google ADK. Three lanes install the oldest releases
   the sensor supports: openai's on 3.11, 3.14 and 3.15, LlamaIndex's on
   3.11 and 3.15 (both run their own tests only), and all provider SDKs'
-  together on 3.11 only. That last one cannot be installed on 3.15:
-  litellm 1.83.0 needs `fastuuid`, whose newest release (0.14.0) has no
-  wheel for 3.15 and does not build there.
+  together on 3.11 only. That last one cannot be installed on 3.15,
+  which litellm 1.95.0 does not support.
   The newest SDK majors are built on `httpx2`, so `tests/conftest.py`
   aliases `httpx` to `httpx2` when the installed SDK needs it, and the
   pytest config disables respx's plugin, which would import `httpx`

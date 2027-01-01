@@ -437,7 +437,7 @@ class LitellmProvider:
         chunk, with the fields the provider returned) where litellm's own
         does not carry the provider's counts. That is where litellm never
         saw the chunk (the interceptor asked for it and took it out) or did
-        not keep it (1.83 discards a usage chunk it does not show), and
+        not keep it (1.95 discards a usage chunk it does not show), and
         assembled zeros or its own count of the prompt instead."""
         mark = self.outer_call
         returned = getattr(mark, "returned_usage", None)
@@ -739,15 +739,11 @@ def _says_free(entry: Any) -> bool | None:
 
 
 def _catalogue_entry(name: str) -> dict[str, Any] | None:
-    """litellm's price entry for a model, or ``None``; also for one a Router
-    wrote for a deployment (with its id and no mode), which litellm 1.83
-    fills with zero rates nobody gave."""
+    """litellm's price entry for a model, or ``None``."""
     import litellm as _litellm
 
     entry = _litellm.model_cost.get(name)
-    if not isinstance(entry, dict) or ("id" in entry and not entry.get("mode")):
-        return None
-    return entry
+    return entry if isinstance(entry, dict) else None
 
 
 def _call_is_free(stream: Any) -> bool:

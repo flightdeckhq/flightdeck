@@ -760,7 +760,7 @@ def test_the_stored_response_carries_the_providers_counts_on_every_request(
     is_async: bool,
 ) -> None:
     """Whoever asked for usage and whatever litellm keeps of the usage
-    chunk (litellm 1.83 discards one it does not show), the stored
+    chunk (litellm 1.95 discards one it does not show), the stored
     response's usage carries the provider's counts, as the ``post_call``
     does: litellm's own where it assembled them, the provider's object
     where it did not."""

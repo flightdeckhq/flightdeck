@@ -29,7 +29,7 @@ import uuid
 try:
     import litellm
 except ImportError:
-    print("SKIP: pip install 'flightdeck-sensor[litellm]' (litellm>=1.83.0)")
+    print("SKIP: pip install 'flightdeck-sensor[litellm]' (litellm>=1.95.0)")
     sys.exit(2)
 
 import flightdeck_sensor

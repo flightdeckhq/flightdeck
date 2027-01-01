@@ -16,7 +16,6 @@ whole. Nothing leaves the process.
 from __future__ import annotations
 
 import asyncio
-import functools
 import importlib.metadata
 import json
 import logging
@@ -277,19 +276,15 @@ def _chat(model: str, client: Callable[[], Any], **own: Any) -> Callable[..., An
 
 
 def _deployment(name: str, price: dict[str, Any]) -> Callable[..., Any]:
-    # Built once: litellm 1.83 forgets the price of a deployment that a
-    # second Router registers.
-    router = functools.cache(lambda: _router(f"openai/{name}", {**price, "id": name}))
-
     def call(**options: Any) -> Any:
-        return router().completion(model="group", messages=MESSAGES, client=_sdk(), **options)
+        router = _router(f"openai/{name}", {**price, "id": name})
+        return router.completion(model="group", messages=MESSAGES, client=_sdk(), **options)
 
     return call
 
 
 def _shared_azure_deployment(**options: Any) -> Any:
-    """Routers registered it more than once, for which litellm 1.83 writes a
-    price of zero into its catalogue."""
+    """Registered by three Routers, none of which gives it a price."""
     routers = [_router("azure/fd-own-name") for _ in range(3)]
     return routers[-1].completion(model="group", messages=MESSAGES, client=_azure(), **options)
 
@@ -458,13 +453,10 @@ def test_a_free_stream_reports_zero(session: Session, model: str, entry: str) ->
 def test_a_stream_answered_from_litellms_cache_costs_nothing(
     session: Session,
     monkeypatch: pytest.MonkeyPatch,
-    request: pytest.FixtureRequest,
     call: Callable[..., Any],
 ) -> None:
     from litellm.caching.caching import Cache
 
-    if not A_CHUNK_SHOWS_THE_COST and request.node.callspec.id == "responses":
-        pytest.skip("litellm 1.83 does not cache a streamed Responses call")
     # Building a Cache adds "cache" to these lists.
     for name in ("input_callback", "success_callback", "_async_success_callback"):
         monkeypatch.setattr(litellm, name, list(getattr(litellm, name)))

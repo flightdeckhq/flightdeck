@@ -47,9 +47,9 @@ if TYPE_CHECKING:
 # The litellm functions that send a provider request through the OpenAI
 # SDK, as (module, function): the chat completion, legacy completion and
 # embedding requests of litellm's OpenAI and Azure routes, streamed or
-# not, sync or async (measured on litellm 1.83.0, 1.104.2 and 1.113.2; from
+# not, sync or async (measured on litellm 1.95.0, 1.104.2 and 1.113.2; from
 # 1.104 an OpenAI embedding goes through litellm's own HTTP handler, so its
-# OpenAI embedding functions are 1.83's, and on 1.113 its OpenAI chat
+# OpenAI embedding functions are 1.95's, and on 1.113 its OpenAI chat
 # functions call the client's ``post`` rather than ``create``). The
 # OpenAI-compatible providers litellm serves with the SDK send through the
 # OpenAI route's functions.

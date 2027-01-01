@@ -107,7 +107,7 @@ The sensor reports over HTTP on background daemon threads. An unreachable contro
 
 - `patch()` must run before OpenAI clients are constructed. On openai 1.78 and later, instances that already accessed `.chat`, `.responses`, or `.embeddings` before `patch()` keep the raw resource cached and are not intercepted. Anthropic clients are intercepted from their next call on, whenever they were built, except that a `with_raw_response` / `with_streaming_response` view first touched before `patch()` binds the unpatched method and is not metered.
 - The OpenAI patch needs `openai>=1.26` (the first release whose chat `create` takes `stream_options`, which the sensor adds to streamed calls); an older SDK is reported with a warning at import and its calls are not metered. On openai before 1.78 a client built before `patch()` is metered from its next call. Its client-level `with_raw_response` / `with_streaming_response` view is the exception: the SDK builds it with the client, so on a client built before `patch()` or with no session active it is not metered, and on a client built while a session was active it reports to that session.
-- The Anthropic patch needs `anthropic>=0.86` (the lowest release with the resource layout it imports); an older SDK is reported with a warning at import and its calls are not metered.
+- The `anthropic` extra needs `anthropic>=0.87` (older releases have published security advisories). An SDK before 0.86 lacks the resource layout the patch imports: it is reported with a warning at import and its calls are not metered.
 - A `with_raw_response.create(stream=True)` response (Anthropic or OpenAI) that is never parsed has no close hook to settle on: it is reported on the pre-call estimate (as an aborted stream with no chunks when its body was never read), at the next LLM call the sensor intercepts after the response is collected, or when the session ends. The streaming view (`with_streaming_response`) settles when its `with` block exits, whether or not its stream was parsed or read.
 - Anthropic Message Batches (`messages.batches.*`) and `count_tokens` are not patched: batch spend runs outside the kill switch and the token budget.
 - With `capture_prompts=True`, prompts sent through the Bedrock, Vertex, Foundry, AWS and Mantle clients — platforms often chosen for data residency — reach the Flightdeck control plane like any other captured prompt. Keep capture off for those sessions, or keep the control plane inside the same residency boundary.
@@ -146,9 +146,9 @@ framework lane (`dev` extra), the newest-SDK lane (`sdk-majors`
 dependency group), the oldest-openai lane (`openai-floor` dependency
 group, openai 1.26.0, which runs `tests/unit/test_openai_constructed_resources.py`)
 and the SDK-floors lane (`sdk-floors` dependency group: anthropic
-0.86.0, openai 2.8.0, litellm 1.83.0 and mcp 1.30.0 on Python 3.11,
-which runs the unit suite; on 3.15 it cannot be installed, because
-litellm 1.83.0 needs `fastuuid`, which has no release for 3.15). CrewAI
+0.87.0, openai 2.20.0, litellm 1.95.0 and mcp 1.30.0 on Python 3.11,
+which runs the unit suite; it cannot be installed on 3.15, which
+litellm 1.95.0 does not support). CrewAI
 does not support Python 3.14 or 3.15 yet, so the framework lane goes
 without it there. pydantic 2.10 is the declared core floor;
 the mcp extra lifts it to 2.11 (mcp 1.30 requires it), and the
@@ -430,8 +430,8 @@ response = litellm.completion(
 ```
 
 Install the optional dependency: `pip install 'flightdeck-sensor[litellm]'`
-(the extra requires `litellm>=1.83.0`; 1.82.7 and 1.82.8 were compromised
-builds).
+(the extra requires `litellm>=1.95.0`; older releases have published
+security advisories).
 
 ### What the litellm interceptor catches, and what it doesn't
 

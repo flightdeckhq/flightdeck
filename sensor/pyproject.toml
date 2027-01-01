@@ -32,14 +32,14 @@ classifiers = [
 Repository = "https://github.com/flightdeckhq/flightdeck"
 
 [project.optional-dependencies]
-# Floor 0.86: the lowest release carrying the resource layout the
-# resource-level patch imports (anthropic.resources.messages.messages
-# with parse, anthropic.lib.bedrock._beta_messages,
-# anthropic.lib.vertex._beta_messages, the raw-response header); the
-# layout canary test pins those paths and CI's SDK-floors lane runs the
-# unit suite against 0.86.0. Keep in step with the anthropic floor in the
-# dev extra and the sdk-floors group below.
-anthropic = ["anthropic>=0.86"]
+# Floor 0.87: 0.86 carries published advisories fixed in 0.87.0. The
+# resource-level patch imports the resource layout of these releases
+# (anthropic.resources.messages.messages with parse,
+# anthropic.lib.bedrock._beta_messages, anthropic.lib.vertex._beta_messages,
+# the raw-response header); the layout canary test pins those paths and
+# CI's SDK-floors lane runs the unit suite against 0.87.0. Keep in step
+# with the anthropic floor in the dev extra and the sdk-floors group below.
+anthropic = ["anthropic>=0.87"]
 # Floor 1.26: the first release whose chat ``create`` takes
 # ``stream_options``, which the sensor adds to every streamed chat call
 # for its usage chunk; the interceptor leaves an older SDK unpatched with
@@ -53,10 +53,10 @@ openai = ["openai>=1.26", "tiktoken>=0.5"]
 # litellm is a framework-level router that aggregates multiple
 # underlying providers. Installing the extra pulls in litellm; the
 # sensor's SensorLitellm wrapper then intercepts ``litellm.completion``
-# / ``litellm.acompletion`` via module-level patching. The 1.83.0 floor
-# keeps installs off 1.82.7 / 1.82.8, which were published with a
-# compromised build on 2026-03-24 and later withdrawn.
-litellm = ["litellm>=1.83.0"]
+# / ``litellm.acompletion`` via module-level patching. The 1.95.0 floor
+# keeps installs off the releases with published advisories, the last of
+# them fixed in 1.95.0.
+litellm = ["litellm>=1.95.0"]
 # Model Context Protocol (MCP) observability. The sensor's
 # MCP interceptor patches ``mcp.client.session.ClientSession`` so any
 # framework that uses the official Python ``mcp`` SDK (LangChain via
@@ -111,7 +111,7 @@ dev = [
     # without real Anthropic / OpenAI tokens.
     "respx>=0.20",
     # Same floor as the [project.optional-dependencies] anthropic extra.
-    "anthropic>=0.86",
+    "anthropic>=0.87",
     # Same floor as the openai extra.
     "openai>=1.26",
     # Drives the google-genai interceptor tests and playground 43
@@ -127,12 +127,9 @@ dev = [
     # SensorLitellm interceptor + LitellmProvider extractor. Unit tests
     # do not make real API calls -- they mock ``litellm.completion``'s
     # return value and assert the sensor emits the right pre/post-call
-    # events around it. The floor sits on the litellm line that is
-    # current with openai 2.x: uv.lock resolves this lane together with
-    # the SDK-majors lane, where only litellm 1.83.0 still accepts
-    # openai 3, and without a higher floor here the lock would hold this
-    # lane on that old release too. The published litellm extra keeps
-    # the 1.83.0 floor (compromised 1.82.7 / 1.82.8 builds).
+    # events around it. The floor keeps this lane on a recent litellm;
+    # the published litellm extra's is 1.95.0, which the SDK-floors lane
+    # tests.
     #
     # Two entries, split where crewai stops being installed (below), so
     # that uv resolves the versions with it and the versions without it
@@ -228,7 +225,7 @@ sdk-majors = [
     # Not an extra (see the dev extra); 3 is the newest google-genai
     # major, whose default HTTP client is httpx2.
     "google-genai>=3",
-    "litellm>=1.83.0",
+    "litellm>=1.95.0",
     "mcp>=2,<3",
     "openai-agents>=0.21",
 ]
@@ -247,17 +244,17 @@ openai-floor = [
 # the unit suite against it on the oldest supported Python, so a test
 # that needs a newer SDK, or a sensor read that works on only some
 # releases, fails in CI instead of in a user's install. openai is at
-# 2.8.0, the oldest release litellm 1.83.0 installs with; the
+# 2.20.0, the oldest release litellm 1.95.0 installs with; the
 # openai-floor group covers 1.26. pydantic 2.10 is the declared core
 # floor; the mcp extra lifts it to 2.11 (mcp 1.30 requires it), and this
 # lane resolves a newer pydantic, so 2.10 itself is not tested here.
 sdk-floors = [
-    "anthropic==0.86.0",
-    "openai==2.8.0",
+    "anthropic==0.87.0",
+    "openai==2.20.0",
     # The oldest google-genai the interceptor patches (no extra; see the
     # dev extra).
     "google-genai==1.64.0",
-    "litellm==1.83.0",
+    "litellm==1.95.0",
     "mcp==1.30.0",
     "openai-agents==0.6.0",
 ]

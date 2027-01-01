@@ -15,8 +15,9 @@ that one call.
 - What is stored: the provider's usage object as returned (capture on);
   nothing stored or logged with capture off.
 - A direct call to the SDK's legacy ``completions.create`` (no litellm
-  call in flight) is sent and read exactly as without the sensor, with
-  or without a session, and reports nothing, as before the hook.
+  call in flight) is read exactly as without the sensor, with or without
+  a session. With one it is an ordinary call, its usage asked for and
+  reported by the OpenAI interceptor; with none it is sent as written.
 """
 
 from __future__ import annotations
@@ -258,15 +259,16 @@ def _send_under_a_mark(
 ) -> tuple[list[Any], OpenAIServer, base.OuterCall]:
     server = OpenAIServer()
     client = _client(server, is_async)
-    if posted:
-        create = _posting(client, is_async)
-        kwargs: dict[str, Any] = {"stream": True}
-    else:
-        create = client.completions.create if legacy else client.chat.completions.create
-        kwargs = _request_kwargs(legacy)
     sender = _function_in(module, name, is_async=is_async)
     mark = base.OuterCall()
     with base.outer_intercept(mark):
+        # The resource is looked up under the mark, as litellm looks it up.
+        if posted:
+            create = _posting(client, is_async)
+            kwargs: dict[str, Any] = {"stream": True}
+        else:
+            create = client.completions.create if legacy else client.chat.completions.create
+            kwargs = _request_kwargs(legacy)
         chunks = asyncio.run(sender(create, kwargs)) if is_async else sender(create, kwargs)
     return chunks, server, mark
 
@@ -848,8 +850,9 @@ def test_a_direct_legacy_completions_call_is_as_without_the_sensor(
     monkeypatch: pytest.MonkeyPatch, is_async: bool, with_session: bool
 ) -> None:
     """With no litellm call in flight the hook hands ``completions.create``
-    the call as made: the same request, the same chunks, and no event
-    (the sensor does not police or meter the legacy completions API)."""
+    the call as made: the same chunks, and with no session the same
+    request and no event. With one, the OpenAI interceptor asks for the
+    usage and reports the call, once."""
     plain, plain_server = _direct_legacy(is_async)
     session = make_session()
     monkeypatch.setattr(flightdeck_sensor, "_session", session if with_session else None)
@@ -860,7 +863,13 @@ def test_a_direct_legacy_completions_call_is_as_without_the_sensor(
     finally:
         unpatch_litellm_functions(quiet=True)
         unpatch_openai_classes()
-    assert hooked_server.bodies == plain_server.bodies
     assert [full_dump(c) for c in hooked] == [full_dump(c) for c in plain]
     assert [set_dump(c) for c in hooked] == [set_dump(c) for c in plain]
-    assert session.event_queue.enqueue.call_args_list == []  # type: ignore[attr-defined]
+    (plain_body,) = plain_server.bodies
+    if not with_session:
+        assert hooked_server.bodies == [plain_body]
+        assert session.event_queue.enqueue.call_args_list == []  # type: ignore[attr-defined]
+        return
+    assert hooked_server.bodies == [{**plain_body, "stream_options": {"include_usage": True}}]
+    (post_call,) = events_of(session, "post_call")
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == OPENAI_USAGE

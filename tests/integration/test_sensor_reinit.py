@@ -301,3 +301,45 @@ def test_a_stream_manager_reports_to_the_session_it_is_entered_in(
     assert [len(posts[first]), len(posts[second])] == [1, 1]
     (streamed,) = posts[second]
     assert (streamed["tokens_input"], streamed["tokens_output"]) == (12, 9)
+
+
+def test_a_client_first_read_inside_teardown_reports_to_the_next_session(
+    sensor_reset: None, unique_flavor: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A resource read for the first time between the session's end and
+    the patches coming off, both inside ``teardown()``, and kept: its
+    calls land in the next session."""
+    flavor = unique_flavor
+    unpatch = flightdeck_sensor.unpatch
+    kept: list[Any] = []
+
+    with respx.mock(assert_all_called=False, assert_all_mocked=True) as rmock:
+        rmock.post("https://api.openai.com/v1/chat/completions").mock(side_effect=_openai_reply)
+        first = _start()
+        client = openai.OpenAI(api_key="test-key", max_retries=0)
+
+        def _reading_first() -> None:
+            assert flightdeck_sensor._session is None
+            kept.append(client.chat.completions)
+            unpatch()
+
+        monkeypatch.setattr(flightdeck_sensor, "unpatch", _reading_first)
+        flightdeck_sensor.teardown()
+        monkeypatch.setattr(flightdeck_sensor, "unpatch", unpatch)
+
+        second = _start()
+        (completions,) = kept
+        completions.create(model=OPENAI_MODEL, messages=HI)
+        flightdeck_sensor.teardown()
+
+    def _landed() -> bool:
+        rows = _query_events_for_flavor(flavor)
+        ends = {e["session_id"] for e in rows if e["event_type"] == "session_end"}
+        return {first, second} <= ends and any(e["event_type"] == "post_call" for e in rows)
+
+    wait_until(_landed, timeout=20, msg=f"both sessions of {flavor} never landed")
+    (post_call,) = [
+        e for e in _query_events_for_flavor(flavor) if e["event_type"] == "post_call"
+    ]
+    assert post_call["session_id"] == second
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == (12, 9)

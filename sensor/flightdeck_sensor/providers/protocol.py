@@ -35,6 +35,14 @@ class Provider(Protocol):
         ...
 
     @property
+    def platform(self) -> str | None:
+        """The endpoint the client talks to (``anthropic``, ``bedrock``,
+        ``azure``, a gateway's host, ...), reported under
+        ``provider_metadata.platform``; ``None`` when the adapter cannot
+        tell."""
+        ...
+
+    @property
     def local(self) -> bool:
         """Whether the client talks to a model server on this machine,
         whose calls carry the ``local`` billing mode."""

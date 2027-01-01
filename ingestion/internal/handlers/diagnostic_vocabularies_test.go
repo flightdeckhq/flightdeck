@@ -42,7 +42,7 @@ func block(t *testing.T, src, start, end string) string {
 	return src[i : i+j]
 }
 
-var quotedWord = regexp.MustCompile(`"([a-z_]+)"`)
+var quotedWord = regexp.MustCompile(`"([a-z_][a-z0-9_]*)"`)
 
 func quotedWords(src string) []string {
 	var out []string

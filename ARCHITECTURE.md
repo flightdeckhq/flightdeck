@@ -6833,8 +6833,9 @@ an element of an unexpected type.
 
 LLM events (`post_call`, `embeddings`) carry these fields; every one is
 optional on the wire, so an older client's events stay valid. The
-`llm_error` of a stream that fails also carries `billing_mode`. What each
-feeds is described under Cost estimation.
+`llm_error` of a stream that fails also carries `billing_mode` and
+`provider_metadata.platform`, and its token counts in its `error` object
+(see `llm_error`). What each feeds is described under Cost estimation.
 
 | Field | Stored in | Meaning |
 |---|---|---|
@@ -6936,9 +6937,12 @@ The ingestion handler rejects events with 400 when:
   its `ttft_ms` or an `inter_chunk_ms` value (`p50`, `p95`, `max`, in an
   object) is not a non-negative number.
 - On `llm_error`, `error` is not an object, its `error_type` or
-  `abort_reason` is not a string, or its `partial_chunks`,
-  `partial_tokens_input` or `partial_tokens_output` is not an integer
-  from 0 to 2^53.
+  `abort_reason` is not a string, its `partial_chunks`,
+  `partial_tokens_input`, `partial_tokens_output`,
+  `partial_tokens_cache_read`, `partial_tokens_cache_creation` or
+  `partial_tokens_cache_creation_1h` is not an integer from 0 to 2^53, or
+  its `partial_tokens_cache_creation_1h` exceeds its
+  `partial_tokens_cache_creation` when both are present.
 
 A JSON null counts as absent for each of these.
 
@@ -10155,9 +10159,14 @@ tokens the provider billed for a stream that failed after delivering
 usage: the worker copies `error.partial_tokens_input` and
 `error.partial_tokens_output` into `tokens_input` and `tokens_output`,
 with their sum as `tokens_total`, when the event reports no top-level
-token counts of its own. The cache pair stays 0, since the partial
-counts carry no cache split, and the row takes a billing mode as an LLM
-call does (see Cost estimation). No migration fills these columns: an
+token counts of its own. With them it copies
+`error.partial_tokens_cache_read` and
+`error.partial_tokens_cache_creation` into the cache pair, and
+`error.partial_tokens_cache_creation_1h` into the payload's
+`tokens_cache_creation_1h`, where a call's are; the pair is 0 for an
+event without them (a client that sends no cache split). `platform` comes
+from `provider_metadata.platform` and the row takes a billing mode as an
+LLM call does (see Cost estimation). No migration fills these columns: an
 `llm_error` row whose token columns are NULL beside partial counts in
 its payload stays so, and its tokens count in no total. `model` holds
 the canonical model id and `model_requested` / `model_served` the
@@ -11228,9 +11237,19 @@ mode, else `local` for a loopback client and `metered` otherwise, so a
 `estimated_cost`. An `llm_error` that carries a failed stream's tokens
 without a billing mode (sent by a sensor that predates the field) gets
 the billing mode of the session's latest `post_call`, preferring one of
-the same model, else its client type's default. Such an event names no
-platform, so it is priced from the `direct` price list, and its input
-tokens, which carry no cache split, at the input rate.
+the same model, else its client type's default.
+
+The same event carries the cache split of its input tokens and the
+client's platform, so the formula below prices a failed stream's tokens
+as it prices the same tokens on a `post_call`: cache reads and writes at
+their own rates, from the platform's price list. One that carries no
+cache split (an older sensor, another client) has all its input tokens
+priced at the input rate, and one that names no platform is priced from
+the `direct` price list. A failed stream's event carries no
+`tokens_reasoning`, `service_tier`, `speed`, `inference_geo`,
+`inference_scope` or `server_tool_use`, so their multipliers, rates and
+fees do not apply to it, except the scope the worker reads from a Bedrock
+inference profile's prefix.
 
 #### Where a call's cost comes from
 
@@ -14998,17 +15017,31 @@ data had arrived (a chunk through the guard, or usage accumulated by a
 helper the caller read through `get_final_message()`, which leaves
 `partial_chunks=0`) emits `error_type=stream_error` with `abort_reason`
 `error_mid_stream` (or `timeout`), `partial_chunks` (chunks read before
-the failure) and, when the stream had delivered usage,
-`partial_tokens_input` / `partial_tokens_output`, and the event carries
-the call's top-level `billing_mode` (see Cost estimation, Billing modes).
-Ingestion stores an `abort_reason` outside these values as `other` and
-refuses a `partial_*` count that is not an integer from 0 to 2^53 (see
-Validation rules).
+the failure) and, when the stream had delivered usage, the
+`partial_tokens_*` counts:
+
+| Under `payload.error` | The same count on a `post_call` |
+|---|---|
+| `partial_tokens_input` | `tokens_input`, cache reads and writes included |
+| `partial_tokens_output` | `tokens_output` |
+| `partial_tokens_cache_read` | `tokens_cache_read` (0 when the provider reported none) |
+| `partial_tokens_cache_creation` | `tokens_cache_creation` (0 when the provider reported none) |
+| `partial_tokens_cache_creation_1h` | `tokens_cache_creation_1h`, left out when the provider reported no such share |
+
+The event of a stream that failed under the sensor also carries what
+prices those tokens, in the fields a `post_call` uses: the call's
+top-level `billing_mode` and `provider_metadata` with the client's
+`platform` (see Cost estimation). `platform` is the only key of that
+object, and the object is left out for a call through litellm, which
+chooses the endpoint per call and whose `post_call` names no platform
+either. Ingestion stores an `abort_reason` outside these values as
+`other` and refuses a `partial_*` count that is not an integer from 0 to
+2^53 (see Validation rules).
 The provider bills those
 tokens. The sensor adds them to the in-process session counter that
-drives its local budget checks, and the worker stores them as the
-`llm_error` row's `tokens_input`, `tokens_output` and `tokens_total`
-(see Database, `events`), so they count in the session and agent
+drives its local budget checks, and the worker stores them in the
+`llm_error` row's own token columns (see Database, `events`), so they
+count in the session and agent
 totals, the `tokens` metric, `estimated_cost` and the per-agent summary
 as a completed call's tokens do. Each billed token is reported by one
 event: a stream that completes, or that the caller leaves early, is
@@ -20630,6 +20663,7 @@ on any box.
 | `make playground-google-interactions` | `playground/52_google_interactions.py` |
 | `make playground-tool-credentials` | `playground/53_tool_credentials.py` |
 | `make playground-openai-completions` | `playground/54_openai_completions.py` |
+| `make playground-failed-streams` | `playground/55_failed_streams.py` |
 | `make playground-langchain` | `playground/03_langchain.py` |
 | `make playground-langgraph` | `playground/04_langgraph.py` |
 | `make playground-llamaindex` | `playground/05_llamaindex.py` |

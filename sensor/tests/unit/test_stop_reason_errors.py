@@ -687,6 +687,8 @@ def test_an_error_event_reaches_the_caller_and_fails_the_stream(is_async: bool, 
         "partial_chunks": 2 if then == "completes" else 1,
         "partial_tokens_input": 12,
         "partial_tokens_output": 1,
+        "partial_tokens_cache_read": 0,
+        "partial_tokens_cache_creation": 0,
     }
     assert session.tokens_used == 13
 

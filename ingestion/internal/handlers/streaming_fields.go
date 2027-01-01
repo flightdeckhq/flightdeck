@@ -61,18 +61,28 @@ var (
 // streamTimingKeys are the inter_chunk_ms statistics, in milliseconds.
 var streamTimingKeys = []string{"p50", "p95", "max"}
 
+// The cache writes of a failed stream's input and their one-hour share,
+// in its llm_error's error object.
+const (
+	partialCacheCreationKey   = "partial_tokens_cache_creation"
+	partialCacheCreation1hKey = "partial_tokens_cache_creation_1h"
+)
+
 // streamPartialCountKeys are the counts a failed stream's llm_error
-// carries in its error object: chunks read and tokens the provider had
-// delivered (and bills) before the failure.
+// carries in its error object: chunks read, and tokens the provider had
+// delivered (and bills) before the failure with the cache split of the
+// input ones.
 var streamPartialCountKeys = []string{
 	"partial_chunks", "partial_tokens_input", "partial_tokens_output",
+	"partial_tokens_cache_read", partialCacheCreationKey, partialCacheCreation1hKey,
 }
 
 // validateStreamingFields checks the streaming block an event carries and
 // the error object of an llm_error: its type and its stream-failure
 // fields. Null counts as absent throughout. The block must be an object,
 // the outcome, abort reasons and error type strings, the counts
-// non-negative integers and the timings non-negative numbers. A string
+// non-negative integers (the one-hour cache writes no more than all
+// cache writes) and the timings non-negative numbers. A string
 // outside its vocabulary passes here; normalizeDiagnosticValues replaces
 // it once the event is accepted. It returns an error message, or "" when
 // the fields are valid.
@@ -106,6 +116,9 @@ func validateStreamingFields(payload map[string]any, eventType string) string {
 		if msg := checkCountField(errObj, "error.", key); msg != "" {
 			return msg
 		}
+	}
+	if msg := checkSubset(errObj, partialCacheCreation1hKey, partialCacheCreationKey); msg != "" {
+		return "error." + msg
 	}
 	return ""
 }

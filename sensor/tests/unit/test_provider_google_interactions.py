@@ -746,14 +746,16 @@ def _session() -> Session:
     return session
 
 
-def _run(*events: dict[str, Any]) -> tuple[list[Any], dict[str, dict[str, Any]]]:
+def _run(
+    *events: dict[str, Any], platform: str | None = None
+) -> tuple[list[Any], dict[str, dict[str, Any]]]:
     """What the caller reads of a guarded stream, and the events it makes."""
     session = _session()
     guard = base.call_stream(
         lambda **_kwargs: _stream(*events),
         {"model": MODEL, "input": "hi"},
         session,
-        InteractionsProvider(),
+        InteractionsProvider(platform=platform),
     )
     read = [event.event_type for event in guard]
     queue: Any = session.event_queue
@@ -807,3 +809,22 @@ def test_a_guarded_stream_with_an_error_event_failed() -> None:
     assert (error["partial_tokens_input"], error["partial_tokens_output"]) == (3577, 305)
     assert error["partial_chunks"] == 2
     assert SECRET not in json.dumps(events)
+
+
+def test_an_error_event_reports_the_cache_split_and_the_platform() -> None:
+    """A stream that says it failed is priced as one whose read raised."""
+    _, events = _run(
+        _created(),
+        _stop(0, usage={**RUNNING, "total_cached_tokens": 3000}),
+        {"error": {"code": "service_unavailable", "message": SECRET}, "event_type": "error"},
+        platform="gemini-api",
+    )
+    failed = events["llm_error"]
+    assert {k: v for k, v in failed["error"].items() if k.startswith("partial_tokens_")} == {
+        "partial_tokens_input": 3577,
+        "partial_tokens_output": 305,
+        "partial_tokens_cache_read": 3000,
+        "partial_tokens_cache_creation": 0,
+    }
+    assert failed["provider_metadata"] == {"platform": "gemini-api"}
+    assert failed["billing_mode"] == "metered"

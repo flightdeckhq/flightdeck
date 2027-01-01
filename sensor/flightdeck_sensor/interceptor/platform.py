@@ -1,6 +1,7 @@
 """Endpoint attribution shared by the SDK interceptors.
 
-Every ``post_call`` names the endpoint the client talked to under
+Every ``post_call``, and the ``llm_error`` of every stream that failed,
+names the endpoint the client talked to under
 ``provider_metadata.platform``: a fixed label for the hosts the SDKs'
 own client classes default to, else the bare host of whatever the client
 was pointed at (a gateway, a proxy, a local model server). The worker

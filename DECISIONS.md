@@ -2510,3 +2510,19 @@ users of LiteLLM's proxy server, which the sensor does not use.
 **Rejected alternative:** `litellm>=1.101.3`, the lowest later stable release with none
 listed. It shuts out applications that pin 1.95.0 to 1.101.2 over a server the sensor
 does not use, and still admits 1.102.0 and 1.103.0, which have one of the three.
+
+## D359 -- An undelivered directive expires after seven days, and the reads decide it
+
+**Date:** 2027-01-01
+**Decision:** a directive nobody fetched within seven days
+(`storage.DirectiveLifetime`) is neither delivered nor pending, whatever its action
+and issuer. The statements that look for a pending one compare `issued_at`; nothing
+marks or deletes the row. D349's reason "directives never expire" no longer holds; its
+decision does, since two stops can still be pending within the seven days.
+**Why:** a session id can come back weeks later, and the resumed run was stopped by
+what an operator had decided about the earlier one. Seven days outlast a weekend.
+**Cost accepted:** an expired warn or degrade is not written again while the worker
+remembers having written it; a block limit's stop is, by the next call.
+**Rejected alternative:** one day, the reaper's default for a silent run (a Stop of Friday
+would be gone on Monday, and nobody told); ending a directive with its session (the same
+loss); an `expires_at` column or a sweep (a migration and writes for one comparison).

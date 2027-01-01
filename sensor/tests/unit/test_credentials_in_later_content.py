@@ -66,6 +66,33 @@ start = credentials.start
 # milliseconds; on a machine with much else to do one event can take as long as the
 # sensor's client allows, two attempts of 10 s, and a test reads a few at once.
 _SENT_WITHIN_SECS = 60.0
+# How long the start of a thread is waited for. It takes less than a millisecond.
+_RUNS_WITHIN_SECS = 10.0
+
+
+@pytest.fixture(autouse=True)
+def one_thread_starts_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A thread starts when the one before it has come to its own code. Under coverage
+    each installs a trace function first, and Python 3.11 refuses it to a thread while
+    another is at it, which ends that thread. These tests start the sensor's threads
+    and those of the servers on this machine next to each other, and a sensor without
+    the one of its event queue sends nothing."""
+    start_of_its_own = threading.Thread.start
+    one_at_a_time = threading.RLock()
+
+    def start_and_wait(thread: threading.Thread) -> None:
+        run, runs = thread.run, threading.Event()
+
+        def noted_run() -> None:
+            runs.set()
+            run()
+
+        thread.run = noted_run  # type: ignore[method-assign]
+        with one_at_a_time:
+            start_of_its_own(thread)
+            runs.wait(_RUNS_WITHIN_SECS)
+
+    monkeypatch.setattr(threading.Thread, "start", start_and_wait)
 
 
 class ControlPlane:

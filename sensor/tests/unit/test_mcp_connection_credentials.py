@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from .test_credentials_in_later_content import ControlPlane
 
 pytest.importorskip("mcp")
+one_thread_starts_at_a_time = later_content.one_thread_starts_at_a_time
 start = later_content.start
 sending = later_content.sending
 providers = later_content.providers

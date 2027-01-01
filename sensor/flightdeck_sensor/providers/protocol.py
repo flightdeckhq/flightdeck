@@ -312,7 +312,8 @@ class PromptContent:
     ``input`` here too (a string or a list of input items), with its
     ``instructions`` in ``system``; ``messages`` stays empty because the
     Responses API has no messages parameter. ``litellm.responses`` is
-    stored the same way, and ``litellm.text_completion``, whose request
+    stored the same way, and a legacy completion (OpenAI's
+    ``completions.create``, ``litellm.text_completion``), whose request
     has no ``messages`` either, puts its ``prompt`` here verbatim. A Gemini
     call (google-genai) puts here the ``contents`` of the request body the
     SDK built (always a list of turns), with that body's

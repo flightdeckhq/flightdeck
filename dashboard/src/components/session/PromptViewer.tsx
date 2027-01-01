@@ -1028,15 +1028,17 @@ export function isResponsesContent(content: EventContent): boolean {
   return isPlainObject(content.response) && content.response.object === RESPONSES_OBJECT;
 }
 
-/** The ``object`` a legacy completion response carries (litellm's
- *  ``TextCompletionResponse``, OpenAI's ``completions`` API). */
-export const TEXT_COMPLETION_OBJECT = "text_completion";
+/** The ``object`` a legacy completion response carries:
+ *  ``text_completion`` (litellm's ``TextCompletionResponse``, the type of
+ *  OpenAI's ``completions`` API), or the ``completion`` OpenAI's own API
+ *  answers for some models. */
+export const TEXT_COMPLETION_OBJECTS: readonly unknown[] = ["text_completion", "completion"];
 
 /** Whether the content is a legacy completion call, whose ``input``
- *  holds the request's ``prompt``: its stored response is a
- *  ``text_completion`` object. */
+ *  holds the request's ``prompt``: its stored response is a completion
+ *  object (see TEXT_COMPLETION_OBJECTS). */
 export function isTextCompletionContent(content: EventContent): boolean {
-  return isPlainObject(content.response) && content.response.object === TEXT_COMPLETION_OBJECT;
+  return isPlainObject(content.response) && TEXT_COMPLETION_OBJECTS.includes(content.response.object);
 }
 
 /** A stored request value as sent: text as written (pretty-printed

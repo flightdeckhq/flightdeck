@@ -1123,7 +1123,7 @@ class Provider(Protocol):
 class PromptContent:
     """Raw content extracted from a single LLM call or embeddings request."""
     system: str | list | None       # Anthropic system (text or content blocks); OpenAI Responses instructions; the parts of a Gemini request's systemInstruction
-    messages: list[dict]            # Full messages array verbatim (empty for Responses and Gemini)
+    messages: list[dict]            # Full messages array verbatim (empty for Responses, legacy completions and Gemini)
     tools: list[dict] | None        # Tool definitions if provided, the credentials of hosted tools replaced
     response: dict                  # Full response as dict
     provider: str                   # "anthropic", "openai", "litellm" or "google"
@@ -1131,7 +1131,7 @@ class PromptContent:
     session_id: str
     event_id: str
     captured_at: str                # ISO 8601 UTC
-    input: str | list | None = None                    # Embeddings or Responses input, a Gemini request's contents (None for chat)
+    input: str | list | None = None                    # Embeddings or Responses input, a legacy completion's prompt, a Gemini request's contents (None for chat)
     embedding_output: list[Any] | None = None  # Embedding vectors when captured, as returned
 ```
 
@@ -1142,12 +1142,19 @@ never joined into one string. An OpenAI Responses call's `instructions`
 is the SDK's string. Chat calls of OpenAI and litellm carry their system
 prompt as a message in `messages`, so their `system` is None.
 
+An OpenAI legacy completions call (`completions.create`) has no
+`messages`: its `prompt`, a string, a list of strings, token ids or a
+list of token-id lists, is stored verbatim in `input`, as litellm's
+`text_completion` stores it, with `messages` empty and `system` and
+`tools` None. Of its request the `prompt` and the `model` are stored.
+
 An argument passed as the Anthropic or OpenAI SDK's sentinel for an
 argument left out (`NOT_GIVEN`, `omit`) was not given: the SDK does not
 send it to the provider, so the stored content holds what it holds for
 an absent argument: None for `system`, `tools` and `input` (a Responses
 call's `instructions`, stored as `system`, a Responses call's `tools` and
-`input`, an embeddings call's `input`), an empty list for `messages`,
+`input`, an embeddings call's `input`, a legacy completion's `prompt`),
+an empty list for `messages`,
 and an empty string for `model`. Wrappers pass them: Google ADK's
 `AnthropicLlm` gives `tools=NOT_GIVEN` for an agent with no tools, the
 OpenAI Agents SDK's `OpenAIChatCompletionsModel` `tools=omit`.
@@ -1352,8 +1359,10 @@ installed SDK lists as a model.
 `OpenAIProvider.estimate_tokens` uses `tiktoken` when installed, falls back to
 `char // 4`. It counts the chat `messages`; for a Responses request it
 counts `instructions` and `input` (a string, or a list of input items) as
-chat-shaped messages, and for an embeddings request the `input`, so every
-OpenAI call path gets a real pre-call estimate. An inline binary payload
+chat-shaped messages, for an embeddings request the `input`, and for a
+legacy completions request the `prompt` (its texts as one user message,
+its token ids as one token each), so every OpenAI call path gets a real
+pre-call estimate. An inline binary payload
 (a `data:` URL, a `file_data` body) is dropped from the text count and
 priced at a fixed allowance of 1,000 tokens each, the order of what the
 provider charges for an image input, so a multi-megabyte image cannot
@@ -1450,9 +1459,12 @@ different levels:
   teardown").
 - **OpenAI** — the `cached_property` descriptors `OpenAI.chat`,
   `AsyncOpenAI.chat`, `OpenAI.responses`, `AsyncOpenAI.responses`,
-  `OpenAI.embeddings`, `AsyncOpenAI.embeddings` on the client classes,
+  `OpenAI.embeddings`, `AsyncOpenAI.embeddings`, `OpenAI.completions`,
+  `AsyncOpenAI.completions` (the legacy completions endpoint) on the
+  client classes,
   replaced with sensor descriptors that wrap the resource on first
-  access (the proxy is kept in the instance `__dict__`, as the
+  access, a session active or not (the proxy is kept in the instance
+  `__dict__`, as the
   `cached_property` keeps the resource, and reports each call to the
   session active at that call, passing it through when there is none or
   the class is unpatched), and the `chat` `cached_property` of the SDK's beta resource
@@ -1474,10 +1486,11 @@ different levels:
   unless the class patch already
   wrapped it. The intercepted call paths are `chat.completions.create()`,
   `.parse()` and `.stream()`, `responses.create()`, `.parse()` and
-  `.stream()`, `embeddings.create()`, and the raw and streaming views of
+  `.stream()`, `embeddings.create()`, the legacy `completions.create()`,
+  and the raw and streaming views of
   those resources (`with_raw_response` / `with_streaming_response`, on
-  the resource or on the client). `create(stream=True)` on chat and
-  Responses is metered from the stream. The `.stream()` helpers build
+  the resource or on the client). `create(stream=True)` on chat,
+  Responses and legacy completions is metered from the stream. The `.stream()` helpers build
   their request by calling `self.create(..., stream=True)`, so the sensor
   runs the SDK's own helper with the sensor's resource proxy as `self`:
   the request takes the stream guard, the helper reads its raw events
@@ -1514,7 +1527,8 @@ different levels:
   raw-view call with `stream=True`) is metered when the caller parses
   it, by the same proxy the Anthropic views use
   (`interceptor/raw_views.py`): a parsed event stream goes to the stream
-  guard, with `stream_options.include_usage` added to a chat request as
+  guard, with `stream_options.include_usage` added to a chat or legacy
+  completions request as
   on `create(stream=True)`. A later `parse()` of the same response gets
   the same guard (the SDK caches the parsed stream, and handing that back
   would let its chunks bypass the guard), and the view's `close()` -- the
@@ -1525,10 +1539,14 @@ different levels:
   path: it never streams, and its `ParsedChatCompletion` /
   `ParsedResponse` carries the usual `usage`. `responses` is OpenAI's
   recommended API for new projects; `embeddings` is common in RAG-heavy
-  pipelines.
+  pipelines. `completions` is the legacy text endpoint, which OpenAI
+  still serves for some models: a model call like the others, reported as
+  one `pre_call` and one `post_call`, with a `prompt` in place of
+  `messages`.
 
   The floor is `openai>=1.26`, the first release whose chat `create`
-  takes the `stream_options` the sensor adds to every streamed chat call;
+  takes the `stream_options` the sensor adds to every streamed chat call
+  (the legacy completions `create` takes them from the same release);
   on an older SDK that call would raise `TypeError` in the caller's code,
   so the interceptor detects the parameter at import and leaves such an
   SDK unpatched, with one warning, rather than break streaming. Before
@@ -1539,21 +1557,20 @@ different levels:
   descriptor (it defines `__set__`, so Python consults it before the
   instance `__dict__`): `__set__` stores the SDK's resource in the
   instance `__dict__` as the constructor intended, and `__get__` hands
-  out the sensor proxy over it while a session is active, kept per
+  out the sensor proxy over it, kept per
   instance and reused while the resource and the session are unchanged,
-  so `client.chat is client.chat` holds; with no session it returns the
-  resource itself. Because the resource stays in the instance `__dict__`,
+  so `client.chat is client.chat` holds. Because the resource stays in the instance `__dict__`,
   a client built before `patch` is metered from its next resource
   access, and `unpatch` deletes the descriptor (its sentinel holds a
   marker, not an original) so every client reads its own resource again.
   The one exception is that SDK's client-level `with_raw_response` /
   `with_streaming_response` view, which the constructor builds over
   whatever `client.chat` (and its siblings) returned at that moment. On
-  a client built before `patch`, or built with no session active, the
+  a client built while the class was not patched, the
   view holds the SDK's own resources and is not metered. On a client
-  built while a session was active, the view holds the sensor's proxies,
+  built while it was, the view holds the sensor's proxies,
   which report each call to the session active at that call and pass it
-  through once the class is unpatched. A resource the
+  through while there is none or the class is unpatched. A resource the
   client class has neither as a descriptor nor as an annotation
   (`responses` before 1.66)
   is left alone. CI's `openai floor` lane runs the OpenAI tests against
@@ -1566,13 +1583,16 @@ different levels:
   generated `Interactions` and `AsyncInteractions` classes behind
   `client.interactions`: see google-genai (Gemini) below.
 
-Three descriptor types on the OpenAI side (`_OpenAIChatDescriptor`,
-`_OpenAIResponsesDescriptor`, `_OpenAIEmbeddingsDescriptor`), driven by an
+Four descriptor types on the OpenAI side (`_OpenAIChatDescriptor`,
+`_OpenAIResponsesDescriptor`, `_OpenAIEmbeddingsDescriptor`,
+`_OpenAILegacyCompletionsDescriptor`), which share one `__get__` and name
+the proxy each hands out, driven by an
 `_OPENAI_PATCH_RESOURCES` table and a shared `_patch_one_resource` helper
-so all three resources use the same code path, with per-resource
+so all four resources use the same code path, with per-resource
 idempotency sentinels `_flightdeck_patched` (chat),
-`_flightdeck_patched_responses` and `_flightdeck_patched_embeddings`. A
-fourth, `_OpenAIBetaChatDescriptor`, replaces `chat` on `Beta` /
+`_flightdeck_patched_responses`, `_flightdeck_patched_embeddings` and
+`_flightdeck_patched_completions`. A
+fifth, `_OpenAIBetaChatDescriptor`, replaces `chat` on `Beta` /
 `AsyncBeta` through the same helper, with the sentinel
 `_flightdeck_patched_beta_chat` on those classes. On
 the Anthropic side a `_flightdeck_patched` sentinel on each resource class
@@ -1589,7 +1609,7 @@ Idempotency: a class carrying its sentinel is skipped. Safe across
 multiple `patch` / `unpatch` cycles.
 
 Pre-existing instance limitation (OpenAI, 1.78 and later): instances
-that accessed `.chat` / `.responses` / `.embeddings` BEFORE `patch` have
+that accessed `.chat` / `.responses` / `.embeddings` / `.completions` BEFORE `patch` have
 the raw resource cached in `instance.__dict__` and bypass the descriptor
 permanently. New instances and new accesses are wrapped correctly. On
 openai before 1.78 such instances are metered from their next access,
@@ -1806,7 +1826,8 @@ call: its policy check runs when it is made (a BLOCK refuses it before
 anything is sent), it is reported once, and its content is captured as
 the session's capture setting says. The OpenAI interceptor asks the mark
 where `client.chat.completions` is resolved (which covers `create` and
-`with_raw_response.create`, streaming or not), at `embeddings.create` and
+`with_raw_response.create`, streaming or not), at `embeddings.create`, at
+the legacy `completions.create` and
 for the chat of a `.stream()` helper's client, the Anthropic patch in its
 patched resource methods (`create`, `stream`, `parse`, on every client
 class and both views) and, for a `wrap()`-built client, in the same
@@ -2496,7 +2517,7 @@ The SDK class patches and the litellm patch deliberately do NOT intercept:
 | Code path | Why not |
 |---|---|
 | `OpenAI.responses.stream(response_id=...)` | Resumes reading a response that was already generated, through `retrieve`; it is not a new call. |
-| `OpenAI.audio.*`, `images.*`, `moderations.*`, `files.*`, `fine_tuning.*`, `completions.*` (legacy) | Utility resources unrelated to LLM inference events. |
+| `OpenAI.audio.*`, `images.*`, `moderations.*`, `files.*`, `fine_tuning.*` | Utility resources unrelated to LLM inference events. |
 | `Anthropic.completions.*` | Legacy completions API; superseded by `messages` / `beta.messages`. |
 | Anthropic `messages.batches.*`, `messages.count_tokens` | Batches are offline work with their own billing and run outside the kill switch and the token budget; `count_tokens` is the sensor's own estimator and makes no inference call. |
 | A raw-view `create(stream=True)` (Anthropic or OpenAI) whose response is never parsed | The event stream is metered once `parse()` hands it to the stream guard. A raw response is not a context manager and has no close hook, so a call whose response is never parsed is reported on the pre-call estimate (as an aborted stream with no chunks when its body was never read) only when the response is collected or the session ends. The streaming view (`with_streaming_response`) always settles at close. |
@@ -3951,7 +3972,7 @@ What the sensor never intercepted it does not pick up later. An SDK
 object first touched while its SDK is unpatched, that is before the
 first `patch` or between `teardown` and the next `patch`, holds the SDK's
 own methods and is not metered again in that process: an OpenAI client's
-`chat` / `responses` / `embeddings` resource first read then (the client
+`chat` / `responses` / `embeddings` / `completions` resource first read then (the client
 caches it), and an Anthropic raw or streaming view
 (`messages.with_raw_response` / `with_streaming_response`) first built
 then. Frameworks touch them for you: a `ChatOpenAI` reads
@@ -3984,11 +4005,11 @@ out under an earlier session), returns the sensor's manager whatever
 the session at the call, and its entry finds the session then; with
 still none, the entry is the SDK's own. An outer interceptor metering
 the call or an unpatched class makes `stream()` return the SDK's own
-manager. So does an OpenAI client whose resource is first read while
+manager. An OpenAI client whose resource is first read while
 the class is patched and no session is active, which happens only
 inside `teardown()`, between the session ending and the patch coming
-off: the class patch hands it the SDK's own resource, and nothing made
-from it is metered. Anthropic's `messages.stream()` calls the SDK's own `stream()`
+off, gets a following proxy like any other: what is made from it is
+policed and reported by the session active when each request leaves. Anthropic's `messages.stream()` calls the SDK's own `stream()`
 when it is called, which reports nothing. A stream still open at
 `teardown` is settled when its session ends (see "Shutdown and
 signals").
@@ -4038,7 +4059,8 @@ instance `__dict__` and a framework may keep for its lifetime
 returns carry a `FollowSession`: each call resolves the active session,
 and passes through when there is none or, for the class patch's
 proxies, when the client class no longer carries the patch's sentinel.
-Such a proxy still holds the session and provider it was built with, to
+Such a proxy still holds the session and provider it was built with
+(none, when no session was active), to
 hand to the proxies it builds, and never reports to them. The provider,
 which carries the capture setting, is rebuilt only when the session
 changes; the lookup costs about 0.2 µs per call on a developer machine
@@ -10174,7 +10196,7 @@ CREATE TABLE event_content (
     messages    JSONB,
     tools       JSONB,
     response    JSONB NOT NULL,
-    "input" JSONB, -- embeddings input, an OpenAI Responses request's input, a Gemini request's contents, an interaction's input
+    "input" JSONB, -- embeddings input, an OpenAI Responses request's input, a legacy completion's prompt, a Gemini request's contents, an interaction's input
     tool_input  JSONB,                 -- tool args / prompt arguments
     tool_output JSONB,                 -- tool results / rendered prompts
     embedding_output JSONB,            -- embeddings vectors, or the cut marker string that replaced them (capture_prompts gate)
@@ -10201,12 +10223,12 @@ would serve it or remove it.
 
 | Column | LLM `pre_call`/`post_call` | `embeddings` | `mcp_tool_call` | `mcp_prompt_get` | LLM `tool_call` | `mcp_resource_read` |
 |---|---|---|---|---|---|---|
-| `messages` | chat history (`[]` for Responses, Gemini and interactions) | `[]` | `[]` | `[]` | `[]` | `[]` |
+| `messages` | chat history (`[]` for Responses, legacy completions, Gemini and interactions) | `[]` | `[]` | `[]` | `[]` | `[]` |
 | `system_prompt` | a `system` given as text: Anthropic `system`, Responses `instructions`, an interaction's `system_instruction`, OpenTelemetry GenAI system instructions given as text, or as an object, number or boolean (its JSON text) | NULL | NULL | NULL | NULL | NULL |
 | `system_blocks` | a `system` given as a list: Anthropic `system` blocks, the parts of a Gemini request's `systemInstruction`, OpenTelemetry GenAI system instructions | NULL | NULL | NULL | NULL | NULL |
 | `tools` | tool definitions, the credentials of hosted tools replaced (see Content Capture) | NULL | NULL | NULL | NULL | NULL |
 | `response` | model response | `{}` | `{}` | `{}` | `{}` | resource body (overflow) |
-| `input` | Responses `input`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
+| `input` | Responses `input`, a legacy completion's `prompt`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
 | `tool_input` | NULL | NULL | tool args | prompt args | tool input | NULL |
 | `tool_output` | NULL | NULL | tool result | rendered messages | NULL (the result is in the next call's messages) | NULL |
 | `embedding_output` | NULL | output vectors, or the marker string that replaced them to fit the event size limit | NULL | NULL | NULL | NULL |
@@ -13261,14 +13283,15 @@ the token line from its `usage`. The rest of the response (its
 settings, `billing`, the text's `annotations`, the rest of `usage`) is
 in the JSON view only. A response whose `output` is not a list shows as
 its JSON. A legacy
-completion (litellm's `text_completion`) shows its stored `input` under
+completion (OpenAI's `completions.create`, litellm's `text_completion`) shows its stored `input` under
 Prompt, the request parameter it holds: a string as written, a list of
 prompts as one box each, token ids as their JSON. The viewer knows
 either call by the stored response's `object`, which the API sets on
 every response object: `"response"` for a Responses call and
-`"text_completion"` for a legacy completion (a chat completion carries
-`chat.completion`, an embeddings response `list`, an Anthropic message
-has none). Neither the event nor the content names the API a call
+`"text_completion"` for a legacy completion, or `"completion"`, which
+OpenAI's own answer to `completions.create` can carry (`gpt-4o-mini`'s
+does); a chat completion carries `chat.completion`, an embeddings
+response `list`, and an Anthropic message has none. Neither the event nor the content names the API a call
 used, and the content's shape alone (no `messages`, an `input`) is the
 same for a Responses call, a legacy completion and an embeddings call.
 A call whose stored response carries no `object` shows no Input or
@@ -14600,6 +14623,18 @@ metered from the usage the provider sends inside the stream:
   The usage chunk is the event that ends the response; stopping at the
   `finish_reason` chunk before it leaves the usage unread, and that call
   reports `aborted` with the pre-call estimate.
+- **OpenAI legacy completions.** As OpenAI chat: the same ask, the same
+  final chunk, hidden from a caller who did not ask for it. A server can
+  refuse a request for carrying `stream_options`, which without the
+  sensor it would not carry, so when the caller set none and the request
+  is answered 400 or 422, the sensor sends it once more as the caller wrote
+  it, and the caller gets that answer: the stream, every chunk as the
+  server sends it, or the refusal of their own request. OpenAI's own API
+  (a host under `openai.com`) takes the field, so there only an error
+  that names it is such a refusal. The call is still one `pre_call` and
+  one `post_call` (or `llm_error`), with the usage if a chunk carries it
+  unasked and the pre-call estimate if none does. Each streamed call to
+  such a server costs one refused request.
 - **OpenAI Responses.** `response.completed` carries `usage`.
 - **litellm.** The sensor leaves litellm's `stream_options` as litellm
   decides them and hides nothing litellm shows. Where litellm sends the
@@ -14665,6 +14700,7 @@ then closes at collection, as it would without the sensor) and queues the
 settle; the next LLM call the sensor intercepts, or the session's end,
 runs it. `messages.stream()`, `messages.create(stream=True)`,
 `chat.completions.create(stream=True)`, `responses.create(stream=True)`,
+`completions.create(stream=True)`,
 OpenAI's `chat.completions.stream()` and `responses.stream()` helpers and
 an event stream parsed from a raw or streaming view all take this path,
 with or without a `with` block
@@ -14760,7 +14796,12 @@ own accumulator, the one the SDK's helpers run on the same events:
 Anthropic's `accumulate_event` (its beta form for `beta.messages`),
 OpenAI's `ChatCompletionStreamState` for chat, and for Responses the
 `Response` the terminal event carries, with `ResponseStreamState` folding
-the deltas before it. The guard feeds the accumulator every event it
+the deltas before it. The SDK has no accumulator for legacy completions,
+whose chunks are `Completion` objects carrying the next piece of each
+choice: the sensor joins them by choice index, `text` and the `logprobs`
+lists appended, into the `Completion` a plain call returns (without the
+`obfuscation` padding OpenAI adds to each chunk), and only with
+capture on, since the endpoint has no tools. The guard feeds the accumulator every event it
 reads, the usage chunk it hides from the caller included, and at the
 settle:
 
@@ -20583,6 +20624,7 @@ on any box.
 | `make playground-google-genai` | `playground/43_google_genai.py` |
 | `make playground-google-interactions` | `playground/52_google_interactions.py` |
 | `make playground-tool-credentials` | `playground/53_tool_credentials.py` |
+| `make playground-openai-completions` | `playground/54_openai_completions.py` |
 | `make playground-langchain` | `playground/03_langchain.py` |
 | `make playground-langgraph` | `playground/04_langgraph.py` |
 | `make playground-llamaindex` | `playground/05_llamaindex.py` |

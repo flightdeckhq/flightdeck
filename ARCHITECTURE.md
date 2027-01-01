@@ -11078,6 +11078,11 @@ the per-agent landing page. Query params:
 - `bucket` (optional): `hour`, `day`, `week`. Derived from
   `period` when omitted (1h / 24h → `hour`; 7d / 30d → `day`).
 
+The window starts `period` before the server's present moment and ends
+five minutes after it, as far ahead as ingestion accepts an event's date
+(see Validation rules), so an agent whose clock runs ahead of the
+server's has its newest calls counted at once.
+
 Returns:
 
 - `totals.tokens`: `SUM(events.tokens_total)` over `post_call` and

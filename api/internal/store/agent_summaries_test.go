@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +92,62 @@ func TestAgentSummaries_EachAgentHasItsOwnNumbers(t *testing.T) {
 				t.Error("a bucket outside hour, day and week is accepted")
 			}
 		})
+	}
+}
+
+// A call dated ahead of the server's clock, as far as ingestion accepts
+// one, is in the agent's numbers at once: totals, cost coverage and
+// series. One dated past that bound, which ingestion refuses, is not.
+func TestAgentSummary_CountsACallFromAClockThatRunsAhead(t *testing.T) {
+	for _, b := range storagetest.Backends(t) {
+		t.Run(string(b), func(t *testing.T) {
+			ctx := context.Background()
+			s := newIsolatedStore(t, b)
+			now := testNow()
+			agent, session := randomUUID(t), randomUUID(t)
+			seedAgent(t, s, agent, now, now, 0, 0)
+			seedSessionRow(t, s, session, agent, "ahead", nil, nil, `{}`, now, 0)
+			// Half a minute inside the bound and a minute outside it.
+			for tokens, lead := range map[int]time.Duration{
+				100: clientClockLead - 30*time.Second,
+				7:   clientClockLead + time.Minute,
+			} {
+				if _, err := s.db.ExecContext(ctx, `
+					INSERT INTO events (session_id, flavor, event_type, model, billing_mode, tokens_input, tokens_total, latency_ms, occurred_at)
+					VALUES ($1, 'ahead', 'post_call', 'no-price', 'metered', $2, $2, 40, $3)`,
+					session, tokens, now.Add(lead)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := s.AgentSummary(ctx, AgentSummaryParams{AgentID: agent, Period: "1h", Bucket: "day"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := AgentSummaryTotals{Tokens: 100, Sessions: 1, LatencyP50MS: 40, LatencyP95MS: 40,
+				PartialEstimate: true, ModelsUnpriced: []string{"no-price"}, BillingModes: []string{"metered"}}
+			if !reflect.DeepEqual(got.Totals, want) {
+				t.Errorf("totals\n got %+v\nwant %+v", got.Totals, want)
+			}
+			if len(got.Series) != 1 || got.Series[0].Tokens != 100 {
+				t.Errorf("series = %+v, want the one call", got.Series)
+			}
+		})
+	}
+}
+
+// The summary's window ends where ingestion stops accepting an event's
+// date.
+func TestClientClockLead_IsIngestionsBound(t *testing.T) {
+	src, err := os.ReadFile("../../../ingestion/internal/handlers/events.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^\s*maxClockSkewFuture\s*=\s*(\d+) \* time\.Minute$`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("ingestion no longer declares maxClockSkewFuture in minutes")
+	}
+	if minutes, _ := strconv.Atoi(string(m[1])); time.Duration(minutes)*time.Minute != clientClockLead {
+		t.Errorf("clientClockLead is %s, ingestion accepts %d minutes", clientClockLead, minutes)
 	}
 }
 

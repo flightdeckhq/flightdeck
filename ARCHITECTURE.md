@@ -10450,9 +10450,10 @@ still undelivered then has expired: no response carries it, so the client
 never learns of it, and it is pending no longer, so `has_pending_directive`
 is false, the run drawer of a live run offers Stop Agent again, and the
 next call past a block limit writes a new stop (a `warn` or `degrade` that
-expired is not written again; see Policy evaluator). Nothing sweeps expired
-rows: each statement that looks for a pending directive compares its
-`issued_at`, and the row stays as it is, with `delivered_at` null. Seven
+expired is not written again while the worker remembers having written it;
+see Policy evaluator). Nothing sweeps expired rows: each statement that
+looks for a pending directive compares its `issued_at`, and the row stays as
+it is, with `delivered_at` null. Seven
 days are longer than the pauses of a run somebody means to go on with, a
 weekend or a few days off, so a Stop issued before one holds after it. A
 session that sends its next event later than that has been resumed, and
@@ -11838,8 +11839,10 @@ JSON.
 `withRESTTimeout` middleware wraps every REST handler in
 `http.TimeoutHandler` with a 30-second limit (answering `503` with
 `{"error":"request timeout"}`) so a slow store query cannot hold an HTTP
-goroutine forever. A request the client cancelled before that ends with
-the status `499` instead (see Metrics > Request latency). The WebSocket
+goroutine forever. A request the client cancelled ends with the status
+`499` instead, unless it did so in the last 5 of the 30 seconds: that one
+counts as out of time and keeps the `503`, or what its handler answered
+first (see Metrics > Request latency). The WebSocket
 route `/v1/stream` is registered WITHOUT
 this wrapper — the WebSocket pump runs for the lifetime of a client
 connection and sets a write deadline of 10 seconds for each message. Its

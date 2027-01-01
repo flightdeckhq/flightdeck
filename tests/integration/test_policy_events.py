@@ -164,6 +164,27 @@ def test_policy_block_event_round_trips() -> None:
     assert payload.get("token_limit") == 10000
 
 
+def test_the_directives_reason_is_stored_on_a_warn_and_a_block() -> None:
+    """The reason a hook client sends beside policy_decision reaches
+    payload.reason on those two event types and no other, and the decision
+    keeps its own."""
+    sid, flavor = _seed_session("reason")
+    sent = {
+        "policy_warn": "token_budget_warning",
+        "policy_block": "token_budget_exceeded",
+        "policy_degrade": "token_budget_degrade",
+    }
+    for event_type, reason in sent.items():
+        post_event(make_event(sid, flavor, event_type, source="server", reason=reason))
+    _wait_for_event_count(sid, 1 + len(sent))
+    stored = {e["event_type"]: e["payload"] for e in _fetch_events(sid) if e["payload"]}
+    assert stored["policy_warn"]["reason"] == "token_budget_warning"
+    assert stored["policy_block"]["reason"] == "token_budget_exceeded"
+    assert "reason" not in stored["policy_degrade"]
+    for event_type in sent:
+        assert stored[event_type]["policy_decision"]["reason"].endswith(event_type)
+
+
 # ---------------------------------------------------------------------------
 # IT-4: policy events appear in session detail in chronological order
 # ---------------------------------------------------------------------------

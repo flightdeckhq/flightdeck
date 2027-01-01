@@ -58,6 +58,7 @@ from .conftest import (
     exec_sql,
     instant,
     query_rows,
+    session_exists_in_fleet,
     wait_until,
 )
 
@@ -329,10 +330,19 @@ def _mock_openai_chat(
 
 
 def _post_directive(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    """POST /v1/directives directly to the query API. Never raises on 4xx."""
+    """POST /v1/directives directly to the query API. Never raises on 4xx.
+
+    A directive for a session the worker has not stored yet is a 404, and
+    init returns before it has, so the row is waited for first."""
     import urllib.error
     import urllib.request
 
+    if session_id := body.get("session_id"):
+        wait_until(
+            lambda: session_exists_in_fleet(session_id),
+            timeout=10,
+            msg=f"session {session_id} was not stored",
+        )
     data = json.dumps(body).encode()
     req = urllib.request.Request(
         f"{API_URL}/v1/directives",

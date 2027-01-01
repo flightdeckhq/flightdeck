@@ -26,6 +26,12 @@ func randomUUID(t *testing.T) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// issuedRecently is a time the tests date their directives from: two hours
+// ago, well inside storage.DirectiveLifetime.
+func issuedRecently() time.Time {
+	return time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+}
+
 // seedSession stores a session of flavor and removes it when the test
 // ends.
 func seedSession(t *testing.T, db *storage.DB, id, flavor string) {
@@ -82,7 +88,7 @@ func TestLookupPendingOnBothBackends(t *testing.T) {
 			t.Fatalf("LookupPending with nothing pending = %+v, %v; want nil, nil", d, err)
 		}
 
-		base := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+		base := issuedRecently()
 		custom := seedDirective(t, db, mine, flavor, "custom", base.Add(2*time.Minute),
 			`{"directive_name":"reload","fingerprint":"abc","parameters":{"level":2}}`)
 		shutdown := seedDirective(t, db, mine, flavor, "shutdown", base, "")
@@ -152,7 +158,7 @@ func TestLookupPendingBreaksAnIssuedAtTie(t *testing.T) {
 		session := randomUUID(t)
 		seedSession(t, db, session, flavor)
 
-		issuedAt := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+		issuedAt := issuedRecently()
 		const directives = 12
 		issued := make([]string, 0, directives)
 		for i := range directives {
@@ -254,7 +260,7 @@ func TestLookupPendingCoversTheListedSessions(t *testing.T) {
 		seedSession(t, db, root, rootFlavor)
 		seedSession(t, db, stranger, childFlavor)
 
-		base := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+		base := issuedRecently()
 		strangers := seedDirective(t, db, stranger, childFlavor, "shutdown", base.Add(-time.Hour), "")
 		rootFlavors := seedDirective(t, db, "", rootFlavor, "degrade", base.Add(-time.Hour), "")
 		type taken struct{ id, session string }
@@ -407,7 +413,7 @@ func TestLookupPendingForRun(t *testing.T) {
 		deep := seedSubAgent(t, db, underClosed, childFlavor, "idle")
 		strangersChild := seedSubAgent(t, db, stranger, childFlavor, "active")
 
-		base := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+		base := issuedRecently()
 		older := base.Add(-time.Hour)
 		left := []string{
 			seedDirective(t, db, above, flavor, "shutdown", older, ""),
@@ -506,7 +512,7 @@ func TestLookupPendingForRunBreaksAnIssuedAtTie(t *testing.T) {
 		root := randomUUID(t)
 		seedSession(t, db, root, flavor)
 		addressees := []string{seedSubAgent(t, db, root, flavor, "active"), root, ""}
-		issuedAt := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+		issuedAt := issuedRecently()
 		var want, got []string
 		for i := range 12 {
 			want = append(want, seedDirective(t, db, addressees[i%3], flavor, "warn", issuedAt, ""))
@@ -575,6 +581,53 @@ func TestLookupPendingForRunDeliversOnce(t *testing.T) {
 	})
 }
 
+// A directive nobody fetched within storage.DirectiveLifetime has expired:
+// no lookup takes it, whether it was addressed to the session, to one the
+// event listed, to the flavor or to a sub-agent of the run, and its row
+// stays undelivered. One a little younger is still delivered.
+func TestLookupsLeaveAnExpiredDirective(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		s := NewStore(db)
+		flavor := "directive-expired-" + randomUUID(t)[:8]
+		root := randomUUID(t)
+		seedSession(t, db, root, flavor)
+		child := seedSubAgent(t, db, root, flavor, "active")
+
+		// A minute either side of the limit, more than the test takes.
+		limit := time.Now().UTC().Add(-storage.DirectiveLifetime)
+		var expired []string
+		for _, addressee := range []string{root, child, ""} {
+			expired = append(expired, seedDirective(t, db, addressee, flavor, "shutdown", limit.Add(-time.Minute), ""))
+		}
+		lookups := map[string]func() (*Directive, error){
+			"an event":      func() (*Directive, error) { return s.LookupPending(ctx, []string{root, child}) },
+			"the run's own": func() (*Directive, error) { return s.LookupPendingForRun(ctx, root) },
+		}
+		for name, lookup := range lookups {
+			if d, err := lookup(); err != nil || d != nil {
+				t.Errorf("%s with only expired directives = %+v, %v; want nothing", name, d, err)
+			}
+			for _, addressee := range []string{root, child, ""} {
+				id := seedDirective(t, db, addressee, flavor, "shutdown", limit.Add(time.Minute), "")
+				if d, err := lookup(); err != nil || d == nil || d.ID != id {
+					t.Errorf("%s with a younger one for %q = %+v, %v; want %s", name, addressee, d, err, id)
+				}
+			}
+		}
+		for i, id := range expired {
+			var pending bool
+			if err := db.Reader().QueryRowContext(ctx,
+				`SELECT delivered_at IS NULL FROM directives WHERE id = $1`, id).Scan(&pending); err != nil {
+				t.Fatal(err)
+			}
+			if !pending {
+				t.Errorf("expired directive %d was marked delivered", i)
+			}
+		}
+	})
+}
+
 // On SQLite both lookups search the index on session_id, with and
 // without statistics on the table: neither reads the directives pending
 // for other sessions, those of the session's own flavor included.
@@ -588,15 +641,15 @@ func TestLookupsReadOnlyTheirOwnDirectivesOnSQLite(t *testing.T) {
 	for range 200 {
 		seedDirective(t, db, randomUUID(t), flavor, "shutdown", time.Now().UTC(), "")
 	}
-	now := time.Now().UTC()
+	times := lookupTimes()
 	lookups := []struct {
 		name, query string
 		args        []any
 		searches    int // of directives, the UPDATE's own by id aside
 	}{
-		{"one session", s.takePending[0], []any{now, session}, 2},
-		{"two sessions", s.takePending[1], []any{now, session, listed}, 2},
-		{"a run", s.takePendingForRun, []any{now, session}, 3},
+		{"one session", s.takePending[0], append(times, session), 2},
+		{"two sessions", s.takePending[1], append(times, session, listed), 2},
+		{"a run", s.takePendingForRun, append(times, session), 3},
 	}
 	for _, statistics := range []bool{false, true} {
 		if statistics {

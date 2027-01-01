@@ -857,6 +857,69 @@ async def test_litellm_aembedding_through_the_openai_sdk_emits_exactly_one_embed
     assert len(_events_of(session, "pre_call")) == 1
 
 
+# A text of EMBEDDED_TOKENS tokens (one a word), and every form an
+# embeddings ``input`` takes with the tokens in it.
+EMBEDDED_TOKENS = 500
+EMBEDDED_TEXT = " ".join(["hello"] * EMBEDDED_TOKENS)
+EMBEDDING_INPUTS: dict[str, tuple[Any, int]] = {
+    "string": (EMBEDDED_TEXT, EMBEDDED_TOKENS),
+    "strings": ([EMBEDDED_TEXT, EMBEDDED_TEXT], 2 * EMBEDDED_TOKENS),
+    "token ids": (list(range(EMBEDDED_TOKENS)), EMBEDDED_TOKENS),
+    "token-id lists": (
+        [list(range(EMBEDDED_TOKENS)), list(range(EMBEDDED_TOKENS))],
+        2 * EMBEDDED_TOKENS,
+    ),
+}
+# A limit every one of them is above, and a two-letter input is below.
+EMBEDDING_LIMIT = EMBEDDED_TOKENS // 2
+
+
+def _embed(transport: _EmbeddingsTransport, given: Any, is_async: bool) -> Any:
+    kwargs = {"model": "text-embedding-3-small", "input": given}
+    if is_async:
+        return asyncio.run(litellm.aembedding(**kwargs, client=_async_sdk_client(transport)))
+    return litellm.embedding(**kwargs, client=_sdk_client(transport))
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("form", EMBEDDING_INPUTS)
+def test_the_pre_call_of_a_litellm_embedding_counts_its_input(
+    session: Session, form: str, is_async: bool
+) -> None:
+    given, tokens = EMBEDDING_INPUTS[form]
+    _embed(_EmbeddingsTransport(), given, is_async)
+    (pre_call,) = _events_of(session, "pre_call")
+    assert pre_call["tokens_input"] == pytest.approx(tokens, rel=0.05)
+    assert pre_call["estimated_via"] == "tiktoken"
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("form", EMBEDDING_INPUTS)
+def test_a_block_threshold_sees_the_size_of_a_litellm_embedding(
+    session: Session, form: str, is_async: bool
+) -> None:
+    session.policy = PolicyCache(token_limit=EMBEDDING_LIMIT, block_at_pct=100)
+    transport = _EmbeddingsTransport()
+    _embed(transport, "hi", is_async)
+    assert len(transport.requests) == 1
+    with pytest.raises(BudgetExceededError):
+        _embed(transport, EMBEDDING_INPUTS[form][0], is_async)
+    assert len(transport.requests) == 1
+    assert len(_events_of(session, "policy_block")) == 1
+
+
+def test_a_warn_threshold_sees_the_size_of_a_litellm_embedding(session: Session) -> None:
+    session.policy = PolicyCache(
+        token_limit=2 * EMBEDDED_TOKENS, warn_at_pct=40, degrade_at_pct=100, block_at_pct=100
+    )
+    transport = _EmbeddingsTransport()
+    _embed(transport, "hi", is_async=False)
+    assert _events_of(session, "policy_warn") == []
+    _embed(transport, EMBEDDED_TEXT, is_async=False)
+    assert len(_events_of(session, "policy_warn")) == 1
+    assert len(transport.requests) == 2
+
+
 def test_sensor_embeddings_create_passes_through_under_the_mark() -> None:
     from flightdeck_sensor.interceptor.openai import SensorEmbeddings
 

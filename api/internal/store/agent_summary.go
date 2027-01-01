@@ -19,8 +19,8 @@ type AgentSummaryParams struct {
 	// well-formed query either way.
 	AgentID string
 	// Period is one of ``1h``, ``24h``, ``7d``, ``30d``. Drives
-	// the lower bound of the window (``now - period``). The
-	// handler rejects unknown values.
+	// the lower bound of the window (``now - period``); its end is
+	// clientClockLead after now. The handler rejects unknown values.
 	Period string
 	// Bucket is one of ``hour``, ``day``, ``week`` and feeds the
 	// time truncation. Default is derived from Period at the
@@ -89,6 +89,13 @@ type AgentSummariesResponse struct {
 	Bucket    string                 `json:"bucket"`
 	Summaries []AgentSummaryResponse `json:"summaries"`
 }
+
+// clientClockLead is how far past the server's present moment a summary's
+// window ends: as far ahead as ingestion accepts an event's timestamp
+// (maxClockSkewFuture in its handlers; a test keeps the two equal). An
+// agent whose clock runs ahead of the server's dates its newest calls
+// there, and a window that ended now would leave them out.
+const clientClockLead = 5 * time.Minute
 
 // agentSummaryPeriodToDuration maps the four supported period
 // vocabulary values to their lower-bound offsets. Centralised so
@@ -213,8 +220,8 @@ func (s *Store) agentSummaries(
 		return nil, fmt.Errorf("invalid bucket: %s", bucketName)
 	}
 
-	end := time.Now().UTC()
-	start := end.Add(-dur)
+	now := time.Now().UTC()
+	start, end := now.Add(-dur), now.Add(clientClockLead)
 	d := s.d
 
 	// An agent the queries return no row for had no activity.

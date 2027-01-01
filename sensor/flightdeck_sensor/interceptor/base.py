@@ -167,7 +167,8 @@ _KEY_PARTIAL_TOKENS_OUTPUT = "partial_tokens_output"
 # * Inner side: at the point where the SDK wrapper would otherwise enter
 #   the sensor, ``if outer_call_owns(<sdk>): return <the raw path>``.
 #   openai.py does this where ``client.chat.completions`` is resolved
-#   (SensorChat.completions), in SensorEmbeddings.create and for the
+#   (SensorChat.completions), in SensorEmbeddings.create, in
+#   SensorLegacyCompletions.create and for the
 #   chat of a ``.stream()`` helper's client; anthropic.py in the patched
 #   resource methods (_intercepting_method) and, for a wrap()-built
 #   client, in SensorMessages.create / stream / parse; google_genai.py in
@@ -345,20 +346,23 @@ class SessionProxy:
     ``wrap()`` returns do: then each call reports to the session active
     at that call, and with none (or the class unpatched) goes to the SDK
     untouched (see :class:`FollowSession`). A following proxy still holds
-    the session and provider it was built with, which it hands to the
-    proxies it builds and never reports to."""
+    the session and provider it was built with (none, when no session was
+    active), which it hands to the proxies it builds and never reports
+    to."""
 
     def __init__(
         self,
         real: Any,
-        session: Session,
+        session: Session | None,
         provider: Any,
         *,
         is_async: bool = False,
         follow: FollowSession | None = None,
     ) -> None:
         self._real = real
-        self._session = session
+        # None, as the provider, only on a following proxy: one without
+        # ``follow`` is built over the session it reports to.
+        self._session: Any = session
         self._provider = provider
         self._is_async = is_async
         self._follow = follow
@@ -1394,7 +1398,7 @@ def _keep_the_copy_sent(
     """For a stream manager the SDK made when the call was made, once it
     has sent its request: keep, as what content capture stores, the copy
     of the arguments taken at the moment the SDK built that request. A
-    release builds it when ``stream()`` is called (anthropic 0.86) or when
+    release builds it when ``stream()`` is called (anthropic 0.87) or when
     the manager is entered (anthropic 2.x), and no release number is
     read: the two copies differ only when the caller changed its
     arguments in between, and then the request the stream answered says
@@ -3334,7 +3338,7 @@ class StreamHelperCall:
         # A second request from the same arguments. An iterator the sensor
         # read into a list is sent whole again. When the sensor failed to
         # read the arguments, one of theirs was handed to the SDK as it is,
-        # and an SDK that read it at the call (anthropic 0.86; 2.x reads it
+        # and an SDK that read it at the call (anthropic 0.87; 2.x reads it
         # on entry) finds it used up here: the API then refuses empty
         # messages, and takes empty tools.
         return sent, _returning(self._send(**_sending(session, sent)))

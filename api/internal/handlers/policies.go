@@ -50,7 +50,10 @@ func EffectivePolicyHandler(s store.Querier) http.HandlerFunc {
 
 // PolicyRequest is the request body for creating/updating a policy.
 type PolicyRequest struct {
-	Scope        string  `json:"scope"`
+	// org, flavor or session.
+	Scope string `json:"scope"`
+	// The flavor's name, or the session's id (a UUID, also of a session
+	// that has not started yet). Empty for org.
 	ScopeValue   string  `json:"scope_value"`
 	TokenLimit   *int64  `json:"token_limit"`
 	WarnAtPct    *int    `json:"warn_at_pct"`
@@ -66,6 +69,11 @@ func validatePolicyRequest(r PolicyRequest) string {
 	}
 	if r.Scope != "org" && r.ScopeValue == "" {
 		return "scope_value is required for flavor and session scope"
+	}
+	// Whether the session exists is not asked: a client can choose its
+	// session id, so its policy can be written before its first event.
+	if r.Scope == "session" && !uuidRE.MatchString(r.ScopeValue) {
+		return "scope_value must be a session id (a UUID) for session scope"
 	}
 	if r.WarnAtPct != nil && (*r.WarnAtPct < 1 || *r.WarnAtPct > 99) {
 		return "warn_at_pct must be 1-99"
@@ -154,7 +162,7 @@ func PoliciesListHandler(s store.Querier) http.HandlerFunc {
 // @Produce      json
 // @Param        policy  body      PolicyRequest  true  "Policy definition"
 // @Success      201  {object}  store.Policy
-// @Failure      400  {object}  ErrorResponse  "invalid body, thresholds, or a degrade_to that is not a current, priced model"
+// @Failure      400  {object}  ErrorResponse  "invalid body, scope_value (not a UUID for a session) or thresholds, or a degrade_to that is not a current, priced model"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/policies [post]
@@ -203,7 +211,7 @@ func PolicyCreateHandler(s store.Querier) http.HandlerFunc {
 // @Param        id      path      string         true  "Policy UUID"
 // @Param        policy  body      PolicyRequest  true  "Policy definition"
 // @Success      200  {object}  store.Policy
-// @Failure      400  {object}  ErrorResponse  "id is not a UUID, or the body, the thresholds or a changed degrade_to is not valid"
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID, or the body, the scope_value (not a UUID for a session), the thresholds or a changed degrade_to is not valid"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      404  {object}  ErrorResponse  "Policy not found"
 // @Failure      500  {object}  ErrorResponse

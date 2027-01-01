@@ -881,8 +881,7 @@ def test_an_iterator_given_to_litellm_fails_as_without_the_sensor(
     estimate = provider_cls().estimate_tokens(build(_as_list))[0]
     counted = [e["tokens_input"] for e in _events(session) if e.get("tokens_input") is not None]
     assert counted[:1] == [estimate]
-    if entry != "embedding":  # the litellm embedding estimate reads no input
-        assert estimate > len(PROMPT) // 8
+    assert estimate > len(PROMPT) // 8
 
 
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
@@ -911,7 +910,7 @@ def test_an_iterator_litellm_can_copy_reaches_the_provider_as_without_the_sensor
         return litellm.completion(**kwargs)
 
     def outcome() -> tuple[str, Any]:
-        # litellm 1.83 leaves an async call's success-logging coroutine
+        # litellm 1.95 leaves an async call's success-logging coroutine
         # queued on the call's event loop once it closes, and drops it,
         # never awaited, when the next call runs on a new loop: with or
         # without the sensor, inside this test, which makes the call twice.
@@ -1240,7 +1239,7 @@ def test_a_blocked_call_with_a_failing_iterator_sends_nothing(
     SDK reads the iterator no earlier than that, so the BLOCK raises
     first, as for any call. One exception: Anthropic's
     ``messages.stream()`` on a release whose ``stream()`` reads its
-    arguments (anthropic 0.86). That ``stream()`` raises the iterator's
+    arguments (anthropic 0.87). That ``stream()`` raises the iterator's
     error before any request is made, so nothing is sent or refused, and
     the caller gets what it gets without the sensor at that moment: the
     call is reported as one the SDK refused (``pre_call`` and
@@ -1282,7 +1281,7 @@ def test_a_blocked_stream_helper_whose_iterator_reads_is_refused_at_entry(
     provider: respx.MockRouter, monkeypatch: pytest.MonkeyPatch, is_async: bool
 ) -> None:
     """An iterator ``messages.stream()`` reads without failing, when it is
-    called (anthropic 0.86) or on entry (2.x): ``stream()`` returns the
+    called (anthropic 0.87) or on entry (2.x): ``stream()`` returns the
     manager on either release, and the BLOCK refuses the entry before the
     request goes out, reporting the refusal."""
     routed = provider.routes["anthropic"]

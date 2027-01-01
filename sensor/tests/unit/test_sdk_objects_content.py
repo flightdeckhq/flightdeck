@@ -17,7 +17,7 @@ through one code path, ``base.materialise_iterators``, for every entry
 point); sync and async, and one streamed call per provider, check that the
 async and stream intercepts reach it too. The oracle is the request the
 mocked provider received, in the same environment, so a row holds for the
-SDK release the lane installs (anthropic 0.86 writes a model by field
+SDK release the lane installs (anthropic 0.87 writes a model by field
 name, 2.x by alias).
 """
 

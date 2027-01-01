@@ -617,7 +617,7 @@ def _behind_litellm(exc: BaseException) -> BaseException:
 
     * ``MidStreamFallbackError``, which a stream that fails raises so that
       a Router runs its fallbacks, carries it as ``original_exception``.
-    * ``APIConnectionError``, which litellm 1.83 raises with a status of 500
+    * ``APIConnectionError``, which litellm 1.95 raises with a status of 500
       for the error of a provider it has no mapping for, is raised while
       that error is handled. Only a 404 is looked for: every other status
       keeps litellm's own reading.

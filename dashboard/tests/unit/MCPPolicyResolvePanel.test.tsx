@@ -34,6 +34,16 @@ describe("MCPPolicyResolvePanel", () => {
     expect(resolveMock).not.toHaveBeenCalled();
   });
 
+  it("says beside the preview that a deny entry for a reported name is not in it", () => {
+    render(<MCPPolicyResolvePanel flavor="prod" scopeKey="prod" />);
+    expect(screen.queryByTestId("mcp-policy-resolve-panel-note-prod")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("mcp-policy-resolve-panel-toggle-prod"));
+    expect(screen.getByTestId("mcp-policy-resolve-panel-note-prod")).toHaveTextContent(
+      "Compares the address only: the sensor also applies a deny entry for the name a server reports (named://unidentified/<name>), so it can refuse a server shown as Allow here.",
+    );
+  });
+
   it("fetches a debounced /resolve once expanded with both fields filled", async () => {
     resolveMock.mockResolvedValue({
       decision: "allow",

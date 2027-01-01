@@ -818,7 +818,8 @@ So `halt` keeps an agent from starting without the control plane. It does
 not keep a running agent from going on without it: no model call is
 refused because the control plane is unreachable. A Stop or another
 directive issued to the session meanwhile does not arrive until the control
-plane answers again. It stays pending until then, and comes with the answer
+plane answers again. It stays pending until then, for seven days at most
+(see Database > `directives`), and comes with the answer
 to an event or a heartbeat the sensor sends: one directive with each
 answer, the oldest first. (One that was in an answer lost on the way counts
 as delivered and is not sent again.) What the sensor holds stays in force
@@ -1125,7 +1126,7 @@ class Provider(Protocol):
 class PromptContent:
     """Raw content extracted from a single LLM call or embeddings request."""
     system: str | list | None       # Anthropic system (text or content blocks); OpenAI Responses instructions; the parts of a Gemini request's systemInstruction
-    messages: list[dict]            # Full messages array verbatim (empty for Responses and Gemini)
+    messages: list[dict]            # Full messages array verbatim (empty for Responses, legacy completions and Gemini)
     tools: list[dict] | None        # Tool definitions if provided, the credentials of hosted tools replaced
     response: dict                  # Full response as dict
     provider: str                   # "anthropic", "openai", "litellm" or "google"
@@ -1133,7 +1134,7 @@ class PromptContent:
     session_id: str
     event_id: str
     captured_at: str                # ISO 8601 UTC
-    input: str | list | None = None                    # Embeddings or Responses input, a Gemini request's contents (None for chat)
+    input: str | list | None = None                    # Embeddings or Responses input, a legacy completion's prompt, a Gemini request's contents (None for chat)
     embedding_output: list[Any] | None = None  # Embedding vectors when captured, as returned
 ```
 
@@ -1144,12 +1145,19 @@ never joined into one string. An OpenAI Responses call's `instructions`
 is the SDK's string. Chat calls of OpenAI and litellm carry their system
 prompt as a message in `messages`, so their `system` is None.
 
+An OpenAI legacy completions call (`completions.create`) has no
+`messages`: its `prompt`, a string, a list of strings, token ids or a
+list of token-id lists, is stored verbatim in `input`, as litellm's
+`text_completion` stores it, with `messages` empty and `system` and
+`tools` None. Of its request the `prompt` and the `model` are stored.
+
 An argument passed as the Anthropic or OpenAI SDK's sentinel for an
 argument left out (`NOT_GIVEN`, `omit`) was not given: the SDK does not
 send it to the provider, so the stored content holds what it holds for
 an absent argument: None for `system`, `tools` and `input` (a Responses
 call's `instructions`, stored as `system`, a Responses call's `tools` and
-`input`, an embeddings call's `input`), an empty list for `messages`,
+`input`, an embeddings call's `input`, a legacy completion's `prompt`),
+an empty list for `messages`,
 and an empty string for `model`. Wrappers pass them: Google ADK's
 `AnthropicLlm` gives `tools=NOT_GIVEN` for an agent with no tools, the
 OpenAI Agents SDK's `OpenAIChatCompletionsModel` `tools=omit`.
@@ -1213,16 +1221,16 @@ which then raises the same exception. So the SDK raises it where it reads
 that argument, as without the sensor, whichever release is installed:
 the call itself, the await of an async call, or the entering of a stream
 manager (`messages.stream()`, `chat.completions.stream()`,
-`with_streaming_response`): anthropic 0.86 raises it when `stream()` is
+`with_streaming_response`): anthropic 0.87 raises it when `stream()` is
 called, 2.x when the manager is entered. The call is reported as any call
 the SDK rejects before sending: an `llm_error` after its `pre_call`
-(raised by anthropic 0.86's `stream()`, which makes no request, it has
+(raised by anthropic 0.87's `stream()`, which makes no request, it has
 no policy check, so the caller gets the SDK's exception). An
 SDK that never reads that argument sends the call, which is metered as
 any other. The sensor reads an Anthropic
 `messages.stream()` call's iterators when `stream()` is called, so that
 the estimate is made before the manager is returned.
-anthropic 0.86 reads them there too, but anthropic 2.x reads them only
+anthropic 0.87 reads them there too, but anthropic 2.x reads them only
 when the manager is entered, so on 2.x a lazy generator's own side
 effects run earlier than without the sensor. With no session active the
 arguments are not read, except a stream helper's on a patched class or
@@ -1298,7 +1306,7 @@ made (an async one when awaited), when `create(stream=True)` or a raw
 view is called (awaited), and when a streaming view
 (`with_streaming_response`) is entered. An Anthropic `messages.stream()`
 call reaches the SDK's own `stream()` when the caller makes it, and the
-SDK builds the request then (anthropic 0.86) or when the manager is
+SDK builds the request then (anthropic 0.87) or when the manager is
 entered (2.x). So the arguments are copied at both moments, the second
 time as the SDK holds them then, with each pydantic model in them read
 again. When the two copies differ (the caller changed its arguments in
@@ -1354,13 +1362,21 @@ installed SDK lists as a model.
 `OpenAIProvider.estimate_tokens` uses `tiktoken` when installed, falls back to
 `char // 4`. It counts the chat `messages`; for a Responses request it
 counts `instructions` and `input` (a string, or a list of input items) as
-chat-shaped messages, and for an embeddings request the `input`, so every
-OpenAI call path gets a real pre-call estimate. An inline binary payload
+chat-shaped messages, for an embeddings request the `input`, and for a
+legacy completions request the `prompt` (its texts as one user message,
+its token ids as one token each), so every OpenAI call path gets a real
+pre-call estimate. An inline binary payload
 (a `data:` URL, a `file_data` body) is dropped from the text count and
 priced at a fixed allowance of 1,000 tokens each, the order of what the
 provider charges for an image input, so a multi-megabyte image cannot
 estimate as hundreds of thousands of tokens and trip a policy limit
-before the call. `GoogleProvider.estimate_tokens` counts the characters
+before the call. `LitellmProvider.estimate_tokens` uses litellm's
+`token_counter`, which picks the tokeniser by the model, and falls back to
+`char // 4`. It counts a chat call's `messages`, and for
+`litellm.embedding` / `aembedding` the `input`: the text of a string or a
+list of strings, one token for each id of a list of token ids or of
+token-id lists, and the same fixed allowance for an inline `data:` URL.
+`GoogleProvider.estimate_tokens` counts the characters
 of `contents`, the config's `system_instruction` and its `tools` at
 `char // 4`, with each inline payload (a `Blob`'s data, a PIL image)
 priced at the same 1,000-token allowance instead of its bytes (Gemini
@@ -1403,10 +1419,10 @@ different levels:
   first touched after `patch` is intercepted too, while a view first
   touched before `patch` keeps the unpatched method and is not metered
   (a strict `xfail` test pins it). The patch imports the SDK's private module
-  layout; the floor is `anthropic>=0.86`, the lowest release carrying
-  it, and CI's `SDK floors` lane runs the unit suite against 0.86.0. An
-  installed SDK below the
-  floor is reported once, when the sensor first patches it, with a
+  layout; the floor is `anthropic>=0.87` (0.86 carries that layout too,
+  but has published advisories that 0.87.0 fixes), and CI's `SDK floors`
+  lane runs the unit suite against 0.87.0. An installed SDK without the
+  layout is reported once, when the sensor first patches it, with a
   warning rather than silently left unmetered. The raw view returns a response whose body is
   already read, and is metered like a plain call, from the message its
   `parse()` returns (see the response side of the stored content under
@@ -1452,9 +1468,12 @@ different levels:
   teardown").
 - **OpenAI** — the `cached_property` descriptors `OpenAI.chat`,
   `AsyncOpenAI.chat`, `OpenAI.responses`, `AsyncOpenAI.responses`,
-  `OpenAI.embeddings`, `AsyncOpenAI.embeddings` on the client classes,
+  `OpenAI.embeddings`, `AsyncOpenAI.embeddings`, `OpenAI.completions`,
+  `AsyncOpenAI.completions` (the legacy completions endpoint) on the
+  client classes,
   replaced with sensor descriptors that wrap the resource on first
-  access (the proxy is kept in the instance `__dict__`, as the
+  access, a session active or not (the proxy is kept in the instance
+  `__dict__`, as the
   `cached_property` keeps the resource, and reports each call to the
   session active at that call, passing it through when there is none or
   the class is unpatched), and the `chat` `cached_property` of the SDK's beta resource
@@ -1476,10 +1495,11 @@ different levels:
   unless the class patch already
   wrapped it. The intercepted call paths are `chat.completions.create()`,
   `.parse()` and `.stream()`, `responses.create()`, `.parse()` and
-  `.stream()`, `embeddings.create()`, and the raw and streaming views of
+  `.stream()`, `embeddings.create()`, the legacy `completions.create()`,
+  and the raw and streaming views of
   those resources (`with_raw_response` / `with_streaming_response`, on
-  the resource or on the client). `create(stream=True)` on chat and
-  Responses is metered from the stream. The `.stream()` helpers build
+  the resource or on the client). `create(stream=True)` on chat,
+  Responses and legacy completions is metered from the stream. The `.stream()` helpers build
   their request by calling `self.create(..., stream=True)`, so the sensor
   runs the SDK's own helper with the sensor's resource proxy as `self`:
   the request takes the stream guard, the helper reads its raw events
@@ -1516,7 +1536,8 @@ different levels:
   raw-view call with `stream=True`) is metered when the caller parses
   it, by the same proxy the Anthropic views use
   (`interceptor/raw_views.py`): a parsed event stream goes to the stream
-  guard, with `stream_options.include_usage` added to a chat request as
+  guard, with `stream_options.include_usage` added to a chat or legacy
+  completions request as
   on `create(stream=True)`. A later `parse()` of the same response gets
   the same guard (the SDK caches the parsed stream, and handing that back
   would let its chunks bypass the guard), and the view's `close()` -- the
@@ -1527,10 +1548,14 @@ different levels:
   path: it never streams, and its `ParsedChatCompletion` /
   `ParsedResponse` carries the usual `usage`. `responses` is OpenAI's
   recommended API for new projects; `embeddings` is common in RAG-heavy
-  pipelines.
+  pipelines. `completions` is the legacy text endpoint, which OpenAI
+  still serves for some models: a model call like the others, reported as
+  one `pre_call` and one `post_call`, with a `prompt` in place of
+  `messages`.
 
   The floor is `openai>=1.26`, the first release whose chat `create`
-  takes the `stream_options` the sensor adds to every streamed chat call;
+  takes the `stream_options` the sensor adds to every streamed chat call
+  (the legacy completions `create` takes them from the same release);
   on an older SDK that call would raise `TypeError` in the caller's code,
   so the interceptor detects the parameter at import and leaves such an
   SDK unpatched, with one warning, rather than break streaming. Before
@@ -1541,21 +1566,20 @@ different levels:
   descriptor (it defines `__set__`, so Python consults it before the
   instance `__dict__`): `__set__` stores the SDK's resource in the
   instance `__dict__` as the constructor intended, and `__get__` hands
-  out the sensor proxy over it while a session is active, kept per
+  out the sensor proxy over it, kept per
   instance and reused while the resource and the session are unchanged,
-  so `client.chat is client.chat` holds; with no session it returns the
-  resource itself. Because the resource stays in the instance `__dict__`,
+  so `client.chat is client.chat` holds. Because the resource stays in the instance `__dict__`,
   a client built before `patch` is metered from its next resource
   access, and `unpatch` deletes the descriptor (its sentinel holds a
   marker, not an original) so every client reads its own resource again.
   The one exception is that SDK's client-level `with_raw_response` /
   `with_streaming_response` view, which the constructor builds over
   whatever `client.chat` (and its siblings) returned at that moment. On
-  a client built before `patch`, or built with no session active, the
+  a client built while the class was not patched, the
   view holds the SDK's own resources and is not metered. On a client
-  built while a session was active, the view holds the sensor's proxies,
+  built while it was, the view holds the sensor's proxies,
   which report each call to the session active at that call and pass it
-  through once the class is unpatched. A resource the
+  through while there is none or the class is unpatched. A resource the
   client class has neither as a descriptor nor as an annotation
   (`responses` before 1.66)
   is left alone. CI's `openai floor` lane runs the OpenAI tests against
@@ -1568,13 +1592,16 @@ different levels:
   generated `Interactions` and `AsyncInteractions` classes behind
   `client.interactions`: see google-genai (Gemini) below.
 
-Three descriptor types on the OpenAI side (`_OpenAIChatDescriptor`,
-`_OpenAIResponsesDescriptor`, `_OpenAIEmbeddingsDescriptor`), driven by an
+Four descriptor types on the OpenAI side (`_OpenAIChatDescriptor`,
+`_OpenAIResponsesDescriptor`, `_OpenAIEmbeddingsDescriptor`,
+`_OpenAILegacyCompletionsDescriptor`), which share one `__get__` and name
+the proxy each hands out, driven by an
 `_OPENAI_PATCH_RESOURCES` table and a shared `_patch_one_resource` helper
-so all three resources use the same code path, with per-resource
+so all four resources use the same code path, with per-resource
 idempotency sentinels `_flightdeck_patched` (chat),
-`_flightdeck_patched_responses` and `_flightdeck_patched_embeddings`. A
-fourth, `_OpenAIBetaChatDescriptor`, replaces `chat` on `Beta` /
+`_flightdeck_patched_responses`, `_flightdeck_patched_embeddings` and
+`_flightdeck_patched_completions`. A
+fifth, `_OpenAIBetaChatDescriptor`, replaces `chat` on `Beta` /
 `AsyncBeta` through the same helper, with the sentinel
 `_flightdeck_patched_beta_chat` on those classes. On
 the Anthropic side a `_flightdeck_patched` sentinel on each resource class
@@ -1591,7 +1618,7 @@ Idempotency: a class carrying its sentinel is skipped. Safe across
 multiple `patch` / `unpatch` cycles.
 
 Pre-existing instance limitation (OpenAI, 1.78 and later): instances
-that accessed `.chat` / `.responses` / `.embeddings` BEFORE `patch` have
+that accessed `.chat` / `.responses` / `.embeddings` / `.completions` BEFORE `patch` have
 the raw resource cached in `instance.__dict__` and bypass the descriptor
 permanently. New instances and new accesses are wrapped correctly. On
 openai before 1.78 such instances are metered from their next access,
@@ -1711,7 +1738,7 @@ package-level `litellm.responses` / `aresponses` -- both patched
 wrappers; and a call with `fallbacks` runs every attempt, the caller's
 own model first, through the package-level `litellm.acompletion`. (The
 global `litellm.model_fallbacks` reaches the same loop, but in litellm
-1.83.0 and 1.104.2 every attempt re-reads it and opens a new loop, so a
+1.95.0 and 1.104.2 every attempt re-reads it and opens a new loop, so a
 call with it set never returns, with or without the sensor.) The interceptors
 coordinate through an outer-call mark in `interceptor/base.py`: each
 litellm wrapper runs the underlying litellm call inside
@@ -1729,7 +1756,7 @@ past the OpenAI SDK's and the sensor's frames, then past any frames a
 proxy around the client adds to forward an attribute lookup or a call
 (`__getattr__`, `__getattribute__`, `__get__`, `__call__` outside those
 two packages), the next frame is one of `LITELLM_SDK_REQUESTS` in
-`interceptor/_litellm_requests.py` (measured on litellm 1.83, 1.104 and
+`interceptor/_litellm_requests.py` (measured on litellm 1.95, 1.104 and
 1.113);
 an SDK or sensor frame met after a forwarding frame means the call is not
 litellm's. So a callback's own frame stops the walk, through a proxy of
@@ -1808,7 +1835,8 @@ call: its policy check runs when it is made (a BLOCK refuses it before
 anything is sent), it is reported once, and its content is captured as
 the session's capture setting says. The OpenAI interceptor asks the mark
 where `client.chat.completions` is resolved (which covers `create` and
-`with_raw_response.create`, streaming or not), at `embeddings.create` and
+`with_raw_response.create`, streaming or not), at `embeddings.create`, at
+the legacy `completions.create` and
 for the chat of a `.stream()` helper's client, the Anthropic patch in its
 patched resource methods (`create`, `stream`, `parse`, on every client
 class and both views) and, for a `wrap()`-built client, in the same
@@ -1852,8 +1880,8 @@ deployment attempt it makes through `completion`, `acompletion`,
 `text_completion`, `atext_completion`, `responses`, `aresponses`,
 `embedding` or `aembedding`, its retries and fallbacks included, is a
 call of its own, policed and reported. The Router inspects the stream an
-attempt returns: it wraps a `CustomStreamWrapper` (on litellm 1.104 an
-`aresponses` stream too) in a stream wrapper of its own, which runs its
+attempt returns: it wraps a `CustomStreamWrapper` (and an
+`aresponses` stream) in a stream wrapper of its own, which runs its
 fallbacks when the stream fails before its first chunk, copies the
 stream's `_hidden_params` for its response headers, and on litellm 1.104
 calls `fetch_sync_stream` / `fetch_stream` on a stream that sends its
@@ -1868,7 +1896,7 @@ primary whose stream fails and a fallback that answers land as two
 `pre_call`s, one `llm_error` and one `post_call`, one per request the
 provider received. (litellm's sync `Router.completion` answers a stream
 that fails before its first chunk by calling the failed model group
-again until Python's recursion limit, on 1.83 and 1.104, with or without
+again until Python's recursion limit, on 1.95 and 1.104, with or without
 the sensor; each of those requests is reported.)
 
 The caller's loop sees exactly the chunks litellm shows without the
@@ -1917,8 +1945,8 @@ be had that way, in three tiers by the route litellm takes:
   provider's counts whatever the caller asked for.
 - **OpenAI-shaped, sent by litellm's own HTTP handler** (groq, deepseek,
   xai, fireworks_ai, hosted_vllm, azure_ai, github_copilot, chatgpt and
-  cometapi; in litellm 1.104 also together_ai, which 1.83 sends through
-  the SDK, and edenai, which 1.83 does not have): the sensor asks in the
+  cometapi; in litellm 1.104 also together_ai, which 1.95 sends through
+  the SDK, and edenai, which 1.95 does not have): the sensor asks in the
   provider's request body only, setting `include_usage: true` in the
   `stream_options` of the call's `extra_body` where the body litellm
   sends does not ask for usage. litellm merges `extra_body` over its body
@@ -1939,7 +1967,7 @@ be had that way, in three tiers by the route litellm takes:
   so the sensor asks for nothing. The counts come from the usage litellm
   shows when it shows it, else from the usage on the chunks litellm keeps
   on its stream. That record holds the provider's counts for Anthropic
-  and Gemini (measured on litellm 1.83 and 1.104); for Vertex AI,
+  and Gemini (measured on litellm 1.95 and 1.104); for Vertex AI,
   Bedrock, Cohere and Ollama it is expected by reading, not measured:
   their stream iterators put the provider's usage on a chunk, and
   litellm keeps every chunk before it removes the usage from the one it
@@ -1954,9 +1982,9 @@ pre-call estimate, never a count litellm worked out itself, and the
 estimate only where none of this yields the provider's counts:
 
 - an OpenAI-shaped call litellm sends with its own handler, on a litellm
-  release that discards the usage chunk it does not show (1.83 does;
+  release that discards the usage chunk it does not show (1.95 does;
   1.104 keeps it), when the caller's `stream_options` argument does not
-  ask for usage. The sensor's ask in the body is made on 1.83 as well,
+  ask for usage. The sensor's ask in the body is made on 1.95 as well,
   so there the request gains `include_usage` with no metering gain; the
   ask is not gated by litellm release;
 - an OpenAI-shaped call litellm sends with its own handler whose
@@ -2013,7 +2041,7 @@ protocol: `CustomStreamWrapper` and `TextCompletionStreamWrapper`
 iterate both ways, `SyncResponsesAPIStreamingIterator` only with `for`
 and `ResponsesAPIStreamingIterator` only with `async for`. On 1.113
 `CustomStreamWrapper` is a context manager, sync and async, with
-`close()`, and the sync Responses stream has `close()`; on 1.83 and 1.104
+`close()`, and the sync Responses stream has `close()`; on 1.95 and 1.104
 neither is so. `aclose()` is on the chat stream in every one of them, and
 on 1.113 on the async Responses stream too. Closing a stream, with either
 method or by leaving its `with` block, reports the call then, as a stream
@@ -2498,7 +2526,7 @@ The SDK class patches and the litellm patch deliberately do NOT intercept:
 | Code path | Why not |
 |---|---|
 | `OpenAI.responses.stream(response_id=...)` | Resumes reading a response that was already generated, through `retrieve`; it is not a new call. |
-| `OpenAI.audio.*`, `images.*`, `moderations.*`, `files.*`, `fine_tuning.*`, `completions.*` (legacy) | Utility resources unrelated to LLM inference events. |
+| `OpenAI.audio.*`, `images.*`, `moderations.*`, `files.*`, `fine_tuning.*` | Utility resources unrelated to LLM inference events. |
 | `Anthropic.completions.*` | Legacy completions API; superseded by `messages` / `beta.messages`. |
 | Anthropic `messages.batches.*`, `messages.count_tokens` | Batches are offline work with their own billing and run outside the kill switch and the token budget; `count_tokens` is the sensor's own estimator and makes no inference call. |
 | A raw-view `create(stream=True)` (Anthropic or OpenAI) whose response is never parsed | The event stream is metered once `parse()` hands it to the stream guard. A raw response is not a context manager and has no close hook, so a call whose response is never parsed is reported on the pre-call estimate (as an aborted stream with no chunks when its body was never read) only when the response is collected or the session ends. The streaming view (`with_streaming_response`) always settles at close. |
@@ -3953,7 +3981,7 @@ What the sensor never intercepted it does not pick up later. An SDK
 object first touched while its SDK is unpatched, that is before the
 first `patch` or between `teardown` and the next `patch`, holds the SDK's
 own methods and is not metered again in that process: an OpenAI client's
-`chat` / `responses` / `embeddings` resource first read then (the client
+`chat` / `responses` / `embeddings` / `completions` resource first read then (the client
 caches it), and an Anthropic raw or streaming view
 (`messages.with_raw_response` / `with_streaming_response`) first built
 then. Frameworks touch them for you: a `ChatOpenAI` reads
@@ -3986,11 +4014,11 @@ out under an earlier session), returns the sensor's manager whatever
 the session at the call, and its entry finds the session then; with
 still none, the entry is the SDK's own. An outer interceptor metering
 the call or an unpatched class makes `stream()` return the SDK's own
-manager. So does an OpenAI client whose resource is first read while
+manager. An OpenAI client whose resource is first read while
 the class is patched and no session is active, which happens only
 inside `teardown()`, between the session ending and the patch coming
-off: the class patch hands it the SDK's own resource, and nothing made
-from it is metered. Anthropic's `messages.stream()` calls the SDK's own `stream()`
+off, gets a following proxy like any other: what is made from it is
+policed and reported by the session active when each request leaves. Anthropic's `messages.stream()` calls the SDK's own `stream()`
 when it is called, which reports nothing. A stream still open at
 `teardown` is settled when its session ends (see "Shutdown and
 signals").
@@ -4040,7 +4068,8 @@ instance `__dict__` and a framework may keep for its lifetime
 returns carry a `FollowSession`: each call resolves the active session,
 and passes through when there is none or, for the class patch's
 proxies, when the client class no longer carries the patch's sentinel.
-Such a proxy still holds the session and provider it was built with, to
+Such a proxy still holds the session and provider it was built with
+(none, when no session was active), to
 hand to the proxies it builds, and never reports to them. The provider,
 which carries the capture setting, is rebuilt only when the session
 changes; the lookup costs about 0.2 µs per call on a developer machine
@@ -7368,7 +7397,9 @@ callbacks call it to fetch a stop for a quiet session. The rest of the
 sensor does not (its post_call events give the same signal at the
 cadence it produces them). The body needs a `session_id`; any event
 field beside it must have its JSON type (see Validation rules), or the
-answer is 400.
+answer is 400. Flightdeck's clients send nothing else, so a heartbeat
+without a `timestamp` is the ordinary one, and the worker dates it by its
+own clock.
 
 An optional boolean, `include_sub_agents`, asks for the whole run:
 
@@ -9245,8 +9276,9 @@ session gets the same directive depends on the action:
   writes. A session that never asks for its directives (an OpenTelemetry
   exporter, a client that has gone) therefore keeps one pending stop
   however many calls it makes, and a session that goes on calling after
-  a stop was delivered gets another. Two worker replicas that evaluate
-  two calls of one session at the same moment can write one each.
+  a stop was delivered, or has expired, gets another. Two worker replicas
+  that evaluate two calls of one session at the same moment can write one
+  each.
 
 ### Notify
 
@@ -10176,7 +10208,7 @@ CREATE TABLE event_content (
     messages    JSONB,
     tools       JSONB,
     response    JSONB NOT NULL,
-    "input" JSONB, -- embeddings input, an OpenAI Responses request's input, a Gemini request's contents, an interaction's input
+    "input" JSONB, -- embeddings input, an OpenAI Responses request's input, a legacy completion's prompt, a Gemini request's contents, an interaction's input
     tool_input  JSONB,                 -- tool args / prompt arguments
     tool_output JSONB,                 -- tool results / rendered prompts
     embedding_output JSONB,            -- embeddings vectors, or the cut marker string that replaced them (capture_prompts gate)
@@ -10203,12 +10235,12 @@ would serve it or remove it.
 
 | Column | LLM `pre_call`/`post_call` | `embeddings` | `mcp_tool_call` | `mcp_prompt_get` | LLM `tool_call` | `mcp_resource_read` |
 |---|---|---|---|---|---|---|
-| `messages` | chat history (`[]` for Responses, Gemini and interactions) | `[]` | `[]` | `[]` | `[]` | `[]` |
+| `messages` | chat history (`[]` for Responses, legacy completions, Gemini and interactions) | `[]` | `[]` | `[]` | `[]` | `[]` |
 | `system_prompt` | a `system` given as text: Anthropic `system`, Responses `instructions`, an interaction's `system_instruction`, OpenTelemetry GenAI system instructions given as text, or as an object, number or boolean (its JSON text) | NULL | NULL | NULL | NULL | NULL |
 | `system_blocks` | a `system` given as a list: Anthropic `system` blocks, the parts of a Gemini request's `systemInstruction`, OpenTelemetry GenAI system instructions | NULL | NULL | NULL | NULL | NULL |
 | `tools` | tool definitions, the credentials of hosted tools replaced (see Content Capture) | NULL | NULL | NULL | NULL | NULL |
 | `response` | model response | `{}` | `{}` | `{}` | `{}` | resource body (overflow) |
-| `input` | Responses `input`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
+| `input` | Responses `input`, a legacy completion's `prompt`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
 | `tool_input` | NULL | NULL | tool args | prompt args | tool input | NULL |
 | `tool_output` | NULL | NULL | tool result | rendered messages | NULL (the result is in the next call's messages) | NULL |
 | `embedding_output` | NULL | output vectors, or the marker string that replaced them to fit the event size limit | NULL | NULL | NULL | NULL |
@@ -10448,8 +10480,20 @@ addressed to a flavor separately, both through
 `directives_session_pending_idx`, so its cost does not grow with the
 directives pending for other sessions.
 
-A directive does not expire. One whose session never asks for it stays
-pending, and is delivered should the session send an event again.
+A directive waits seven days for its session
+(`storage.DirectiveLifetime`, which the three services share). One that is
+still undelivered then has expired: no response carries it, so the client
+never learns of it, and it is pending no longer, so `has_pending_directive`
+is false, the run drawer of a live run offers Stop Agent again, and the
+next call past a block limit writes a new stop (a `warn` or `degrade` that
+expired is not written again while the worker remembers having written it;
+see Policy evaluator). Nothing sweeps expired rows: each statement that
+looks for a pending directive compares its `issued_at`, and the row stays as
+it is, with `delivered_at` null. Seven
+days are longer than the pauses of a run somebody means to go on with, a
+weekend or a few days off, so a Stop issued before one holds after it. A
+session that sends its next event later than that has been resumed, and
+what an operator decided about it then must not stop it now.
 
 `LookupPendingForRun(sessionID)` is the same statement for a heartbeat
 with `include_sub_agents`: it takes the oldest pending directive of the
@@ -10479,11 +10523,13 @@ narrows to the runs of that flavor. By flavor a sub-agent (a session with
 a `parent_session_id`) is left out because it runs in its parent's
 process, so reaching both would run the handler there once per live
 sub-agent; name its `session_id` to address one. A `shutdown_flavor`
-stops sub-agents too. A request that reaches no session answers 404, and
+stops sub-agents too. A request that reaches no session, or whose
+`session_id` no session has, answers 404 and stores nothing, and
 a fingerprint no flavor registered (or not the given one) answers 422.
 
 `has_pending_directive` on `GET /v1/sessions/:id` says that an undelivered
-stop will reach the session: one addressed to it, or one addressed to its
+stop that has not expired will reach the session: one addressed to it, or
+one addressed to its
 flavor with no session. It is the rule ingestion delivers by for a
 session's own event, so a stop pending for another session of the flavor
 (a flavor stop stores the flavor on each session's row, as a budget stop
@@ -10629,14 +10675,19 @@ An id that the database stores as a UUID (of a session, an agent, an
 event, a token policy or an access token) is checked before the database
 is asked, in a path, a query parameter or a body alike: one that is not a
 UUID in the 36-character hyphenated form is answered 400 with a message
-that names it, on Postgres and on SQLite. The one exception is the session
-of a token policy, which is stored as text beside the flavors
-(`scope_value`): creating or updating a policy takes any text there, and
-`GET /v1/policy` looks its `session_id` up as text, so one that is not a
-UUID is answered like any other: with the policy stored for that text, else
-the flavor's or the organization's, or a 404. A UUID that names nothing
+that names it, on Postgres and on SQLite. The `scope_value` of a token
+policy for a session is such an id too, though the column is text, which it
+shares with the flavors. It is stored in lower case, as session ids are.
+The one exception is the `session_id` of `GET /v1/policy`, which is looked
+up as text, first in lower case and then as given. The second lookup finds a
+policy that an earlier release stored under an id in another case, or under
+text that is no UUID, when it is asked for by that same text. With no policy
+for the session the answer is the flavor's or the organization's, or a 404.
+A UUID that names nothing
 keeps the answer its endpoint gives, such as 404 for one session asked for
-by its id, or an empty list for an id that filters one.
+by its id or sent a directive, or an empty list for an id that filters one.
+A token policy is accepted for a session that does not exist: a client can
+choose its session id, so the policy can be there before the session is.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -10652,11 +10703,11 @@ by its id, or an empty list for an id that filters one.
 | `GET` | `/v1/events/:id/content` | Event prompt content; 404 when capture was off for the session |
 | `GET` | `/v1/policy` | Sensor preflight: returns the policy applicable to a flavor + session_id |
 | `GET` | `/v1/policies` | List all token policies (org + flavor + session scopes) |
-| `POST` | `/v1/policies` | Create a policy, or replace the one with the same scope and scope value; validates `warn < degrade < block`, and that `degrade_to` is one of the models `GET /v1/pricing/models` lists (always checked, even when re-sending a policy's stored value) |
+| `POST` | `/v1/policies` | Create a policy, or replace the one with the same scope and scope value; validates `warn < degrade < block`, that the `scope_value` of a `session` policy is a UUID, and that `degrade_to` is one of the models `GET /v1/pricing/models` lists (always checked, even when re-sending a policy's stored value) |
 | `PUT` | `/v1/policies/:id` | Update a policy; the same validation as `POST`, except that an unchanged `degrade_to` is not re-checked |
 | `DELETE` | `/v1/policies/:id` | Delete a policy |
 | `GET` | `/v1/pricing/models` | The models a policy may degrade to: `model_pricing` rows priced on the provider's own API (the sensor passes `degrade_to` to the SDK as the model id, so a cloud-platform-only id would fail), with an output price (embedding models have none), that are not an operator alias from `pricing.yaml` or an `ft:<base>` fine-tune price key (a callable fine-tune id adds an org and suffix), and whose `deprecated_on` date (from the catalogue or a `pricing.yaml` override) has not passed; `[{model_id, provider}]` ordered by provider then model id |
-| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); `X-Directive-Count` carries how many rows were created |
+| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); 404, with nothing stored, when it reaches no session or names one that does not exist; `X-Directive-Count` carries how many rows were created |
 | `GET` | `/v1/directives/custom` | List registered custom directives; optional `flavor` filter |
 | `DELETE` | `/v1/directives/custom` | Delete custom directives by name prefix (`name_prefix` query param). Registered only when `ENVIRONMENT=dev`; the route does not exist otherwise |
 | `POST` | `/v1/directives/sync` | Sensor uploads its registered fingerprints; returns unknowns |
@@ -10725,6 +10776,11 @@ context returns 401 with:
      `last_used_at` and return `(id, name)`.
    - No match: 401.
 4. Any other format: 401.
+
+A lookup that fails is a 500 and an error in the log, on ingestion as on
+the query API. One that failed because the client cancelled the request
+is neither: both services log it at debug level, and the request ends as
+any cancelled one (see Metrics > Request latency).
 
 The resolved `(token_id, token_name)` is attached to the request context.
 For `session_start` events the ingestion API injects those values into the
@@ -11081,6 +11137,11 @@ the per-agent landing page. Query params:
 - `period` (optional): `1h`, `24h`, `7d` (default), `30d`.
 - `bucket` (optional): `hour`, `day`, `week`. Derived from
   `period` when omitted (1h / 24h → `hour`; 7d / 30d → `day`).
+
+The window starts `period` before the server's present moment and ends
+five minutes after it, as far ahead as ingestion accepts an event's date
+(see Validation rules), so an agent whose clock runs ahead of the
+server's has its newest calls counted at once.
 
 Returns:
 
@@ -11609,7 +11670,9 @@ returns them inside `totals`, scoped to the agent.
 `GET /v1/search?q=term` returns up to 5 hits per entity, grouped by
 agent / session / event. Implemented as three parallel ranked
 queries via `errgroup` so the slowest field doesn't gate the
-others. Powers the Cmd/Ctrl+K command palette.
+others. Powers the Cmd/Ctrl+K command palette. An empty `q`, one over 200
+bytes and one that holds a U+0000, which no stored text contains, are
+answered 400.
 
 Matched columns per entity:
 
@@ -11877,7 +11940,11 @@ JSON.
 `withRESTTimeout` middleware wraps every REST handler in
 `http.TimeoutHandler` with a 30-second limit (answering `503` with
 `{"error":"request timeout"}`) so a slow store query cannot hold an HTTP
-goroutine forever. The WebSocket route `/v1/stream` is registered WITHOUT
+goroutine forever. A request the client cancelled ends with the status
+`499` instead, unless it did so in the last 5 of the 30 seconds: that one
+counts as out of time and keeps the `503`, or what its handler answered
+first (see Metrics > Request latency). The WebSocket
+route `/v1/stream` is registered WITHOUT
 this wrapper — the WebSocket pump runs for the lifetime of a client
 connection and sets a write deadline of 10 seconds for each message. Its
 wait for the hub before the upgrade has a limit of its own, also 10
@@ -13346,14 +13413,15 @@ the token line from its `usage`. The rest of the response (its
 settings, `billing`, the text's `annotations`, the rest of `usage`) is
 in the JSON view only. A response whose `output` is not a list shows as
 its JSON. A legacy
-completion (litellm's `text_completion`) shows its stored `input` under
+completion (OpenAI's `completions.create`, litellm's `text_completion`) shows its stored `input` under
 Prompt, the request parameter it holds: a string as written, a list of
 prompts as one box each, token ids as their JSON. The viewer knows
 either call by the stored response's `object`, which the API sets on
 every response object: `"response"` for a Responses call and
-`"text_completion"` for a legacy completion (a chat completion carries
-`chat.completion`, an embeddings response `list`, an Anthropic message
-has none). Neither the event nor the content names the API a call
+`"text_completion"` for a legacy completion, or `"completion"`, which
+OpenAI's own answer to `completions.create` can carry (`gpt-4o-mini`'s
+does); a chat completion carries `chat.completion`, an embeddings
+response `list`, and an Anthropic message has none. Neither the event nor the content names the API a call
 used, and the content's shape alone (no `messages`, an `input`) is the
 same for a Responses call, a legacy completion and an embeddings call.
 A call whose stored response carries no `object` shows no Input or
@@ -14687,6 +14755,18 @@ metered from the usage the provider sends inside the stream:
   The usage chunk is the event that ends the response; stopping at the
   `finish_reason` chunk before it leaves the usage unread, and that call
   reports `aborted` with the pre-call estimate.
+- **OpenAI legacy completions.** As OpenAI chat: the same ask, the same
+  final chunk, hidden from a caller who did not ask for it. A server can
+  refuse a request for carrying `stream_options`, which without the
+  sensor it would not carry, so when the caller set none and the request
+  is answered 400 or 422, the sensor sends it once more as the caller wrote
+  it, and the caller gets that answer: the stream, every chunk as the
+  server sends it, or the refusal of their own request. OpenAI's own API
+  (a host under `openai.com`) takes the field, so there only an error
+  that names it is such a refusal. The call is still one `pre_call` and
+  one `post_call` (or `llm_error`), with the usage if a chunk carries it
+  unasked and the pre-call estimate if none does. Each streamed call to
+  such a server costs one refused request.
 - **OpenAI Responses.** `response.completed` carries `usage`.
 - **litellm.** The sensor leaves litellm's `stream_options` as litellm
   decides them and hides nothing litellm shows. Where litellm sends the
@@ -14701,7 +14781,7 @@ metered from the usage the provider sends inside the stream:
   provider's counts, it is replaced by the usage object the provider
   returned, with the fields it returned. That is where litellm never saw
   the usage chunk (the interceptor took it out) or did not keep it
-  (litellm 1.83 discards a usage chunk it does not show), and assembled
+  (litellm 1.95 discards a usage chunk it does not show), and assembled
   zeros or its own count of the prompt instead. On litellm's own
   OpenAI-shaped handlers, and on the providers asked nothing, the stored
   response is litellm's assembled response as it is. On litellm's own
@@ -14752,6 +14832,7 @@ then closes at collection, as it would without the sensor) and queues the
 settle; the next LLM call the sensor intercepts, or the session's end,
 runs it. `messages.stream()`, `messages.create(stream=True)`,
 `chat.completions.create(stream=True)`, `responses.create(stream=True)`,
+`completions.create(stream=True)`,
 OpenAI's `chat.completions.stream()` and `responses.stream()` helpers and
 an event stream parsed from a raw or streaming view all take this path,
 with or without a `with` block
@@ -14847,7 +14928,12 @@ own accumulator, the one the SDK's helpers run on the same events:
 Anthropic's `accumulate_event` (its beta form for `beta.messages`),
 OpenAI's `ChatCompletionStreamState` for chat, and for Responses the
 `Response` the terminal event carries, with `ResponseStreamState` folding
-the deltas before it. The guard feeds the accumulator every event it
+the deltas before it. The SDK has no accumulator for legacy completions,
+whose chunks are `Completion` objects carrying the next piece of each
+choice: the sensor joins them by choice index, `text` and the `logprobs`
+lists appended, into the `Completion` a plain call returns (without the
+`obfuscation` padding OpenAI adds to each chunk), and only with
+capture on, since the endpoint has no tools. The guard feeds the accumulator every event it
 reads, the usage chunk it hides from the caller included, and at the
 settle:
 
@@ -15072,7 +15158,7 @@ and mapped by name, but the SDK's status mapping delivers a 504 as
 litellm raises some providers' 404 as its general `APIError`. litellm
 also raises some provider errors inside one of its own: a stream that
 fails before its first chunk as `MidStreamFallbackError`, classified as
-the error it carries (`original_exception`), and, on 1.83, a 404 of the
+the error it carries (`original_exception`), and, on 1.95, a 404 of the
 providers it has no mapping for (Ollama, Voyage) as an
 `APIConnectionError` with a status of 500 the provider never sent,
 classified as the 404 it was raised from. `error_message` names the class
@@ -15379,7 +15465,14 @@ Two emission paths:
 
 Payload fields: `source`, `threshold_pct`, `tokens_used`,
 `token_limit`. The local path uses the local threshold (`local_warn_at`
-× 100); the server path uses `policy.warn_at_pct`.
+× 100); the server path uses `policy.warn_at_pct`. The clients that apply
+a directive through hooks (the coding-agent plugins, the hook command and
+the sensor's Claude Agent SDK runs) send `reason` as well, the reason of
+the directive the event reports (`token_budget_warning`). It is a string
+of its own beside `policy_decision.reason`, the sentence for the operator.
+The worker stores it in `events.payload.reason` on `policy_warn` and
+`policy_block`, where `GET /v1/events` and the session detail return it;
+a top-level `reason` on any other event type is not stored.
 
 A `warn` or `degrade` directive may carry the policy it comes from in its
 `payload`: `policy_id`, `policy_scope`, `token_limit` and
@@ -15418,7 +15511,9 @@ Payload fields: `source` (always `"server"` — local thresholds never
 upgrade past WARN), `threshold_pct`
 (`policy.block_at_pct`), `tokens_used`, `token_limit`,
 `intended_model` (the model the blocked call was going to use; lets
-operators answer "which call hit the limit?").
+operators answer "which call hit the limit?"), and, from the clients that
+apply a directive through hooks, `reason` (`token_budget_exceeded`), as on
+`policy_warn`.
 
 The worker's policy evaluator also detects block-threshold crossings
 on every `post_call` event, but it writes a `shutdown` directive rather
@@ -16456,8 +16551,10 @@ state. See "Event Types → policy_block".
 Directives are delivered in the HTTP response envelope of the sensor's
 next `POST /v1/events` call. `LookupPending(sessionIDs)` does an atomic
 UPDATE...RETURNING that combines lookup and mark-delivered in a single
-operation — directives are delivered exactly once. The response names the
-session a directive is for, and an event can ask for the directives of
+operation — directives are delivered exactly once, or not at all when the
+session does not ask within seven days (see Database > `directives`). The
+response names the session a directive is for, and an event can ask for the
+directives of
 other sessions as well as its own (see Ingestion API > Response envelope).
 `POST /v1/heartbeat` delivers them too, and can ask for those of a run's
 open sub-agents (see Ingestion API > Heartbeat and health).
@@ -17444,7 +17541,9 @@ deep-links and browser back/forward survive.
   (server URL, server name) + Resolve button. Renders the
   API's `MCPPolicyResolveResult` plus decision_path, scope,
   fingerprint. Educational — operators verify their policy's
-  effective behavior before they save.
+  effective behavior before they save. A sentence under the inputs says
+  what the preview leaves out: a deny entry for the name a server
+  reports, which the sensor applies too (see Identity model).
 - **Audit trail.** Calls `GET /:flavor/audit-log`. Paginated
   table with filters by event_type, actor, date range. Each
   row expands to reveal the full payload JSON.
@@ -20084,7 +20183,14 @@ do not break. Each series has three labels, all bounded:
 - `status_class` — `1xx` to `5xx` from the status the handler wrote (a
   handler that writes no status answered `200`). A panic the recovery
   middleware turns into a `500` counts as `5xx`, a REST call cut by the
-  query API's 30-second timeout as the `503` it returned.
+  query API's 30-second timeout as the `503` it returned. A request the
+  client cancelled is no fault of the server and counts as `4xx`: its
+  status is `499`, nginx's code for a client that closed the request,
+  which nobody is left to read. The query API gives it to a REST request
+  whose client has gone by the time the answer is written, ingestion to
+  one cancelled while its token was being looked up. A REST request whose
+  client gave up in the last 5 of the 30 seconds has run out of time (see
+  Endpoint inventory) and stays a `5xx`.
 
 The buckets, in seconds, are 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05,
 0.1, 0.25, 0.5, 1, 2.5, 5, 10 and 30, the same for both services so
@@ -20257,9 +20363,8 @@ Each suite has a test that guards this:
   skip, and with Google ADK. Three lanes install the oldest releases
   the sensor supports: openai's on 3.11, 3.14 and 3.15, LlamaIndex's on
   3.11 and 3.15 (both run their own tests only), and all provider SDKs'
-  together on 3.11 only. That last one cannot be installed on 3.15:
-  litellm 1.83.0 needs `fastuuid`, whose newest release (0.14.0) has no
-  wheel for 3.15 and does not build there.
+  together on 3.11 only. That last one cannot be installed on 3.15,
+  which litellm 1.95.0 does not support.
   The newest SDK majors are built on `httpx2`, so `tests/conftest.py`
   aliases `httpx` to `httpx2` when the installed SDK needs it, and the
   pytest config disables respx's plugin, which would import `httpx`
@@ -20670,6 +20775,7 @@ on any box.
 | `make playground-google-genai` | `playground/43_google_genai.py` |
 | `make playground-google-interactions` | `playground/52_google_interactions.py` |
 | `make playground-tool-credentials` | `playground/53_tool_credentials.py` |
+| `make playground-openai-completions` | `playground/54_openai_completions.py` |
 | `make playground-langchain` | `playground/03_langchain.py` |
 | `make playground-langgraph` | `playground/04_langgraph.py` |
 | `make playground-llamaindex` | `playground/05_llamaindex.py` |

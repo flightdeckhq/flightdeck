@@ -3,6 +3,8 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/handlers"
@@ -34,6 +36,22 @@ func TestCORSExposesDirectiveCount(t *testing.T) {
 		}
 		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "https://dashboard.example.com" {
 			t.Errorf("%s /health: Access-Control-Allow-Origin %q", method, got)
+		}
+	}
+}
+
+// A browser sends a cross-origin request only with a method the preflight
+// lists, so every method the API's documented routes take is there.
+func TestCORSAllowsEveryMethodOfTheAPI(t *testing.T) {
+	srv := NewForTesting(":0", nil, nil, "https://dashboard.example.com", nil)
+	w := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodOptions, "/api/v1/access-tokens/x", nil))
+	allowed := strings.Split(w.Header().Get("Access-Control-Allow-Methods"), ", ")
+	for path, methods := range loadSpec(t).Paths {
+		for method := range methods {
+			if !slices.Contains(allowed, strings.ToUpper(method)) {
+				t.Errorf("%s %s: the method is not in %v", strings.ToUpper(method), path, allowed)
+			}
 		}
 	}
 }

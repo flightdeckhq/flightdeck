@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/flightdeckhq/flightdeck/storage/storagetest"
@@ -112,11 +113,37 @@ func TestEvaluate_AnOperatorsPendingStopIsEnough(t *testing.T) {
 	})
 }
 
+// A stop that waited storage.DirectiveLifetime for the session has expired
+// and will not be delivered, so the next call past the limit writes
+// another. One a little younger still counts.
+func TestEvaluate_AnExpiredStopIsNotPending(t *testing.T) {
+	each(t, func(t *testing.T, db *storage.DB) {
+		flavor := "policy-stop-" + randomID(t)
+		setPolicy(t, db, "flavor", flavor, 50)
+		r := newStopRun(t, db, flavor)
+		age := func(d time.Duration) {
+			t.Helper()
+			if _, err := db.ExecContext(context.Background(),
+				`UPDATE directives SET issued_at = $2 WHERE session_id = $1`,
+				r.sessionID, time.Now().UTC().Add(-d)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.calls(1)
+		age(storage.DirectiveLifetime - time.Minute)
+		r.calls(1)
+		r.want("a stop about to expire", 1, 1)
+		age(storage.DirectiveLifetime + time.Minute)
+		r.calls(2)
+		r.want("an expired stop", 2, 2)
+	})
+}
+
 // On SQLite the check for a pending stop, which every call past a limit
 // makes, searches the session's own directives.
 func TestWriteStop_ReadsOnlyTheSessionsDirectivesOnSQLite(t *testing.T) {
 	db := storagetest.OpenSQLite(t)
-	rows, err := db.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+writeStopSQL, randomID(t))
+	rows, err := db.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+writeStopSQL, randomID(t), time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}

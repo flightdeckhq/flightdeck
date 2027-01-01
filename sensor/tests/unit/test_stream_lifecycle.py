@@ -953,7 +953,7 @@ def test_an_iterator_given_with_no_session_reaches_the_sdk_and_is_counted_on_ent
 ) -> None:
     """With no session at the call, the sensor still reads an iterator
     among a stream helper's arguments when ``stream()`` is called, as the
-    SDK may read it then (anthropic 0.86): the SDK sends its items, and
+    SDK may read it then (anthropic 0.87): the SDK sends its items, and
     the entry's estimate counts them."""
     session = sensor(True)
     assert session is not None

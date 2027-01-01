@@ -273,7 +273,7 @@ def main() -> None:
     # event: the post_call is aborted and the stored response is the
     # ``response.created`` snapshot, still a Responses object. The sensor
     # reports it when the stream closes. A litellm whose stream has no
-    # ``close()`` (1.83 has none) leaves only letting go of the stream,
+    # ``close()`` (1.95 has none) leaves only letting go of the stream,
     # which the sensor reports as the next call begins.
     can_close = False
 

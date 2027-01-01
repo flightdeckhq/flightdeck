@@ -368,6 +368,9 @@ func otlpHandler(
 		}
 		result, err := validator.Validate(ctx, token)
 		if err != nil {
+			if cancelledByClient(w, r, err) {
+				return
+			}
 			slog.Error("token validation error", "err", err)
 			fail(http.StatusInternalServerError, grpcCodeInternal, "internal server error")
 			return

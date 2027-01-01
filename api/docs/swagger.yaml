@@ -86,8 +86,12 @@ definitions:
       degrade_to:
         type: string
       scope:
+        description: org, flavor or session.
         type: string
       scope_value:
+        description: |-
+          The flavor's name, or the session's id (a UUID, also of a session
+          that has not started yet). Empty for org.
         type: string
       token_limit:
         type: integer
@@ -1183,7 +1187,8 @@ definitions:
           HasPendingDirective is true when an undelivered shutdown will reach
           this session: one addressed to it, or to its flavor with no
           session. One addressed to another session of the flavor does not
-          count.
+          count, nor does one that has expired, seven days after it was
+          issued.
         type: boolean
       host:
         type: string
@@ -2373,8 +2378,9 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: No live session of the flavor (for custom, none that is not
-            a sub-agent) or of the agent can take the directive
+          description: No session has the session_id, or no live session of the flavor
+            (for custom, none that is not a sub-agent) or of the agent can take the
+            directive. Nothing is stored.
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "422":
@@ -3368,8 +3374,8 @@ paths:
           schema:
             $ref: '#/definitions/store.Policy'
         "400":
-          description: invalid body, thresholds, or a degrade_to that is not a current,
-            priced model
+          description: invalid body, scope_value (not a UUID for a session) or thresholds,
+            or a degrade_to that is not a current, priced model
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3440,8 +3446,8 @@ paths:
           schema:
             $ref: '#/definitions/store.Policy'
         "400":
-          description: id is not a UUID, or the body, the thresholds or a changed
-            degrade_to is not valid
+          description: id is not a UUID, or the body, the scope_value (not a UUID
+            for a session), the thresholds or a changed degrade_to is not valid
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3540,7 +3546,8 @@ paths:
           schema:
             $ref: '#/definitions/store.SearchResults'
         "400":
-          description: Bad Request
+          description: q is missing, longer than 200 characters, or holds a null character
+            (U+0000)
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3747,8 +3754,8 @@ paths:
         type: string
       - description: 'Filter to sessions that emitted at least one event with originating_call_context
           matching one of the listed values (repeatable/comma; OR within, AND across
-          dimensions). Vocabulary: call_tool, read_resource, list_tools, get_prompt,
-          list_resources, list_prompts.'
+          dimensions). Vocabulary: tool_call, list_tools, read_resource, get_prompt,
+          list_resources, list_prompts, session_boot, other_request.'
         in: query
         name: originating_call_context
         type: string

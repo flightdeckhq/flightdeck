@@ -578,26 +578,26 @@ def test_patched_resource_no_session_then_init_anthropic(
 
 
 def test_descriptor_no_session_then_init_openai() -> None:
-    """Symmetric test for the OpenAI ``chat`` descriptor."""
+    """Symmetric test for the OpenAI ``chat`` descriptor: the proxy it
+    hands out with no session active passes calls through and reports to
+    the session ``init()`` then starts."""
     assert flightdeck_sensor._session is None
     patch_openai_classes(quiet=True)
     try:
         client = openai.OpenAI(api_key="test-key")
         chat1 = client.chat
-        assert not isinstance(chat1, SensorChat), (
-            "descriptor should return raw when session is None"
-        )
-        assert "chat" not in vars(client)
+        assert isinstance(chat1, SensorChat)
+        assert chat1._target() is None
 
         flightdeck_sensor.init(
             server="http://localhost:4000/ingest",
             token="tok-test",
             quiet=True,
         )
-        chat2 = client.chat
-        assert isinstance(chat2, SensorChat)
-        assert "chat" in vars(client)
-        assert vars(client)["chat"] is chat2
+        target = chat1._target()
+        assert target is not None
+        assert target[0] is flightdeck_sensor._session
+        assert target[0] is not None
     finally:
         with contextlib.suppress(Exception):
             flightdeck_sensor.teardown()

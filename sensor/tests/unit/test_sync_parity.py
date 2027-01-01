@@ -13,7 +13,7 @@ client the sensor never saw, with no session and the SDKs unpatched, then
 on a sensored one, with a session active and the SDK patched, or wrapped
 by ``flightdeck_sensor.wrap()``. The expectations come from the
 unsensored SDK in the same environment, so they hold for the release each
-lane installs (anthropic 0.86 builds a ``stream()`` request when
+lane installs (anthropic 0.87 builds a ``stream()`` request when
 ``stream()`` is called, anthropic 2.x when the manager is entered).
 """
 
@@ -60,6 +60,7 @@ ANTHROPIC_OK: dict[str, Any] = {"model": ANTHROPIC_MODEL, "max_tokens": 10, "mes
 CHAT_OK: dict[str, Any] = {"model": OPENAI_MODEL, "messages": HI}
 RESPONSES_OK: dict[str, Any] = {"model": OPENAI_MODEL, "input": "hi"}
 EMBEDDINGS_OK: dict[str, Any] = {"model": "text-embedding-3-small", "input": "hi"}
+LEGACY_OK: dict[str, Any] = {"model": "gpt-3.5-turbo-instruct", "prompt": "hi"}
 # Where the Vertex client sends a call: the model is in the path.
 VERTEX_URL = r"https://us-east5-aiplatform\.googleapis\.com/.*"
 
@@ -94,6 +95,14 @@ RESPONSE = {
     "parallel_tool_calls": True,
     "tool_choice": "auto",
     "tools": [],
+}
+LEGACY_COMPLETION = {
+    "id": "cmpl-parity",
+    "object": "text_completion",
+    "created": 1,
+    "model": "gpt-3.5-turbo-instruct",
+    "choices": [{"index": 0, "text": "Hello", "logprobs": None, "finish_reason": "stop"}],
+    "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
 }
 EMBEDDINGS = {
     "object": "list",
@@ -173,6 +182,9 @@ def provider() -> Iterator[respx.MockRouter]:
         )
         router.post("https://api.openai.com/v1/embeddings").mock(
             return_value=httpx.Response(200, json=EMBEDDINGS)
+        )
+        router.post("https://api.openai.com/v1/completions").mock(
+            side_effect=_json_or_events(LEGACY_COMPLETION)
         )
         yield router
 
@@ -259,6 +271,10 @@ def _responses(get: Callable[[Any], Any], *, streamed: bool = False) -> tuple[An
 
 def _embeddings(get: Callable[[Any], Any]) -> tuple[Any, ...]:
     return ("openai", get, EMBEDDINGS_OK, {"model": "text-embedding-3-small"})
+
+
+def _legacy(get: Callable[[Any], Any]) -> tuple[Any, ...]:
+    return ("openai", get, LEGACY_OK, {"model": "gpt-3.5-turbo-instruct"})
 
 
 # name -> (sdk, the entry point on a client, a valid call's arguments, the
@@ -373,6 +389,16 @@ ENTRY_POINTS: dict[str, tuple[Any, ...]] = {
     ),
     "openai with_streaming_response.embeddings.create": _embeddings(
         lambda c: c.with_streaming_response.embeddings.create
+    ),
+    "openai completions.create": _legacy(lambda c: c.completions.create),
+    "openai completions.with_raw_response.create": _legacy(
+        lambda c: c.completions.with_raw_response.create
+    ),
+    "openai completions.with_streaming_response.create": _legacy(
+        lambda c: c.completions.with_streaming_response.create
+    ),
+    "openai with_raw_response.completions.create": _legacy(
+        lambda c: c.with_raw_response.completions.create
     ),
 }
 

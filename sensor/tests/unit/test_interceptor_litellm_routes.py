@@ -1022,7 +1022,7 @@ def _litellm_release() -> tuple[int, ...]:
 
 
 @pytest.mark.xfail(
-    # Measured on 1.83.0 and 1.104.2, which do, and 1.113.2, which runs the
+    # Measured on 1.95.0 and 1.104.2, which do, and 1.113.2, which runs the
     # attempts in the calling thread.
     _litellm_release() < (1, 113),
     strict=True,

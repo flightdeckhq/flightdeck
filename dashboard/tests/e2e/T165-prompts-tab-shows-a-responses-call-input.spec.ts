@@ -14,7 +14,8 @@
  * - an item-list input shows one box per item: the message items with
  *   their roles, the function_call with its arguments and the
  *   function_call_output with its result;
- * - a litellm ``text_completion`` shows its prompt under Prompt.
+ * - a legacy completion shows its prompt under Prompt, a litellm
+ *   ``text_completion`` and one OpenAI answers as a ``completion``.
  *
  * Theme-agnostic: test ids and text only, so it runs under both the
  * neon-dark and clean-light theme projects (Rule 40c.3).
@@ -124,41 +125,46 @@ test.describe("T165 — the Prompts tab shows a Responses call's input", () => {
     await expect(drawer.getByTestId("prompt-box-tool-0")).toContainText("city");
   });
 
-  test("a text_completion prompt shows under Prompt", async ({ page, request }) => {
-    const prompt = ["The capital of France is", "The capital of Italy is"];
-    const events = await seedRun(request, run, [
-      sessionStart(run, true),
-      contentPostCall(
-        run,
-        1,
-        {
-          system: null,
-          messages: [],
-          tools: null,
-          input: prompt,
-          response: {
-            id: "cmpl-t165",
-            object: "text_completion",
-            model: "gpt-3.5-turbo-instruct",
-            choices: [
-              { index: 0, text: " Paris.", finish_reason: "stop" },
-              { index: 1, text: " Rome.", finish_reason: "stop" },
-            ],
-            usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+  for (const { object, provider, model } of [
+    { object: "text_completion", provider: "litellm", model: "gpt-3.5-turbo-instruct" },
+    { object: "completion", provider: "openai", model: "gpt-4o-mini" },
+  ]) {
+    test(`a ${object} prompt shows under Prompt`, async ({ page, request }) => {
+      const prompt = ["The capital of France is", "The capital of Italy is"];
+      const events = await seedRun(request, run, [
+        sessionStart(run, true),
+        contentPostCall(
+          run,
+          1,
+          {
+            system: null,
+            messages: [],
+            tools: null,
+            input: prompt,
+            response: {
+              id: "cmpl-t165",
+              object,
+              model,
+              choices: [
+                { index: 0, text: " Paris.", finish_reason: "stop" },
+                { index: 1, text: " Rome.", finish_reason: "stop" },
+              ],
+              usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+            },
+            provider,
+            model,
+            captured_at: new Date().toISOString(),
           },
-          provider: "litellm",
-          model: "gpt-3.5-turbo-instruct",
-          captured_at: new Date().toISOString(),
-        },
-      ),
-    ]);
-    const drawer = await openEventDrawer(page, run, storedEvent(events, "post_call").id);
-    await drawer.getByTestId("detail-tab-prompts").click();
+        ),
+      ]);
+      const drawer = await openEventDrawer(page, run, storedEvent(events, "post_call").id);
+      await drawer.getByTestId("detail-tab-prompts").click();
 
-    await expect(drawer.getByRole("button", { name: /^Prompt\s*\(2\)/ })).toBeVisible();
-    await expect(drawer.getByTestId("prompt-box-prompt-0")).toContainText("The capital of France is");
-    await expect(drawer.getByTestId("prompt-box-prompt-1")).toContainText("The capital of Italy is");
-    await expect(drawer.getByRole("button", { name: /^Input/ })).toHaveCount(0);
-    await expect(drawer.getByRole("button", { name: /^System/ })).toHaveCount(0);
-  });
+      await expect(drawer.getByRole("button", { name: /^Prompt\s*\(2\)/ })).toBeVisible();
+      await expect(drawer.getByTestId("prompt-box-prompt-0")).toContainText("The capital of France is");
+      await expect(drawer.getByTestId("prompt-box-prompt-1")).toContainText("The capital of Italy is");
+      await expect(drawer.getByRole("button", { name: /^Input/ })).toHaveCount(0);
+      await expect(drawer.getByRole("button", { name: /^System/ })).toHaveCount(0);
+    });
+  }
 });

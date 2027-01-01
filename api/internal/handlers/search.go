@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
@@ -17,7 +18,7 @@ import (
 // @Produce      json
 // @Param        q  query  string  true  "Search query (min 1, max 200 characters)"
 // @Success      200  {object}  store.SearchResults
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "q is missing, longer than 200 characters, or holds a null character (U+0000)"
 // @Failure      401  {object}  ErrorResponse
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/search [get]
@@ -30,6 +31,12 @@ func SearchHandler(s store.Querier) http.HandlerFunc {
 		}
 		if len(q) > 200 {
 			writeError(w, http.StatusBadRequest, "q parameter must not exceed 200 characters")
+			return
+		}
+		// No stored text holds one. Postgres refuses it, and SQLite reads
+		// the query only up to it.
+		if strings.ContainsRune(q, 0) {
+			writeError(w, http.StatusBadRequest, "q parameter must not contain a null character (U+0000)")
 			return
 		}
 

@@ -1124,10 +1124,11 @@ export interface EventContent {
   //     items; its ``instructions`` are in ``system_prompt``. The
   //     PromptViewer knows the call by ``response.object ===
   //     "response"``.
-  //   * a litellm ``text_completion`` ``post_call``: the request's
-  //     ``prompt`` verbatim (a string, strings, or token ids). The
-  //     PromptViewer knows the call by ``response.object ===
-  //     "text_completion"``.
+  //   * a legacy completion's ``post_call`` (OpenAI's
+  //     ``completions.create``, litellm's ``text_completion``): the
+  //     request's ``prompt`` verbatim (a string, strings, or token
+  //     ids). The PromptViewer knows the call by ``response.object``,
+  //     ``"text_completion"`` or ``"completion"``.
   //   * ``mcp_tool_call`` / ``mcp_prompt_get`` overflow:
   //     dict carrying the call's full ``arguments`` when the inline
   //     payload field overflowed the 8 KiB threshold.

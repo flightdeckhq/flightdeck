@@ -2494,3 +2494,35 @@ httpx names an MCP server's whole URL in an error.
 tenant's own tokens); replacing on the server (the value would have left the
 process); a longer minimum length, or a list of common words beyond flags such as
 `false` (no rule tells a header's `production` from a weak password).
+
+## D358 -- The oldest anthropic the sensor supports is 0.87, and the oldest litellm 1.95.0
+
+**Date:** 2027-01-01
+**Decision:** supersedes D300's `anthropic>=0.86` and the 0.86.0 its canary runs on,
+and D191's `litellm>=1.83.0`. The extras require `anthropic>=0.87` and
+`litellm>=1.95.0`, and CI's SDK-floors lane, the canary included, runs on 0.87.0 and
+1.95.0. Its openai is 2.20.0, the oldest litellm 1.95.0 installs with; the openai
+extra stays at 1.26 (D250).
+**Why:** anthropic 0.86.0 has published advisories that 0.87.0 fixes, and every stable
+litellm from 1.83.0 to 1.94.3 has one that 1.95.0 fixes. On this date PyPI lists three
+for 1.95.0 (CVE-2026-84377, CVE-2026-89032, CVE-2026-114612), all about attacks by
+users of LiteLLM's proxy server, which the sensor does not use.
+**Rejected alternative:** `litellm>=1.101.3`, the lowest later stable release with none
+listed. It shuts out applications that pin 1.95.0 to 1.101.2 over a server the sensor
+does not use, and still admits 1.102.0 and 1.103.0, which have one of the three.
+
+## D359 -- An undelivered directive expires after seven days, and the reads decide it
+
+**Date:** 2027-01-01
+**Decision:** a directive nobody fetched within seven days
+(`storage.DirectiveLifetime`) is neither delivered nor pending, whatever its action
+and issuer. The statements that look for a pending one compare `issued_at`; nothing
+marks or deletes the row. D349's reason "directives never expire" no longer holds; its
+decision does, since two stops can still be pending within the seven days.
+**Why:** a session id can come back weeks later, and the resumed run was stopped by
+what an operator had decided about the earlier one. Seven days outlast a weekend.
+**Cost accepted:** an expired warn or degrade is not written again while the worker
+remembers having written it; a block limit's stop is, by the next call.
+**Rejected alternative:** one day, the reaper's default for a silent run (a Stop of Friday
+would be gone on Monday, and nobody told); ending a directive with its session (the same
+loss); an `expires_at` column or a sweep (a migration and writes for one comparison).

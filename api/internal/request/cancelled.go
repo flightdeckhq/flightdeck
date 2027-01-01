@@ -30,13 +30,20 @@ const timeLimitMargin = 5 * time.Second
 //
 // Every caller asks before it logs an error or answers 500.
 func Cancelled(r *http.Request, err error) bool {
-	ctx := r.Context()
-	if !errors.Is(ctx.Err(), context.Canceled) {
-		return false
-	}
-	if end, limited := ctx.Deadline(); limited && time.Until(end) < timeLimitMargin {
+	if !EndedByClient(r.Context()) {
 		return false
 	}
 	slog.Debug("request cancelled by the client", "path", r.URL.Path, "err", err)
 	return true
+}
+
+// EndedByClient reports whether the client cancelled the request ctx
+// belongs to, and not in its last timeLimitMargin, which counts as out of
+// time.
+func EndedByClient(ctx context.Context) bool {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+	end, limited := ctx.Deadline()
+	return !limited || time.Until(end) >= timeLimitMargin
 }

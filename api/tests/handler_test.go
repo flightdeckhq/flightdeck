@@ -764,6 +764,14 @@ func (m *mockStore) AgentSummary(
 	}, nil
 }
 
+// ListAgentFamilies returns an empty listing; agent_families_test.go
+// tests the endpoint.
+func (m *mockStore) ListAgentFamilies(
+	_ context.Context, params store.AgentFamiliesParams,
+) (*store.AgentFamiliesResponse, error) {
+	return &store.AgentFamiliesResponse{Agents: []store.AgentFamilyRow{}, Limit: params.Limit}, nil
+}
+
 // AgentSummaries returns no summaries; agent_summary_test.go tests the
 // endpoint.
 func (m *mockStore) AgentSummaries(

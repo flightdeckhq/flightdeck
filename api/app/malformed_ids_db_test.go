@@ -34,6 +34,7 @@ var idRequests = []struct {
 	{"GET", "/v1/sessions/ID/turns", "", "session id", http.StatusNotFound},
 	{"GET", "/v1/agents/ID/summary", "", "agent_id", http.StatusNotFound},
 	{"GET", "/v1/agents/summaries?agent_id=ID", "", "agent_id", http.StatusOK},
+	{"GET", "/v1/agents/families?agent_id=ID", "", "agent_id", http.StatusOK},
 	{"GET", "/v1/events?from=2026-01-01T00:00:00Z&session_id=ID", "", "session_id", http.StatusOK},
 	{"GET", "/v1/events?from=2026-01-01T00:00:00Z&facets=true&session_id=ID", "", "session_id", http.StatusOK},
 	{"GET", "/v1/events?from=2026-01-01T00:00:00Z&agent_id=ID", "", "agent_id", http.StatusOK},

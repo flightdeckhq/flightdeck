@@ -621,8 +621,12 @@ func dashboardRequests(man manifest, agents []string) []scaleCase {
 	add("fleet", "run detail, daemon", "/v1/sessions/"+st.LongRunningActive)
 	add("fleet", "run detail, largest run", "/v1/sessions/"+st.LargestSession)
 
-	// Agents: the fleet roster, then the summaries of its rows, together
-	// and, for the per-agent modal, one agent's.
+	// Agents: the listing in the sorts that read the least and the most,
+	// a search of it, then the summaries of its rows, together and, for
+	// the per-agent modal, one agent's.
+	add("agents", "agent families by state", "/v1/agents/families?sort=state&order=desc&limit=50&offset=0")
+	add("agents", "agent families by cost 7d", "/v1/agents/families?sort=cost_usd_7d&order=desc&limit=50&offset=0")
+	add("agents", "agent families search", "/v1/agents/families?q=ada&sort=state&order=desc&limit=50&offset=0")
 	add("agents", "agent summaries 7d, every agent", "/v1/agents/summaries?agent_id="+strings.Join(agents, ",")+"&period=7d&bucket=day")
 	add("agents", "agent summary 7d", "/v1/agents/"+st.Agent+"/summary?period=7d&bucket=day")
 	add("agents", "agent summary 30d", "/v1/agents/"+st.Agent+"/summary?period=30d&bucket=day")

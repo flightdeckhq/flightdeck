@@ -10,6 +10,18 @@ func (sqliteQueries) jsonArrayAgg(expr string) string {
 
 func (sqliteQueries) forUpdate() string { return "" }
 
+// newestRunsJoin: SQLite has no LATERAL; it runs the correlated IN list
+// once per agent and looks its ids up by primary key. (Postgres would
+// compare every run with every agent's list.)
+func (sqliteQueries) newestRunsJoin(limit string) string {
+	return `JOIN sessions r ON r.session_id IN (
+		SELECT s.session_id FROM sessions s
+		WHERE s.agent_id = a.agent_id
+		ORDER BY s.started_at DESC, s.session_id ASC
+		LIMIT ` + limit + `
+	)`
+}
+
 // priceJoin: SQLite caches no correlated subquery, so the prices are
 // worked out first (priceCTE) and joined.
 func (sqliteQueries) priceJoin() string {

@@ -16,6 +16,11 @@ type queries interface {
 	// will update: FOR UPDATE on Postgres; nothing on SQLite, where
 	// the writer's IMMEDIATE transaction already holds the lock.
 	forUpdate() string
+	// newestRunsJoin joins the agents row aliased a to its newest runs by
+	// started_at, at most the number bound at limit ($n), as r. It reads
+	// them from the index on sessions(agent_id, started_at DESC), so an
+	// agent's older runs cost nothing.
+	newestRunsJoin(limit string) string
 	// priceJoin joins each LLM event aliased e to its model_pricing row
 	// as mp, or to no row: the exact id's before the undated id's, then
 	// the platform family's before the direct one. A query that uses it
@@ -51,6 +56,15 @@ func (postgresQueries) jsonArrayAgg(expr string) string {
 }
 
 func (postgresQueries) forUpdate() string { return " FOR UPDATE" }
+
+func (postgresQueries) newestRunsJoin(limit string) string {
+	return `JOIN LATERAL (
+		SELECT s.* FROM sessions s
+		WHERE s.agent_id = a.agent_id
+		ORDER BY s.started_at DESC, s.session_id ASC
+		LIMIT ` + limit + `
+	) r ON true`
+}
 
 // priceJoin: Postgres caches the LATERAL (a Memoize node) by the columns
 // of e it reads, so it must read e.model and e.platform and no other:

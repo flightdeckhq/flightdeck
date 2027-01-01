@@ -14593,7 +14593,17 @@ metered from the usage the provider sends inside the stream:
   `finish_reason` chunk before it leaves the usage unread, and that call
   reports `aborted` with the pre-call estimate.
 - **OpenAI legacy completions.** As OpenAI chat: the same ask, the same
-  final chunk, hidden from a caller who did not ask for it.
+  final chunk, hidden from a caller who did not ask for it. A server can
+  refuse a request for carrying `stream_options`, which without the
+  sensor it would not carry, so when the caller set none and the request
+  is answered 400 or 422, the sensor sends it once more as the caller wrote
+  it, and the caller gets that answer: the stream, every chunk as the
+  server sends it, or the refusal of their own request. OpenAI's own API
+  (a host under `openai.com`) takes the field, so there only an error
+  that names it is such a refusal. The call is still one `pre_call` and
+  one `post_call` (or `llm_error`), with the usage if a chunk carries it
+  unasked and the pre-call estimate if none does. Each streamed call to
+  such a server costs one refused request.
 - **OpenAI Responses.** `response.completed` carries `usage`.
 - **litellm.** The sensor leaves litellm's `stream_options` as litellm
   decides them and hides nothing litellm shows. Where litellm sends the

@@ -124,6 +124,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from flightdeck_sensor.core.errors import classify_stop_reason
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import EventType
 from flightdeck_sensor.interceptor import _litellm_requests, base, raw_views
 from flightdeck_sensor.interceptor.platform import PLATFORM_OPENAI, endpoint_of
@@ -739,9 +740,81 @@ def _stream_options_for(kwargs: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     return call_kwargs, (None if caller_asked_for_usage else _hide_asked_usage)
 
 
+# The statuses a server answers a request it refuses for one of its
+# arguments with.
+_REFUSED_ARGUMENT_STATUSES = frozenset({400, 422})
+_STREAM_OPTIONS = "stream_options"
+
+
+class _UsageAsk:
+    """The usage the sensor asks for on one streamed legacy completions
+    call whose caller set no ``stream_options``, taken back when the
+    server refuses the request: it may refuse it for carrying the field,
+    and without the sensor the call would work. The request is then sent
+    once more as the caller wrote it, and its answer, a stream or a
+    refusal, is the call's, its chunks left as they come."""
+
+    def __init__(self, create: Any, written: dict[str, Any], platform: str | None) -> None:
+        self._create = create
+        self._written = written  # the caller's arguments
+        self._platform = platform
+        self._taken_back = False
+
+    def send(self, **kwargs: Any) -> Any:
+        try:
+            return self._create(**kwargs)
+        except Exception as exc:
+            again = self._as_written(exc, kwargs)
+            if again is None:
+                raise
+        # Outside the handler: the caller's exception has no other behind it.
+        return self._create(**again)
+
+    async def asend(self, **kwargs: Any) -> Any:
+        try:
+            return await self._create(**kwargs)
+        except Exception as exc:
+            again = self._as_written(exc, kwargs)
+            if again is None:
+                raise
+        return await self._create(**again)
+
+    def hide_chunk(self, chunk: Any) -> bool:
+        return not self._taken_back and _hide_asked_usage(chunk)
+
+    def _as_written(self, refusal: Exception, sent: dict[str, Any]) -> dict[str, Any] | None:
+        """The arguments to send the refused request with again, without the
+        ask, or None when the refusal stands. OpenAI's own API takes the
+        field, so there it counts only when the error names it; another
+        server may refuse the field without naming it."""
+        if getattr(refusal, "status_code", None) not in _REFUSED_ARGUMENT_STATUSES:
+            return None
+        if self._platform == PLATFORM_OPENAI and _STREAM_OPTIONS not in str(refusal):
+            return None
+        try:
+            # From the body that went out: an iterator among the arguments
+            # is used up by now.
+            body = json.loads(refusal.request.content)  # type: ignore[attr-defined]
+            again = {name: body.get(name, value) for name, value in sent.items()}
+        except Exception as exc:
+            log_fault(_log, "read a refused request to send it again; the refusal stands", exc)
+            return None
+        del again[_STREAM_OPTIONS]
+        if _STREAM_OPTIONS in self._written:
+            again[_STREAM_OPTIONS] = self._written[_STREAM_OPTIONS]  # None, or not given
+        self._taken_back = True
+        return again
+
+
 class _CompletionsProxy(base.SessionProxy):
     """The ``create()`` path chat completions and legacy completions
     share: both stream their usage only when asked for it."""
+
+    def _asking(self, kwargs: dict[str, Any], _provider: OpenAIProvider) -> tuple[Any, Any, Any]:
+        """The function to send the request with, its arguments with the
+        usage asked for on a stream, and the guard's ``hide_chunk``."""
+        call_kwargs, hide_chunk = _stream_options_for(kwargs)
+        return self._real.create, call_kwargs, hide_chunk
 
     def _create(self, kwargs: dict[str, Any], target: tuple[Session, OpenAIProvider] | None) -> Any:
         if target is None:
@@ -750,9 +823,9 @@ class _CompletionsProxy(base.SessionProxy):
         if raw_views.body_unread(kwargs):
             # A streaming-view call, or a raw-view call with stream=True:
             # metered when the caller parses the response.
-            call_kwargs, hide_chunk = _stream_options_for(kwargs)
+            create, call_kwargs, hide_chunk = self._asking(kwargs, provider)
             return raw_views.send_deferred(
-                self._real.create,
+                create,
                 call_kwargs,
                 session,
                 provider,
@@ -763,7 +836,7 @@ class _CompletionsProxy(base.SessionProxy):
         if kwargs.get("stream"):
             # A caller who did not ask for usage gets the stream exactly as
             # it would be without the sensor; the guard keeps the usage.
-            call_kwargs, hide_chunk = _stream_options_for(kwargs)
+            create, call_kwargs, hide_chunk = self._asking(kwargs, provider)
             if self._is_async:
                 # Native ``AsyncOpenAI.chat.completions.create(stream=
                 # True)`` returns a coroutine that resolves to an
@@ -774,7 +847,7 @@ class _CompletionsProxy(base.SessionProxy):
                 # can't be awaited``.
                 async def _async_stream_create() -> base.GuardedAsyncStream:
                     guard = base.call_stream_async(
-                        self._real.create,
+                        create,
                         call_kwargs,
                         session,
                         provider,
@@ -786,7 +859,7 @@ class _CompletionsProxy(base.SessionProxy):
 
                 return _async_stream_create()
             return base.call_stream(
-                self._real.create,
+                create,
                 call_kwargs,
                 session,
                 provider,
@@ -1244,6 +1317,15 @@ class SensorLegacyCompletions(_CompletionsProxy):
         session, provider = target
         return session, provider.for_legacy_completions()
 
+    def _asking(self, kwargs: dict[str, Any], provider: OpenAIProvider) -> tuple[Any, Any, Any]:
+        """As on chat, but an ask of the sensor's own is taken back when
+        the server refuses it (see :class:`_UsageAsk`)."""
+        create, call_kwargs, hide_chunk = super()._asking(kwargs, provider)
+        if hide_chunk is None or isinstance(_sent_stream_options(kwargs), Mapping):
+            return create, call_kwargs, hide_chunk  # no stream, or the caller's own options
+        ask = _UsageAsk(create, kwargs, provider.platform)
+        return (ask.asend if self._is_async else ask.send), call_kwargs, ask.hide_chunk
+
     @base.SDKMethod
     def create(self, **kwargs: Any) -> Any:
         """Intercept completions.create() -- sync or async dispatch,
@@ -1353,12 +1435,15 @@ class SensorOpenAI(base.SessionProxy):
     @property
     def completions(self) -> SensorLegacyCompletions:
         """Return a :class:`SensorLegacyCompletions` proxy that intercepts
-        create(); the class patch's own when it already wrapped the
-        resource, so the call is metered once."""
+        create(). Over the SDK's own resource when the class patch wrapped
+        it too, so the call is metered once, and is this client's to police
+        while the class is unpatched, as its other resources are."""
         real = self._client.completions
         if isinstance(real, SensorLegacyCompletions):
-            return real
-        return self._resource("completions", SensorLegacyCompletions)
+            real = real._real
+        return SensorLegacyCompletions(
+            real, self._session, self._provider, is_async=self._is_async, follow=self._follow
+        )
 
     @property
     def beta(self) -> SensorBeta:

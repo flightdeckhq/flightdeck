@@ -103,15 +103,14 @@ sync_and_async = pytest.mark.parametrize("is_async", [False, True], ids=["sync",
 patched_and_wrapped = pytest.mark.parametrize("wrapped", [False, True], ids=["patched", "wrapped"])
 
 
-def _client(server: Callable[[httpx.Request], httpx.Response], is_async: bool) -> Any:
+def _client(
+    server: Callable[[httpx.Request], httpx.Response], is_async: bool, base_url: str | None = None
+) -> Any:
     transport = httpx.MockTransport(server)
+    options: dict[str, Any] = {"api_key": "test", "max_retries": 0, "base_url": base_url}
     if is_async:
-        return openai.AsyncOpenAI(
-            api_key="test", max_retries=0, http_client=httpx.AsyncClient(transport=transport)
-        )
-    return openai.OpenAI(
-        api_key="test", max_retries=0, http_client=httpx.Client(transport=transport)
-    )
+        return openai.AsyncOpenAI(http_client=httpx.AsyncClient(transport=transport), **options)
+    return openai.OpenAI(http_client=httpx.Client(transport=transport), **options)
 
 
 def _create_of(client: Any, way: Way) -> Any:
@@ -345,6 +344,224 @@ def test_a_prompt_left_out_with_the_sdks_sentinel_is_stored_as_none() -> None:
     assert content.input is None
 
 
+# ----- a server that refuses ``stream_options`` --------------------------------
+
+# An OpenAI-compatible server's address, which is not OpenAI's own API.
+COMPATIBLE = "https://llm.internal.example/v1"
+NAMED = "Unrecognized request argument supplied: stream_options"
+UNNAMED = "Extra inputs are not permitted"
+
+
+class StrictServer(Server):
+    """Refuses a request that carries ``stream_options``, with ``status``
+    and ``message``; streams any other, with usage on its last chunk
+    unasked when ``usage_unasked``."""
+
+    def __init__(
+        self, status: int = 400, message: str = NAMED, *, usage_unasked: bool = False
+    ) -> None:
+        super().__init__()
+        self.status = status
+        self.message = message
+        self.usage_unasked = usage_unasked
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if "stream_options" in body:
+            self.bodies.append(body)
+            return _refusal(self.status, self.message)
+        answer = super().__call__(request)
+        if not self.usage_unasked:
+            return answer
+        choice = {"text": "", "index": 0, "logprobs": None, "finish_reason": "stop"}
+        last = {
+            "id": "cmpl-parity",
+            "object": "text_completion",
+            "created": 1700000000,
+            "model": SERVED_MODEL,
+            "choices": [choice],
+            "usage": openai_usage_body(),
+        }
+        stream = answer.content.replace(
+            b"data: [DONE]", f"data: {json.dumps(last)}\n\ndata: [DONE]".encode()
+        )
+        return httpx.Response(200, content=stream, headers=SSE_HEADERS)
+
+
+def _refusal(status: int, message: str) -> httpx.Response:
+    return httpx.Response(status, json={"error": {"message": message, "type": "invalid"}})
+
+
+STREAMED_WAYS = {name: way for name, way in WAYS.items() if way.stream}
+every_streamed_way = pytest.mark.parametrize(
+    "way", list(STREAMED_WAYS.values()), ids=list(STREAMED_WAYS)
+)
+
+
+def _sensed_at(
+    monkeypatch: pytest.MonkeyPatch,
+    server: Any,
+    *,
+    is_async: bool,
+    wrapped: bool = False,
+    base_url: str | None = COMPATIBLE,
+) -> tuple[Any, Session]:
+    """A client of ``server`` the sensor intercepts, capture on."""
+    session = make_session(capture_prompts=True)
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    if wrapped:
+        client = flightdeck_sensor.wrap(_client(server, is_async, base_url), quiet=True)
+        return client, session
+    patch_openai_classes(quiet=True)
+    return _client(server, is_async, base_url), session
+
+
+@every_streamed_way
+@sync_and_async
+@patched_and_wrapped
+@pytest.mark.parametrize(("status", "message"), [(400, NAMED), (422, UNNAMED)])
+def test_a_server_that_refuses_the_ask_gets_the_callers_own_request(
+    monkeypatch: pytest.MonkeyPatch,
+    way: Way,
+    is_async: bool,
+    wrapped: bool,
+    status: int,
+    message: str,
+) -> None:
+    """The caller reads what it reads without the sensor; the call is
+    reported once, on the pre-call estimate, since no chunk carries usage."""
+    plain_server = StrictServer(status, message)
+    plain = _read(_client(plain_server, is_async, COMPATIBLE), way, is_async)
+    server = StrictServer(status, message)
+    client, session = _sensed_at(monkeypatch, server, is_async=is_async, wrapped=wrapped)
+
+    read = _read(client, way, is_async)
+
+    assert [full_dump(c) for c in read] == [full_dump(c) for c in plain]
+    assert [set_dump(c) for c in read] == [set_dump(c) for c in plain]
+    (written,) = plain_server.bodies
+    assert server.bodies == [{**written, "stream_options": {"include_usage": True}}, written]
+
+    assert _kinds(session) == ["pre_call", "post_call"]
+    pre_call, post_call = _enqueued(session)
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == (pre_call["tokens_input"], 0)
+    assert post_call["streaming"]["final_outcome"] == "completed"
+    assert post_call["content"]["input"] == PROMPT
+    assert post_call["content"]["response"]["choices"][0]["text"] == REPLY
+
+
+@every_streamed_way
+@sync_and_async
+def test_usage_such_a_server_sends_unasked_is_reported_and_left_to_the_caller(
+    monkeypatch: pytest.MonkeyPatch, way: Way, is_async: bool
+) -> None:
+    plain_server = StrictServer(usage_unasked=True)
+    plain = _read(_client(plain_server, is_async, COMPATIBLE), way, is_async)
+    assert plain[-1].usage is not None
+    client, session = _sensed_at(monkeypatch, StrictServer(usage_unasked=True), is_async=is_async)
+
+    read = _read(client, way, is_async)
+
+    assert [set_dump(c) for c in read] == [set_dump(c) for c in plain]
+    (post_call,) = events_of(session, "post_call")
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == OPENAI_USAGE
+
+
+@sync_and_async
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"stream_options": {"include_usage": True}},
+        {"stream_options": {"include_usage": False}},
+        {"extra_body": {"stream_options": {"include_usage": True}}},
+    ],
+    ids=["asked", "not-asked", "in-extra-body"],
+)
+def test_a_caller_who_set_stream_options_gets_the_servers_refusal(
+    monkeypatch: pytest.MonkeyPatch, given: dict[str, Any], is_async: bool
+) -> None:
+    server = StrictServer()
+    client, session = _sensed_at(monkeypatch, server, is_async=is_async)
+    with pytest.raises(openai.BadRequestError, match="stream_options"):
+        _read(client, WAYS["create-stream"], is_async, **given)
+    assert len(server.bodies) == 1
+    assert _kinds(session) == ["pre_call", "llm_error"]
+
+
+def _raised(client: Any, way: Way, is_async: bool) -> tuple[Any, ...]:
+    """What a caller can read of the refusal the call raises."""
+    with pytest.raises(openai.APIStatusError) as raised:
+        _read(client, way, is_async)
+    exc = raised.value
+    behind = None if exc.__suppress_context__ else exc.__context__
+    return type(exc), str(exc), exc.body, json.loads(exc.request.content), exc.__cause__, behind
+
+
+@every_streamed_way
+@sync_and_async
+def test_a_request_refused_for_another_reason_raises_what_it_raises_without_the_sensor(
+    monkeypatch: pytest.MonkeyPatch, way: Way, is_async: bool
+) -> None:
+    """The refusal the caller gets is that of their own request."""
+
+    def _refusing(_request: httpx.Request) -> httpx.Response:
+        return _refusal(400, "the prompt is too long")
+
+    plain = _raised(_client(_refusing, is_async, COMPATIBLE), way, is_async)
+    client, session = _sensed_at(monkeypatch, _refusing, is_async=is_async)
+    assert _raised(client, way, is_async) == plain
+    assert _kinds(session) == ["pre_call", "llm_error"]
+
+
+@sync_and_async
+@pytest.mark.parametrize(
+    ("message", "requests"), [("the prompt is too long", 1), (NAMED, 2)], ids=["other", "named"]
+)
+def test_on_openais_own_api_only_a_refusal_that_names_the_field_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch, message: str, requests: int, is_async: bool
+) -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def _refusing(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return _refusal(400, message)
+
+    client, session = _sensed_at(monkeypatch, _refusing, is_async=is_async, base_url=None)
+    with pytest.raises(openai.BadRequestError):
+        _read(client, WAYS["create-stream"], is_async)
+    assert ["stream_options" in body for body in bodies] == [True, False][:requests]
+    assert _kinds(session) == ["pre_call", "llm_error"]
+
+
+@sync_and_async
+def test_an_iterator_in_the_prompt_is_sent_whole_the_second_time(
+    monkeypatch: pytest.MonkeyPatch, is_async: bool
+) -> None:
+    """The SDK has read it up for the refused request."""
+    server = StrictServer()
+    client, session = _sensed_at(monkeypatch, server, is_async=is_async)
+    _read(client, WAYS["create-stream"], is_async, prompt=iter([iter([1212, 318]), [257]]))
+    assert [body["prompt"] for body in server.bodies] == [[[1212, 318], [257]]] * 2
+    (post_call,) = events_of(session, "post_call")
+    assert post_call["content"]["input"] == [[1212, 318], [257]]
+
+
+@pytest.mark.parametrize("value", [None, openai.NOT_GIVEN], ids=["none", "not-given"])
+def test_stream_options_left_empty_are_sent_again_as_written(
+    monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    server = StrictServer()
+    plain_server = Server()
+    _read(_client(plain_server, False), WAYS["create-stream"], False, stream_options=value)
+    client, _session = _sensed_at(monkeypatch, server, is_async=False)
+    if value is None:  # sent as null, which this server refuses too
+        with pytest.raises(openai.BadRequestError):
+            _read(client, WAYS["create-stream"], False, stream_options=value)
+    else:
+        _read(client, WAYS["create-stream"], False, stream_options=value)
+    assert server.bodies[1:] == plain_server.bodies
+
+
 # ----- a stream's assembly ----------------------------------------------------
 
 LOGPROBS = [
@@ -500,6 +717,61 @@ def test_a_client_wrapped_and_then_patched_is_metered_once(
     patch_openai_classes(quiet=True)
     _read(sensed.client, WAYS["create"], False)
     assert _kinds(sensed.session) == ["pre_call", "post_call"]
+
+
+@pytest.mark.parametrize("way", [WAYS["create"], WAYS["client-raw"]], ids=["create", "client-raw"])
+@sync_and_async
+@pytest.mark.parametrize("later", ["same-session", "next-patched", "next-unpatched"])
+@pytest.mark.parametrize(
+    "order", ["patched", "wrapped", "wrapped-then-patched", "patched-then-wrapped"]
+)
+def test_legacy_completions_are_refused_wherever_chat_is(
+    monkeypatch: pytest.MonkeyPatch, order: str, later: str, way: Way, is_async: bool
+) -> None:
+    """However the client came to the sensor, and in a later session with
+    or without ``patch()``: a blocking policy holds for its legacy
+    completions where it holds for its chat."""
+    monkeypatch.setattr(flightdeck_sensor, "_session", make_session())
+    server = Server()
+    if order.startswith("patched"):
+        patch_openai_classes(quiet=True)
+    client = _client(server, is_async)
+    if "wrapped" in order:
+        client = flightdeck_sensor.wrap(client, quiet=True)
+    if order == "wrapped-then-patched":
+        patch_openai_classes(quiet=True)
+    _read(client, way, is_async)  # used in the first session
+    if later != "same-session":
+        unpatch_openai_classes()
+    if later == "next-patched" and order != "wrapped":
+        patch_openai_classes(quiet=True)
+    session = make_session()
+    session.policy = PolicyCache(token_limit=1, block_at_pct=1)
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    server.bodies.clear()
+
+    async def _achat() -> None:
+        await client.chat.completions.create(model=MODEL, messages=[], stream=True)
+
+    def _refused(call: Callable[[], Any]) -> bool:
+        try:
+            call()
+        except flightdeck_sensor.BudgetExceededError:
+            return True
+        return False
+
+    chat = _refused(
+        lambda: (
+            asyncio.run(_achat())
+            if is_async
+            else client.chat.completions.create(model=MODEL, messages=[], stream=True)
+        )
+    )
+    server.bodies.clear()
+    assert _refused(lambda: _read(client, way, is_async)) is chat
+    assert len(server.bodies) == (0 if chat else 1)
+    # Only the class patch alone lets go of a client in between.
+    assert chat or (later == "next-unpatched" and order.startswith("patched"))
 
 
 @sync_and_async

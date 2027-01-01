@@ -303,9 +303,11 @@ describe("PromptViewer: an OpenAI Responses call", () => {
   });
 });
 
-/** A litellm ``text_completion`` call as the sensor stores it: the
- *  request's ``prompt`` verbatim in ``input``, no ``messages``. */
-function textCompletion(prompt: unknown): EventContent {
+/** A legacy completion call as the sensor stores it: the request's
+ *  ``prompt`` verbatim in ``input``, no ``messages``. Its response's
+ *  ``object`` is ``text_completion``, or the ``completion`` OpenAI
+ *  answers for gpt-4o-mini. */
+function textCompletion(prompt: unknown, object = "text_completion"): EventContent {
   return {
     event_id: "e-text-completion",
     session_id: "s",
@@ -316,7 +318,7 @@ function textCompletion(prompt: unknown): EventContent {
     tools: null,
     response: {
       id: "cmpl-1",
-      object: "text_completion",
+      object,
       choices: [{ text: " Paris.", index: 0, finish_reason: "stop" }],
       usage: { prompt_tokens: 6, completion_tokens: 2, total_tokens: 8 },
     },
@@ -325,9 +327,9 @@ function textCompletion(prompt: unknown): EventContent {
   };
 }
 
-describe("PromptViewer: a legacy completion call", () => {
+describe.each(["text_completion", "completion"])("PromptViewer: a legacy completion call (%s)", (object) => {
   it("shows a string prompt under Prompt", async () => {
-    await renderContent(textCompletion("The capital of France is"));
+    await renderContent(textCompletion("The capital of France is", object));
     expect(screen.getByRole("button", { name: /^Prompt/ })).toBeInTheDocument();
     expect(screen.getByTestId("prompt-box-prompt")).toHaveTextContent("The capital of France is");
     expect(screen.queryByRole("button", { name: /^Input/ })).toBeNull();
@@ -335,19 +337,20 @@ describe("PromptViewer: a legacy completion call", () => {
   });
 
   it("shows a list of prompts one box each", async () => {
-    await renderContent(textCompletion(["first prompt", "second prompt"]));
+    await renderContent(textCompletion(["first prompt", "second prompt"], object));
     expect(screen.getByRole("button", { name: /^Prompt\s*\(2\)/ })).toBeInTheDocument();
     expect(screen.getByTestId("prompt-box-prompt-0")).toHaveTextContent("first prompt");
     expect(screen.getByTestId("prompt-box-prompt-1")).toHaveTextContent("second prompt");
   });
 
   it("shows token-id prompts as their JSON", async () => {
-    await renderContent(textCompletion([1212, 318, 257]));
+    await renderContent(textCompletion([1212, 318, 257], object));
     expect(within(screen.getByTestId("prompt-box-prompt")).getByTestId("pretty-json")).toHaveTextContent("1212");
   });
 
-  it("is known by its text_completion response object", () => {
-    expect(isTextCompletionContent(textCompletion("x"))).toBe(true);
+  it("is known by its response object", () => {
+    expect(isTextCompletionContent(textCompletion("x", object))).toBe(true);
+    expect(isTextCompletionContent(textCompletion("x", `chat.${object}`))).toBe(false);
     expect(isTextCompletionContent(fixture("responses_string_input"))).toBe(false);
   });
 });

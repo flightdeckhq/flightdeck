@@ -13278,12 +13278,10 @@ Prompt, the request parameter it holds: a string as written, a list of
 prompts as one box each, token ids as their JSON. The viewer knows
 either call by the stored response's `object`, which the API sets on
 every response object: `"response"` for a Responses call and
-`"text_completion"` for a legacy completion (a chat completion carries
-`chat.completion`, an embeddings response `list`, an Anthropic message
-has none). OpenAI's own answer to `completions.create` can carry
-`"completion"` instead (`gpt-4o-mini`'s does), which the viewer does not
-know: such a call shows its response without its Prompt, which the stored
-content holds. Neither the event nor the content names the API a call
+`"text_completion"` for a legacy completion, or `"completion"`, which
+OpenAI's own answer to `completions.create` can carry (`gpt-4o-mini`'s
+does); a chat completion carries `chat.completion`, an embeddings
+response `list`, and an Anthropic message has none. Neither the event nor the content names the API a call
 used, and the content's shape alone (no `messages`, an `input`) is the
 same for a Responses call, a legacy completion and an embeddings call.
 A call whose stored response carries no `object` shows no Input or

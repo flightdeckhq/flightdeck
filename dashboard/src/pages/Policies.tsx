@@ -28,6 +28,7 @@ import {
   createPolicy,
   deletePolicy,
   fetchPolicies,
+  refusalReason,
   updatePolicy,
 } from "@/lib/api";
 import type { Policy, PolicyRequest } from "@/lib/types";
@@ -159,8 +160,8 @@ function TokenBudgetTab() {
     try {
       await deletePolicy(policy.id);
       await load();
-    } catch {
-      setError("Failed to delete policy");
+    } catch (err) {
+      setError(refusalReason(err, "Failed to delete policy"));
     }
   }
 

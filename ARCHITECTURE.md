@@ -14085,6 +14085,29 @@ never recoverable afterwards. Token name badge renders on sessions in
 Fleet, Events, and the session drawer so operators can trace
 which access token opened each session.
 
+### Refused requests
+
+The API answers a request it refuses with `{"error": "<reason>"}`, and a
+400's reason names the field or the rule. `lib/api.ts` keeps that reason
+in one place: the `ApiError` thrown for a failed request has the reason as
+its message and the HTTP status beside it, and a body without one leaves
+`API <status>: <path>`.
+
+What the user typed or chose and the API refused with a 400 is answered
+where they did it, in the API's words: in the token policy editor, the
+create access token dialog, the MCP entry dialog, the quick-start
+templates list, the directive forms and the Stop dialogs; above the table
+for a token policy's delete and for an access token's rename and delete;
+in the MCP policy's header for its mode and its Block on uncertainty
+switch, and in the entry table for an entry's delete; above the rows of the
+Events table for its search, range, filters and page; in place of the rows or
+the result in the audit log, the resolve preview and the charts; and in the
+search palette.
+
+A form with a sentence of its own for a failure (`refusalReason`) keeps
+it for every other status: a 500's reason tells the user nothing to
+correct.
+
 ### Render errors
 
 An error thrown while the dashboard draws costs the part it was thrown

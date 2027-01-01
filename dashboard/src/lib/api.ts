@@ -105,10 +105,26 @@ export class ApiError extends Error {
   }
 }
 
+// apiErrorFromBody builds the ApiError for a request the API refused or
+// failed. Its message is the API's own reason (the ``error`` field of its
+// JSON body), which for a 400 names the field or the rule that failed
+// validation and for a directive says why no run could take it.
+async function apiErrorFromBody(res: Response, path: string): Promise<ApiError> {
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  return new ApiError(res.status, path, body?.error);
+}
+
+/** What a form or an action with a failure sentence of its own shows for
+ *  a failed request: the API's reason when it refused what the user sent
+ *  (400), ``fallback`` for every other failure. */
+export function refusalReason(err: unknown, fallback: string): string {
+  return err instanceof ApiError && err.status === 400 ? err.message : fallback;
+}
+
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(path, init);
   if (!res.ok) {
-    throw new ApiError(res.status, path);
+    throw await apiErrorFromBody(res, path);
   }
   return res.json() as Promise<T>;
 }
@@ -227,15 +243,6 @@ export async function fetchPolicies(): Promise<Policy[]> {
   }
 }
 
-// apiErrorFromBody builds the ApiError for a rejected write. It carries
-// the API's own reason (the ``error`` field of its JSON body), which for
-// a 400 names the field that failed validation and for a directive says
-// why no run could take it.
-async function apiErrorFromBody(res: Response, path: string): Promise<ApiError> {
-  const body = (await res.json().catch(() => null)) as { error?: string } | null;
-  return new ApiError(res.status, path, body?.error);
-}
-
 export async function createPolicy(data: PolicyRequest): Promise<Policy> {
   const res = await apiFetch(`/v1/policies`, {
     method: "POST",
@@ -272,7 +279,7 @@ export async function deletePolicy(id: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) {
-    throw new Error(`API ${res.status}: DELETE /v1/policies/${id}`);
+    throw await apiErrorFromBody(res, `DELETE /v1/policies/${id}`);
   }
 }
 
@@ -735,7 +742,7 @@ export async function createAccessToken(name: string): Promise<CreatedAccessToke
     body: JSON.stringify({ name }),
   });
   if (!res.ok) {
-    throw new Error(`API ${res.status}: POST /v1/access-tokens`);
+    throw await apiErrorFromBody(res, "POST /v1/access-tokens");
   }
   return res.json() as Promise<CreatedAccessToken>;
 }
@@ -743,7 +750,7 @@ export async function createAccessToken(name: string): Promise<CreatedAccessToke
 export async function deleteAccessToken(id: string): Promise<void> {
   const res = await apiFetch(`/v1/access-tokens/${id}`, { method: "DELETE" });
   if (!res.ok) {
-    throw new Error(`API ${res.status}: DELETE /v1/access-tokens/${id}`);
+    throw await apiErrorFromBody(res, `DELETE /v1/access-tokens/${id}`);
   }
 }
 
@@ -754,7 +761,7 @@ export async function renameAccessToken(id: string, name: string): Promise<Acces
     body: JSON.stringify({ name }),
   });
   if (!res.ok) {
-    throw new Error(`API ${res.status}: PATCH /v1/access-tokens/${id}`);
+    throw await apiErrorFromBody(res, `PATCH /v1/access-tokens/${id}`);
   }
   return res.json() as Promise<AccessToken>;
 }
@@ -771,7 +778,7 @@ export async function fetchFlavorMCPPolicy(
   const res = await apiFetch(`/v1/mcp-policies/${encodeURIComponent(flavor)}`);
   if (res.status === 404) return null;
   if (!res.ok) {
-    throw new Error(`fetchFlavorMCPPolicy ${res.status}`);
+    throw await apiErrorFromBody(res, `/v1/mcp-policies/${encodeURIComponent(flavor)}`);
   }
   return res.json() as Promise<MCPPolicy>;
 }
@@ -819,7 +826,7 @@ export async function deleteFlavorMCPPolicy(flavor: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok && res.status !== 404) {
-    throw new Error(`deleteFlavorMCPPolicy ${res.status}`);
+    throw await apiErrorFromBody(res, `DELETE /v1/mcp-policies/${encodeURIComponent(flavor)}`);
   }
 }
 

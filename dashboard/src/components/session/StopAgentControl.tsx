@@ -144,10 +144,21 @@ export function StopAgentControl({ session, keepFocusInDrawer }: StopAgentContro
                   {killLoading ? "Sending..." : "Stop Agent"}
                 </Button>
               </div>
+              {killError && (
+                <p
+                  role="alert"
+                  data-testid="session-drawer-stop-error"
+                  className="text-xs"
+                  style={{ color: "var(--danger)" }}
+                >
+                  {killError}
+                </p>
+              )}
             </DialogContent>
           </Dialog>
         ))}
-      {killError && (
+      {/* Once the dialog, which shows it first, is closed. */}
+      {killError && !dialogOpen && (
         <span className="text-xs" style={{ color: "var(--danger)" }}>{killError}</span>
       )}
     </>

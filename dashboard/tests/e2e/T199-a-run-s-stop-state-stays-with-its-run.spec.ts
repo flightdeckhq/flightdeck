@@ -6,7 +6,8 @@
  * two active sensor runs. The stop request is answered by the test
  * (``page.route``), so no directive is stored.
  *
- * - A refused stop's message stays with its run.
+ * - A refused stop's message is in the confirm dialog, then in the drawer
+ *   of its run, and stays with it.
  * - A run just stopped reads "Shutdown pending"; the next one still has
  *   its Stop Agent button.
  * - Browser Back with the confirm dialog open switches runs behind it:
@@ -66,8 +67,9 @@ test.describe("T199 — a run's stop state stays with its run", () => {
     const [first, second] = await openFirst(page);
     await answerStopsWith(page, 500);
     await confirmStop(page, first);
-    await expect(runDrawerOf(page, first).getByText(REFUSED)).toBeVisible();
+    await expect(page.getByRole("dialog").getByText(REFUSED)).toBeVisible();
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(runDrawerOf(page, first).getByText(REFUSED)).toBeVisible();
 
     await openFromTable(page, second);
     const next = runDrawerOf(page, second);

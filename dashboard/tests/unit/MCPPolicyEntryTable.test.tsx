@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { MCPPolicyEntryTable } from "@/components/policy/MCPPolicyEntryTable";
+import { ApiError } from "@/lib/api";
 import type { MCPPolicyEntry } from "@/lib/types";
 import { labelRatio, PILL_ROW_SURFACES, readThemeTokens, TEXT_SAFE_FLOOR, THEMES } from "./support/theme-contrast";
 
@@ -201,6 +202,44 @@ describe("MCPPolicyEntryTable", () => {
     expect(onEdit).toHaveBeenCalledWith(
       expect.objectContaining({ id: "row-1", server_name: "edit-target" }),
     );
+  });
+
+  describe("deleting an entry", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("shows the API's reason when the API refuses it, until the next try", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const reason = "entry[1]: the same server and name as entry[0]";
+      const onDelete = vi
+        .fn<(e: MCPPolicyEntry) => Promise<void>>()
+        .mockRejectedValueOnce(new ApiError(400, "/v1/mcp-policies/global", reason))
+        .mockResolvedValueOnce(undefined);
+      render(
+        <MCPPolicyEntryTable
+          entries={[entry({ id: "row-1" })]}
+          mode="allowlist"
+          scopeKey="global"
+          flavor="global"
+          scope="global"
+          loading={false}
+          onAdd={noop}
+          onEdit={noop}
+          onDelete={onDelete}
+          onApplied={noopAsync}
+        />,
+      );
+
+      const button = screen.getByTestId("mcp-policy-entry-delete-row-1");
+      fireEvent.click(button);
+      expect(await screen.findByTestId("mcp-policy-entries-error-global")).toHaveTextContent(reason);
+      expect(button).toBeEnabled();
+
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(screen.queryByTestId("mcp-policy-entries-error-global")).toBeNull(),
+      );
+      expect(onDelete).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("embeds the quick-start templates link in the empty state on a flavor scope", () => {

@@ -1809,6 +1809,19 @@ describe("SessionDrawer — Stop Agent belongs to its run", () => {
     expect(panelOf("s2").getByTestId("session-drawer-stop-agent")).toBeInTheDocument();
   });
 
+  it("a refused stop's message is in the dialog, and in the drawer once it closes", async () => {
+    const reason = "session_id must be a UUID";
+    mockCreateDirective.mockRejectedValueOnce(new Error(reason));
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    confirmStop();
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(reason);
+
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(panelOf("s1").getByText(reason)).toBeInTheDocument();
+  });
+
   it("its Shutdown pending timer goes with the drawer", async () => {
     const set = vi.spyOn(globalThis, "setTimeout");
     const clear = vi.spyOn(globalThis, "clearTimeout");

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/flightdeckhq/flightdeck/storage/storagetest"
 )
 
@@ -445,6 +446,29 @@ func TestGetSession_APendingStopMarksOnlyTheSessionsItWillReach(t *testing.T) {
 			t.Fatal(err)
 		}
 		expect("a custom directive", false, false)
+
+		// A stop nobody fetched within storage.DirectiveLifetime will not
+		// be delivered, so it is pending no longer.
+		for _, addressee := range []*string{&stopped, nil} {
+			row, err = s.CreateDirective(ctx, Directive{SessionID: addressee, Flavor: &flavor, Action: "shutdown"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range []struct {
+				when    string
+				age     time.Duration
+				pending bool
+			}{
+				{"a stop about to expire", storage.DirectiveLifetime - time.Minute, true},
+				{"an expired stop", storage.DirectiveLifetime + time.Minute, false},
+			} {
+				if _, err := s.db.ExecContext(ctx, `UPDATE directives SET issued_at = $2 WHERE id = $1`,
+					row.ID, time.Now().UTC().Add(-c.age)); err != nil {
+					t.Fatal(err)
+				}
+				expect(c.when, c.pending, c.pending && addressee == nil)
+			}
+		}
 	})
 }
 
@@ -492,7 +516,7 @@ func TestPendingStop_PlanOnSQLite(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		rows, err := db.Query("EXPLAIN QUERY PLAN "+pendingStopSQL, randomUUID(t), "plan")
+		rows, err := db.Query("EXPLAIN QUERY PLAN "+pendingStopSQL, randomUUID(t), "plan", testNow())
 		if err != nil {
 			t.Fatal(err)
 		}

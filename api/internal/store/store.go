@@ -318,7 +318,8 @@ type Session struct {
 	// HasPendingDirective is true when an undelivered shutdown will reach
 	// this session: one addressed to it, or to its flavor with no
 	// session. One addressed to another session of the flavor does not
-	// count.
+	// count, nor does one that has expired, seven days after it was
+	// issued.
 	HasPendingDirective bool `json:"has_pending_directive"`
 
 	// CaptureEnabled is true when at least one event in this session
@@ -905,8 +906,9 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 	return out, nil
 }
 
-// pendingStopSQL reports whether an undelivered stop is addressed to the
-// session $1, or to its flavor $2 with no session. It runs for every
+// pendingStopSQL reports whether an undelivered stop issued after $3 is
+// addressed to the session $1, or to its flavor $2 with no session. An
+// older one has expired (storage.DirectiveLifetime). It runs for every
 // event the live updates announce, so each EXISTS searches the index on
 // session_id: joined by an OR, SQLite reads every undelivered directive.
 // The CAST, a no-op on Postgres, keeps SQLite from the index on flavor,
@@ -915,12 +917,12 @@ const pendingStopSQL = `
 	SELECT EXISTS (
 		SELECT 1 FROM directives
 		WHERE session_id = $1
-		AND delivered_at IS NULL
+		AND delivered_at IS NULL AND issued_at > $3
 		AND action IN ('shutdown', 'shutdown_flavor')
 	) OR EXISTS (
 		SELECT 1 FROM directives
 		WHERE session_id IS NULL AND CAST(flavor AS TEXT) = $2
-		AND delivered_at IS NULL
+		AND delivered_at IS NULL AND issued_at > $3
 		AND action IN ('shutdown', 'shutdown_flavor')
 	)`
 
@@ -989,7 +991,8 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (*Session, err
 	// Log but do not fail the request on error -- default to false
 	// so the kill switch button remains usable.
 	if pdErr := s.reader().QueryRowContext(ctx, pendingStopSQL,
-		uuidArg(sessionID), sess.Flavor).Scan(&sess.HasPendingDirective); pdErr != nil {
+		uuidArg(sessionID), sess.Flavor, time.Now().UTC().Add(-storage.DirectiveLifetime),
+	).Scan(&sess.HasPendingDirective); pdErr != nil {
 		slog.Warn("has_pending_directive query error", "session_id", sessionID, "err", pdErr)
 	}
 

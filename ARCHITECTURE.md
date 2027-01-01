@@ -814,7 +814,8 @@ So `halt` keeps an agent from starting without the control plane. It does
 not keep a running agent from going on without it: no model call is
 refused because the control plane is unreachable. A Stop or another
 directive issued to the session meanwhile does not arrive until the control
-plane answers again. It stays pending until then, and comes with the answer
+plane answers again. It stays pending until then, for seven days at most
+(see Database > `directives`), and comes with the answer
 to an event or a heartbeat the sensor sends: one directive with each
 answer, the oldest first. (One that was in an answer lost on the way counts
 as delivered and is not sent again.) What the sensor holds stays in force
@@ -9239,8 +9240,9 @@ session gets the same directive depends on the action:
   writes. A session that never asks for its directives (an OpenTelemetry
   exporter, a client that has gone) therefore keeps one pending stop
   however many calls it makes, and a session that goes on calling after
-  a stop was delivered gets another. Two worker replicas that evaluate
-  two calls of one session at the same moment can write one each.
+  a stop was delivered, or has expired, gets another. Two worker replicas
+  that evaluate two calls of one session at the same moment can write one
+  each.
 
 ### Notify
 
@@ -10442,8 +10444,19 @@ addressed to a flavor separately, both through
 `directives_session_pending_idx`, so its cost does not grow with the
 directives pending for other sessions.
 
-A directive does not expire. One whose session never asks for it stays
-pending, and is delivered should the session send an event again.
+A directive waits seven days for its session
+(`storage.DirectiveLifetime`, which the three services share). One that is
+still undelivered then has expired: no response carries it, so the client
+never learns of it, and it is pending no longer, so `has_pending_directive`
+is false, the run drawer of a live run offers Stop Agent again, and the
+next call past a block limit writes a new stop (a `warn` or `degrade` that
+expired is not written again; see Policy evaluator). Nothing sweeps expired
+rows: each statement that looks for a pending directive compares its
+`issued_at`, and the row stays as it is, with `delivered_at` null. Seven
+days are longer than the pauses of a run somebody means to go on with, a
+weekend or a few days off, so a Stop issued before one holds after it. A
+session that sends its next event later than that has been resumed, and
+what an operator decided about it then must not stop it now.
 
 `LookupPendingForRun(sessionID)` is the same statement for a heartbeat
 with `include_sub_agents`: it takes the oldest pending directive of the
@@ -10478,7 +10491,8 @@ stops sub-agents too. A request that reaches no session, or whose
 a fingerprint no flavor registered (or not the given one) answers 422.
 
 `has_pending_directive` on `GET /v1/sessions/:id` says that an undelivered
-stop will reach the session: one addressed to it, or one addressed to its
+stop that has not expired will reach the session: one addressed to it, or
+one addressed to its
 flavor with no session. It is the rule ingestion delivers by for a
 session's own event, so a stop pending for another session of the flavor
 (a flavor stop stores the flavor on each session's row, as a budget stop
@@ -16267,8 +16281,10 @@ state. See "Event Types → policy_block".
 Directives are delivered in the HTTP response envelope of the sensor's
 next `POST /v1/events` call. `LookupPending(sessionIDs)` does an atomic
 UPDATE...RETURNING that combines lookup and mark-delivered in a single
-operation — directives are delivered exactly once. The response names the
-session a directive is for, and an event can ask for the directives of
+operation — directives are delivered exactly once, or not at all when the
+session does not ask within seven days (see Database > `directives`). The
+response names the session a directive is for, and an event can ask for the
+directives of
 other sessions as well as its own (see Ingestion API > Response envelope).
 `POST /v1/heartbeat` delivers them too, and can ask for those of a run's
 open sub-agents (see Ingestion API > Heartbeat and health).

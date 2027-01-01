@@ -4159,7 +4159,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "has_pending_directive": {
-                    "description": "HasPendingDirective is true when an undelivered shutdown will reach\nthis session: one addressed to it, or to its flavor with no\nsession. One addressed to another session of the flavor does not\ncount.",
+                    "description": "HasPendingDirective is true when an undelivered shutdown will reach\nthis session: one addressed to it, or to its flavor with no\nsession. One addressed to another session of the flavor does not\ncount, nor does one that has expired, seven days after it was\nissued.",
                     "type": "boolean"
                 },
                 "host": {

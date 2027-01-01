@@ -11,6 +11,7 @@ import json
 import time
 import urllib.error
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -333,6 +334,42 @@ def test_an_ended_sub_agents_stop_does_not_reach_the_run() -> None:
     delivered = post_heartbeat(root, include_sub_agents=True)["directive"]
     assert (delivered["session_id"], delivered["reason"]) == (grandchild, "still_open")
     assert _has_pending_stop(child)
+
+
+def test_an_expired_stop_is_neither_delivered_nor_pending() -> None:
+    """A stop the session did not ask for within seven days has ended: no
+    event and no heartbeat brings it, and the session no longer waits for
+    one. The next stop works as the first would have."""
+    sid = str(uuid.uuid4())
+    flavor = f"killswitch-expired-{uuid.uuid4().hex[:6]}"
+    post_event(make_event(sid, flavor, "session_start"))
+    wait_until(
+        lambda: session_exists_in_fleet(sid),
+        timeout=10,
+        msg=f"session {sid} did not appear in fleet",
+    )
+
+    def issued(ago: timedelta) -> str:
+        directive = post_directive(action="shutdown", session_id=sid, reason="old")
+        exec_sql(
+            "UPDATE directives SET issued_at = :'at'::timestamptz WHERE id = :'id'::uuid",
+            at=(datetime.now(UTC) - ago).isoformat(),
+            id=directive["id"],
+        )
+        return directive["id"]
+
+    week = timedelta(days=7)
+    expired = issued(week + timedelta(minutes=5))
+    assert not _has_pending_stop(sid)
+    assert post_event(make_event(sid, flavor, "pre_call"))["directive"] is None
+    assert post_heartbeat(sid)["directive"] is None
+    assert post_heartbeat(sid, include_sub_agents=True)["directive"] is None
+    assert not directive_has_delivered_at(expired)
+
+    younger = issued(week - timedelta(minutes=5))
+    assert _has_pending_stop(sid)
+    assert post_heartbeat(sid)["directive"]["id"] == younger
+    assert not _has_pending_stop(sid)
 
 
 def test_a_heartbeat_without_a_timestamp_leaves_no_warning() -> None:

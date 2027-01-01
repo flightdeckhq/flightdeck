@@ -1035,7 +1035,8 @@ definitions:
           HasPendingDirective is true when an undelivered shutdown will reach
           this session: one addressed to it, or to its flavor with no
           session. One addressed to another session of the flavor does not
-          count.
+          count, nor does one that has expired, seven days after it was
+          issued.
         type: boolean
       host:
         type: string

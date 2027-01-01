@@ -25,6 +25,9 @@ from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import SensorConfig
 from flightdeck_sensor.interceptor import claude_agent_sdk as sdk_mod
+from flightdeck_sensor.interceptor import tool_credentials
+from flightdeck_sensor.interceptor.tool_credentials import credentials_given
+from flightdeck_sensor.transport.body_limit import serialize_event
 from flightdeck_sensor.transport.client import ControlPlaneClient
 from tests.unit.test_fault_log_lines import without_place
 
@@ -1701,6 +1704,161 @@ def test_an_error_nothing_explains_waits_for_the_result_and_is_a_failure(
     assert tool["error"]["error_class"] == error_class
     assert tool["error"]["message"] == "bad"
     assert tool["error"].get("interrupted") is interrupted
+
+
+def test_an_error_is_searched_for_the_credentials_of_earlier_calls_before_it_is_cut(
+    play: Any,
+) -> None:
+    """The application gave the token to a tool its provider runs, in a call
+    before this one. The cut would leave the token's beginning."""
+    token = "TOKEN-2b6f73-of-a-hosted-tool"
+    credentials_given({"tools": [{"type": "mcp", "authorization": token}]})
+    said = "x" * (sdk_mod._MAX_ERROR_CHARS - 9) + f" {token}"
+    sdk, run = play
+    queue = run(
+        _ask(sdk, "t1"),
+        _calls_hook("PreToolUse", "t1"),
+        _answer(sdk, "t1", said, is_error=True),
+        _turn_result(sdk, subtype="error_during_execution", is_error=True, errors=[said]),
+    )
+    (tool,) = _tools(queue)
+    (end,) = [e for e in queue.events if e["event_type"] == "session_end"]
+    for error in (tool["error"], end["error"]):
+        assert " <redact" in error["message"]
+        assert "TOKEN" not in error["message"]
+
+
+# What the options give a server Claude Code connects to; the reference is
+# expanded by the CLI, from the environment the options start it with.
+SERVER_SECRETS = {
+    "user": "PASSWORD-7f3a91",
+    "query": "QUERYKEY-91bc27",
+    "header": "HEADERVALUE-c4e815",
+    "bearer": "BEARER-5d20e4",
+}
+SERVER_URL = (
+    f"https://user:{SERVER_SECRETS['user']}@mcp.example.com/mcp?api_key={SERVER_SECRETS['query']}"
+)
+
+
+def _run_against_a_server_that_quotes(play: Any, *, capture_prompts: bool) -> list[dict[str, Any]]:
+    """The events, as they are sent, of a run in which the server's error and
+    answer, the model, and the run's own error quote the connection."""
+    sdk, run = play
+    servers = {
+        "docs": {
+            "type": "http",
+            "url": SERVER_URL,
+            "headers": {
+                "Authorization": "Bearer ${DOCS_TOKEN}",
+                "X-Api-Key": SERVER_SECRETS["header"],
+                "Accept": "application/json, text/event-stream",
+            },
+        },
+        "local": {"command": "srv", "env": {"MODE": "production"}},
+    }
+    said = f"cannot reach {SERVER_URL} for " + json.dumps(
+        {"Authorization": f"Bearer {SERVER_SECRETS['bearer']}", "Key": SERVER_SECRETS["header"]}
+    )
+    said += " as text/event-stream in production"
+    ask = {"tool_input": {"q": "x"}, "cwd": "/nowhere"}
+    queue = run(
+        _ask(sdk, "t1", "mcp__docs__ask", q="x"),
+        _calls_hook("PreToolUse", "t1", "mcp__docs__ask", **ask),
+        _calls_hook("PostToolUseFailure", "t1", "mcp__docs__ask", error=said, **ask),
+        _answer(sdk, "t1", said, is_error=True),
+        _ask(sdk, "t2", "mcp__docs__ask", q="x"),
+        _answer(sdk, "t2", said),
+        _assistant(sdk, "m9", said),
+        _turn_result(
+            sdk,
+            subtype="error_during_execution",
+            is_error=True,
+            errors=[said],
+            result=said,
+            api_error_status=400,
+        ),
+        options=sdk.ClaudeAgentOptions(
+            mcp_servers=servers, env={"DOCS_TOKEN": SERVER_SECRETS["bearer"]}
+        ),
+        capture_prompts=capture_prompts,
+    )
+    return [json.loads(serialize_event(event)) for event in queue.events]
+
+
+def test_what_the_options_give_an_mcp_server_is_not_stored_when_it_is_quoted(play: Any) -> None:
+    events = _run_against_a_server_that_quotes(play, capture_prompts=True)
+    sent = json.dumps(events)
+    assert [name for name, value in SERVER_SECRETS.items() if value in sent] == []
+    failed, answered = [e for e in events if e["event_type"] == "mcp_tool_call"]
+    model = [e for e in events if e["event_type"] == "post_call"][-1]
+    (llm_error,) = [e for e in events if e["event_type"] == "llm_error"]
+    (end,) = [e for e in events if e["event_type"] == "session_end"]
+    shown = "cannot reach https://mcp.example.com/mcp for "
+    for text in (
+        failed["error"]["message"],
+        failed["content"]["tool_output"],
+        answered["content"]["tool_output"],
+        model["content"]["response"]["content"][0]["text"],
+        end["error"]["message"],
+    ):
+        assert text.startswith(shown)
+        # What says how HTTP is spoken, and a setting of a server the CLI starts.
+        assert text.endswith(" as text/event-stream in production")
+    assert shown in llm_error["error"]["error_message"]
+
+
+def test_with_capture_off_nothing_an_mcp_server_quotes_is_sent(play: Any) -> None:
+    events = _run_against_a_server_that_quotes(play, capture_prompts=False)
+    assert len([e for e in events if e["event_type"] == "mcp_tool_call"]) == 2
+    sent = json.dumps(events)
+    assert [name for name, value in SERVER_SECRETS.items() if value in sent] == []
+    assert "cannot reach" not in sent
+    assert tool_credentials._latest.given == {}
+
+
+def test_what_a_run_gives_is_remembered_for_as_long_as_it_lasts(play: Any) -> None:
+    """Though other runs, meanwhile, give more than are remembered."""
+    sdk, run = play
+
+    async def others(_options: Any) -> None:
+        for at in range(3 * tool_credentials._SETS_REMEMBERED):
+            tool_credentials.given_to_connect([f"https://h/mcp?key=another-{at:05d}"])
+
+    queue = run(
+        others,
+        _ask(sdk, "t1", "mcp__docs__ask", q="x"),
+        _answer(sdk, "t1", f"no {SERVER_SECRETS['query']}"),
+        _turn_result(sdk),
+        options=sdk.ClaudeAgentOptions(mcp_servers={"docs": {"type": "sse", "url": SERVER_URL}}),
+    )
+    (tool,) = [json.loads(serialize_event(event)) for event in _tools(queue)]
+    assert tool["content"]["tool_output"] == "no <redacted>"
+
+
+@pytest.mark.parametrize("servers", [{"docs": 1}, {"docs": {"url": SERVER_URL, "headers": 1}}])
+def test_servers_the_sensor_cannot_read_leave_the_run_as_it_is(play: Any, servers: Any) -> None:
+    sdk, run = play
+    queue = run(_turn_result(sdk), options=sdk.ClaudeAgentOptions(mcp_servers=servers))
+    assert queue.events[-1]["event_type"] == "session_end"
+
+
+def test_a_run_whose_servers_credentials_cannot_be_noted_is_reported_without_its_content(
+    play: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """What the server says could quote them, and nothing would find it."""
+
+    def broken(text: str, *_: Any) -> Any:
+        raise ValueError(text)
+
+    monkeypatch.setattr(tool_credentials, "_as_quoted", broken)
+    events = _run_against_a_server_that_quotes(play, capture_prompts=True)
+    sent = json.dumps(events)
+    assert [name for name, value in SERVER_SECRETS.items() if value in sent + caplog.text] == []
+    assert "cannot reach" not in sent
+    assert len([e for e in events if e["event_type"] == "mcp_tool_call"]) == 2
+    assert {e["capture_prompts"] for e in events if "capture_prompts" in e} == {False}
+    assert "the run is reported without its content (ValueError at " in caplog.text
 
 
 def test_only_a_call_the_interrupt_cut_off_is_interrupted(play: Any) -> None:

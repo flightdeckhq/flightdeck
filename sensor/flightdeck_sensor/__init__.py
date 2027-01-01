@@ -945,9 +945,9 @@ def patch(
     on the SDK's ``Messages`` / ``AsyncMessages`` resource classes (top
     level and beta), which every client hands out, so the raw-response
     and streaming views are covered too. For OpenAI it
-    replaces the ``chat`` / ``responses`` / ``embeddings``
-    ``cached_property`` descriptors on the client classes with custom
-    descriptors; on openai before 1.78, whose clients build those
+    replaces the ``chat`` / ``responses`` / ``embeddings`` /
+    ``completions`` ``cached_property`` descriptors on the client classes
+    with custom descriptors; on openai before 1.78, whose clients build those
     resources in the constructor, it installs a data descriptor for each
     that hands out the sensor proxy over the client's own resource.
     openai below 1.26 is left unpatched, with a warning. Each patched
@@ -974,12 +974,13 @@ def patch(
     instances and new accesses on existing instances ARE intercepted.
     On openai before 1.78 a client built before ``patch()`` is
     intercepted from its next ``.chat`` / ``.responses`` /
-    ``.embeddings`` access. Its client-level ``with_raw_response`` /
-    ``with_streaming_response`` view is the exception: that SDK's
+    ``.embeddings`` / ``.completions`` access. Its client-level
+    ``with_raw_response`` / ``with_streaming_response`` view is the
+    exception: that SDK's
     constructor builds the view over whatever ``client.chat`` returned
-    at that moment, so a client built before ``patch()`` or with no
-    session active has an unmetered view, while on a client built with a
-    session active the view reports to the session active at each call.
+    at that moment, so a client built while the class is not patched has
+    an unmetered view, while on a client built on the patched class the
+    view reports to the session active at each call.
     Anthropic
     clients built before ``patch()`` are intercepted from their next
     call on, because the patch lives on the resource class;

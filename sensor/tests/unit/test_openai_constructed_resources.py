@@ -175,13 +175,21 @@ def test_a_session_gets_the_same_sensor_proxy_over_the_clients_own_resource(
     assert client.chat is proxy
 
 
-def test_no_session_hands_out_the_resource_and_keeps_no_proxy(stand_in: type) -> None:
+def test_with_no_session_the_proxy_passes_calls_through_until_there_is_one(
+    stand_in: type, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _patch_stand_in(stand_in)
     assert flightdeck_sensor._session is None
     client = stand_in()
 
-    assert client.chat is client.__dict__["chat"]
-    assert openai_interceptor._CONSTRUCTED_PROXIES_ATTR not in client.__dict__
+    proxy = client.chat
+    assert isinstance(proxy, SensorChat)
+    assert proxy._real is client.__dict__["chat"]
+    assert client.chat is proxy
+    assert proxy._target() is None
+
+    session = _activate(monkeypatch)
+    assert proxy._target()[0] is session
 
 
 def test_a_new_session_gets_a_new_proxy(stand_in: type, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -555,10 +563,13 @@ def test_the_client_raw_view_follows_the_active_session(
 ) -> None:
     """Before 1.78 the constructor builds the client-level raw view over
     whatever ``client.chat`` returned at that moment. Pins what follows:
-    a client built with a session active has a metered view, which
-    reports to the session active at each call, so to a later session
-    once another starts; a client built with no session active has an
-    unmetered one."""
+    a client built while the class is patched, a session active or not,
+    has a metered view, which reports to the session active at each call,
+    so to a later session once another starts; a client built while it is
+    not patched has an unmetered one."""
+    unpatch_openai_classes()
+    built_unpatched = _client(False)
+    patch_openai_classes(quiet=True)
     building_session = _activate(monkeypatch)
     built_in_session = _client(False)
     monkeypatch.setattr(flightdeck_sensor, "_session", None)
@@ -569,32 +580,40 @@ def test_the_client_raw_view_follows_the_active_session(
         route = router.post("/chat/completions").mock(
             return_value=httpx.Response(200, json=_completion())
         )
-        _raw_view_call(built_in_session)
-        _raw_view_call(built_without_session)
+        # Built before the patch, the view is the SDK's own: not metered.
+        _raw_view_call(built_unpatched)
+        assert _events_of(later_session, "post_call") == []
 
-        # Unpatched, the view built in a session passes the call through.
+        # The view built in the first session reports to the active one.
+        _raw_view_call(built_in_session)
+        _assert_one_metered_call(later_session)
+        assert _events_of(building_session, "post_call") == []
+
+        # So does the one built with no session active.
+        _raw_view_call(built_without_session)
+        assert len(_events_of(later_session, "post_call")) == 2
+
+        # Unpatched, a view built while patched passes the call through.
         unpatch_openai_classes()
         _raw_view_call(built_in_session)
         patch_openai_classes(quiet=True)
 
-    assert route.call_count == 3
-    # The view built in the first session reports to the active one.
-    assert _events_of(building_session, "post_call") == []
-    # The view built with no session is the SDK's own, so it is not
-    # metered: the one call later_session has is the first view's.
-    _assert_one_metered_call(later_session)
+    assert route.call_count == 4
+    assert len(_events_of(later_session, "post_call")) == 2
     # The resources themselves follow the current session.
     assert built_without_session.chat._session is later_session
 
 
 def test_every_client_resource_the_sdk_has_is_patched(patched: None) -> None:
-    """Layout canary: ``chat`` and ``embeddings`` (and ``responses`` where
+    """Layout canary: ``chat``, ``embeddings`` and the legacy
+    ``completions`` (and ``responses`` where
     the SDK has it) are patched on both client classes, whichever layout
     the installed SDK uses. An SDK that moves its resources somewhere the
     patch does not look fails here rather than going unmetered."""
     expected = {
         "chat": openai_interceptor._OpenAIChatDescriptor,
         "embeddings": openai_interceptor._OpenAIEmbeddingsDescriptor,
+        "completions": openai_interceptor._OpenAILegacyCompletionsDescriptor,
     }
     if hasattr(openai.OpenAI(api_key="sk-test"), "responses"):
         expected["responses"] = openai_interceptor._OpenAIResponsesDescriptor

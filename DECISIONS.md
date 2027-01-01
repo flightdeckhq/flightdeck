@@ -2477,3 +2477,36 @@ misses it has an open server and no event); a global deny entry whatever the fla
 (no form of the flavor's exception would hold for old and new sensors at once); allowing
 by name (a way past an allowlist); the rule in `/resolve` and the plugin (the name they
 get is a label or a configuration's key, not what a server reported).
+
+## D357 -- A credential given to a hosted tool or an MCP server is taken out of later content too
+
+**Date:** 2026-12-31
+**Decision:** extends D348. With capture on, the sensor remembers, in memory
+only, the credentials that calls give hosted tools and applications give MCP
+servers, and replaces them in what it captures afterwards, in any session of the
+process: at least the latest 256 sets. When it fails to note them or to search an
+event, the call or the event goes without its content. ARCHITECTURE, "Credentials
+for hosted tools", lists what it cannot see.
+**Why:** a refusal can quote the request, and its text travels. The OpenAI
+Agents SDK 0.20 writes a sub-agent's exception into its parent's next request;
+httpx names an MCP server's whole URL in an error.
+**Rejected alternative:** patterns for what looks like a key (they miss a
+tenant's own tokens); replacing on the server (the value would have left the
+process); a longer minimum length, or a list of common words beyond flags such as
+`false` (no rule tells a header's `production` from a weak password).
+
+## D358 -- The oldest anthropic the sensor supports is 0.87, and the oldest litellm 1.95.0
+
+**Date:** 2027-01-01
+**Decision:** supersedes D300's `anthropic>=0.86` and the 0.86.0 its canary runs on,
+and D191's `litellm>=1.83.0`. The extras require `anthropic>=0.87` and
+`litellm>=1.95.0`, and CI's SDK-floors lane, the canary included, runs on 0.87.0 and
+1.95.0. Its openai is 2.20.0, the oldest litellm 1.95.0 installs with; the openai
+extra stays at 1.26 (D250).
+**Why:** anthropic 0.86.0 has published advisories that 0.87.0 fixes, and every stable
+litellm from 1.83.0 to 1.94.3 has one that 1.95.0 fixes. On this date PyPI lists three
+for 1.95.0 (CVE-2026-84377, CVE-2026-89032, CVE-2026-114612), all about attacks by
+users of LiteLLM's proxy server, which the sensor does not use.
+**Rejected alternative:** `litellm>=1.101.3`, the lowest later stable release with none
+listed. It shuts out applications that pin 1.95.0 to 1.101.2 over a server the sensor
+does not use, and still admits 1.102.0 and 1.103.0, which have one of the three.

@@ -124,7 +124,7 @@ def _litellm_release() -> tuple[int, ...]:
 
 # Whether litellm keeps the usage chunk of an OpenAI-shaped stream whose
 # caller did not ask for usage on its stream's chunks: measured on litellm
-# 1.104.2 (kept) and 1.83.0 (discarded).
+# 1.104.2 (kept) and 1.95.0 (discarded).
 KEEPS_UNSHOWN_USAGE_CHUNK = _litellm_release() >= (1, 104)
 
 
@@ -452,7 +452,7 @@ def _estimated(
       asks while its ``extra_body`` refuses (the provider is not asked);
       and, where litellm does not show the usage (the caller's
       ``stream_options`` does not ask), a litellm release that discards
-      the usage chunk it does not show (1.83).
+      the usage chunk it does not show (1.95).
     - Not OpenAI-shaped: an async ``text_completion`` stream whose usage
       litellm does not show; it wraps a plain generator and keeps nothing.
     """

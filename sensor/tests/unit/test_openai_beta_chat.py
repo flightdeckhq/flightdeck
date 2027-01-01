@@ -213,9 +213,15 @@ def test_patch_is_idempotent_and_unpatch_restores_the_sdk_beta_chat(
     assert _events_of(session, "pre_call") == []
 
 
-def test_no_active_session_leaves_beta_chat_to_the_sdk(patched: None) -> None:
+def test_beta_chat_read_with_no_session_follows_the_next_one(
+    patched: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert flightdeck_sensor._session is None
-    assert not isinstance(_client(False).beta.chat, SensorChat)
+    chat = _client(False).beta.chat
+    assert isinstance(chat, SensorChat)
+    assert chat._target() is None
+    session = _activate(monkeypatch, False)
+    assert chat._target()[0] is session
 
 
 def test_an_sdk_without_beta_chat_is_skipped_silently(

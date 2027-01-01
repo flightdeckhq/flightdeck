@@ -65,6 +65,7 @@ from flightdeck_sensor.interceptor.tool_credentials import (
     can_be_quoted,
     credentials_given,
     credentials_to_keep,
+    earlier_ones_taken_out_of,
     without_tool_credentials,
 )
 from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once, token_count
@@ -166,7 +167,8 @@ _KEY_PARTIAL_TOKENS_OUTPUT = "partial_tokens_output"
 # * Inner side: at the point where the SDK wrapper would otherwise enter
 #   the sensor, ``if outer_call_owns(<sdk>): return <the raw path>``.
 #   openai.py does this where ``client.chat.completions`` is resolved
-#   (SensorChat.completions), in SensorEmbeddings.create and for the
+#   (SensorChat.completions), in SensorEmbeddings.create, in
+#   SensorLegacyCompletions.create and for the
 #   chat of a ``.stream()`` helper's client; anthropic.py in the patched
 #   resource methods (_intercepting_method) and, for a wrap()-built
 #   client, in SensorMessages.create / stream / parse; google_genai.py in
@@ -344,20 +346,23 @@ class SessionProxy:
     ``wrap()`` returns do: then each call reports to the session active
     at that call, and with none (or the class unpatched) goes to the SDK
     untouched (see :class:`FollowSession`). A following proxy still holds
-    the session and provider it was built with, which it hands to the
-    proxies it builds and never reports to."""
+    the session and provider it was built with (none, when no session was
+    active), which it hands to the proxies it builds and never reports
+    to."""
 
     def __init__(
         self,
         real: Any,
-        session: Session,
+        session: Session | None,
         provider: Any,
         *,
         is_async: bool = False,
         follow: FollowSession | None = None,
     ) -> None:
         self._real = real
-        self._session = session
+        # None, as the provider, only on a following proxy: one without
+        # ``follow`` is built over the session it reports to.
+        self._session: Any = session
         self._provider = provider
         self._is_async = is_async
         self._follow = follow
@@ -1281,7 +1286,30 @@ def _sending(session: Session, call_kwargs: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         log_fault(_log, "copy a call's arguments; it is reported without its content", exc)
         sending.without_content = True
+        return sending
+    # Now, not when the call is over: a stream says what it was given in its first
+    # event, and other calls can carry that before it ends.
+    before = () if sending.given is None else (sending.given,)
+    _note_credentials(sending, call_kwargs, *before)
     return sending
+
+
+def _note_credentials(
+    kept: _ReadArguments, *states: dict[str, Any] | Credentials, remembered: bool = True
+) -> None:
+    """Keep with a call's arguments the credentials that ``states`` of them give
+    hosted tools now. A fault costs the call its content, which can quote what
+    was not found."""
+    try:
+        kept.given = credentials_to_keep(*states, remembered=remembered)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "note the credentials a call gives hosted tools, which a later call's content can "
+            "hold; the call is reported without its content",
+            exc,
+        )
+        kept.without_content = True
 
 
 def _states_of(call_kwargs: dict[str, Any]) -> tuple[dict[str, Any] | Credentials, ...]:
@@ -1370,7 +1398,7 @@ def _keep_the_copy_sent(
     """For a stream manager the SDK made when the call was made, once it
     has sent its request: keep, as what content capture stores, the copy
     of the arguments taken at the moment the SDK built that request. A
-    release builds it when ``stream()`` is called (anthropic 0.86) or when
+    release builds it when ``stream()`` is called (anthropic 0.87) or when
     the manager is entered (anthropic 2.x), and no release number is
     read: the two copies differ only when the caller changed its
     arguments in between, and then the request the stream answered says
@@ -1445,17 +1473,20 @@ class _ReadArguments(dict):  # type: ignore[type-arg]
 
 
 def kept_of(
-    call_kwargs: dict[str, Any], kept: dict[str, Any], *, capturing: bool = True
+    call_kwargs: dict[str, Any], kept: dict[str, Any], *, session: Session | None = None
 ) -> dict[str, Any]:
     """``kept``, what a later report of a call keeps of its arguments
     ``call_kwargs``, with what the sensor could not do with those: a report
     made from a plain dict would take them for arguments it had read. Also,
-    unless no content is captured, with the credentials they give now: an
-    error can quote them then, and the caller can have changed its arguments,
-    and an SDK used up an iterator among them."""
+    unless ``session`` captures no content, with the credentials they give now:
+    an error can quote them then, and the caller can have changed its
+    arguments, and an SDK used up an iterator among them. With no session yet
+    they stay with the call alone: the one that is found when it is sent can be
+    one that captures nothing."""
     part = _ReadArguments(kept, marked_as=call_kwargs)
+    capturing = session is None or session.config.capture_prompts
     if capturing and not part.without_content:
-        part.given = credentials_to_keep(*_states_of(call_kwargs))
+        _note_credentials(part, *_states_of(call_kwargs), remembered=session is not None)
     return part
 
 
@@ -3307,7 +3338,7 @@ class StreamHelperCall:
         # A second request from the same arguments. An iterator the sensor
         # read into a list is sent whole again. When the sensor failed to
         # read the arguments, one of theirs was handed to the SDK as it is,
-        # and an SDK that read it at the call (anthropic 0.86; 2.x reads it
+        # and an SDK that read it at the call (anthropic 0.87; 2.x reads it
         # on entry) finds it used up here: the API then refuses empty
         # messages, and takes empty tools.
         return sent, _returning(self._send(**_sending(session, sent)))
@@ -4774,7 +4805,7 @@ def _storable_text(exc: BaseException, call_kwargs: dict[str, Any]) -> str:
     else:
         try:
             credentials = credentials_given(*_states_of(call_kwargs))
-            text = credentials.taken_out_of(text)
+            text = earlier_ones_taken_out_of(credentials.taken_out_of(text))
         except Exception as fault:
             log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)
             text = ""

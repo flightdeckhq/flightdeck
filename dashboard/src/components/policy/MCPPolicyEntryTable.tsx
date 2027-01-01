@@ -60,6 +60,7 @@ export function MCPPolicyEntryTable({
   );
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -144,6 +145,21 @@ export function MCPPolicyEntryTable({
           Add entry
         </Button>
       </header>
+
+      {deleteError ? (
+        <div
+          role="alert"
+          className="m-3 rounded-md border px-3 py-1.5 text-xs"
+          style={{
+            borderColor: "var(--danger)",
+            background: "color-mix(in srgb, var(--danger) 10%, transparent)",
+            color: "var(--danger)",
+          }}
+          data-testid={`mcp-policy-entries-error-${scopeKey}`}
+        >
+          {deleteError}
+        </div>
+      ) : null}
 
       {loading ? (
         <SkeletonRows />
@@ -249,8 +265,13 @@ export function MCPPolicyEntryTable({
                           return;
                         }
                         setDeletingId(entry.id);
+                        setDeleteError(null);
                         try {
                           await onDelete(entry);
+                        } catch (e) {
+                          setDeleteError(
+                            e instanceof Error ? e.message : "Failed to delete entry",
+                          );
                         } finally {
                           setDeletingId(null);
                         }

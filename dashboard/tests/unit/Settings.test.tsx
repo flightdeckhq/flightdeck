@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
+import { ApiError } from "@/lib/api";
 import { Settings } from "@/pages/Settings";
 import type { AccessToken, CreatedAccessToken } from "@/lib/types";
 
@@ -13,9 +14,9 @@ const state: {
   createCalls: string[];
   renameCalls: Array<[string, string]>;
   deleteCalls: string[];
-  createError: string | null;
-  deleteError: string | null;
-  renameError: string | null;
+  createError: Error | null;
+  deleteError: Error | null;
+  renameError: Error | null;
 } = {
   tokens: [],
   createResult: null,
@@ -27,21 +28,22 @@ const state: {
   renameError: null,
 };
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
   fetchAccessTokens: vi.fn(async () => state.tokens),
   createAccessToken: vi.fn(async (name: string) => {
     state.createCalls.push(name);
-    if (state.createError) throw new Error(state.createError);
+    if (state.createError) throw state.createError;
     return state.createResult!;
   }),
   deleteAccessToken: vi.fn(async (id: string) => {
     state.deleteCalls.push(id);
-    if (state.deleteError) throw new Error(state.deleteError);
+    if (state.deleteError) throw state.deleteError;
     state.tokens = state.tokens.filter((t) => t.id !== id);
   }),
   renameAccessToken: vi.fn(async (id: string, name: string) => {
     state.renameCalls.push([id, name]);
-    if (state.renameError) throw new Error(state.renameError);
+    if (state.renameError) throw state.renameError;
     state.tokens = state.tokens.map((t) =>
       t.id === id ? { ...t, name } : t,
     );
@@ -249,6 +251,50 @@ describe("Settings page", () => {
     await waitFor(() =>
       expect(state.renameCalls).toEqual([[prodToken.id, "Production K8s Main"]]),
     );
+  });
+
+  describe("a request that fails", () => {
+    async function create() {
+      fireEvent.click(screen.getByRole("button", { name: "Create Access Token" }));
+      fireEvent.change(await screen.findByTestId("create-access-token-name-input"), {
+        target: { value: "ci" },
+      });
+      fireEvent.click(screen.getByTestId("create-access-token-submit"));
+      return screen.findByRole("dialog");
+    }
+    async function rename() {
+      fireEvent.click(await screen.findByTestId("access-token-rename-prod-1"));
+      const input = screen.getByTestId("access-token-name-input-prod-1");
+      fireEvent.change(input, { target: { value: "ci" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      return screen.findByTestId("settings-error");
+    }
+    async function remove() {
+      fireEvent.click(await screen.findByTestId("access-token-delete-prod-1"));
+      fireEvent.click(screen.getByTestId("access-token-confirm-delete-prod-1"));
+      return screen.findByTestId("settings-error");
+    }
+
+    async function shows(act: () => Promise<HTMLElement>, text: string) {
+      const where = await act();
+      await waitFor(() => expect(where).toHaveTextContent(text));
+    }
+
+    it.each([
+      ["create", create, "createError", "Failed to create access token"],
+      ["rename", rename, "renameError", "Failed to rename access token"],
+      ["delete", remove, "deleteError", "Failed to delete access token"],
+    ] as const)("%s shows the API's reason for a 400, and its own sentence for a 500", async (_name, act, key, sentence) => {
+      state.tokens = [devToken, prodToken];
+      state[key] = new ApiError(400, "/v1/access-tokens", "name is required");
+      const { unmount } = renderSettings();
+      await shows(act, "name is required");
+      unmount();
+
+      state[key] = new ApiError(500, "/v1/access-tokens", "internal server error");
+      renderSettings();
+      await shows(act, sentence);
+    });
   });
 
   it("rename flow: Escape cancels without calling PATCH", async () => {

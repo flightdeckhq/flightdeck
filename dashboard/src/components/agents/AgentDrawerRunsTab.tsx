@@ -263,7 +263,8 @@ function RunRow({
   run: SessionListItem;
   onClick: (sessionId: string) => void;
 }) {
-  const errorCount = run.error_types?.length ?? 0;
+  const errorCount = run.error_count ?? 0;
+  const errorTypes = run.error_types?.join(", ");
   // Only a closed run has an end to give a reason for: close_reasons keeps
   // the reason of an end the run was resumed after.
   const closeReason = run.state === "closed" ? run.close_reasons?.[0] : undefined;
@@ -331,6 +332,7 @@ function RunRow({
       </td>
       <td
         data-testid="agent-drawer-run-errors"
+        title={errorTypes ? `Error types: ${errorTypes}` : undefined}
         style={{
           padding: "6px 10px",
           textAlign: "right",

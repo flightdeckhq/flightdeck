@@ -1242,6 +1242,10 @@ export interface SessionListItem {
    * in the session table.
    */
   error_types?: string[];
+  /** How many ``llm_error`` and failed ``tool_call`` events the session
+   *  has, whatever their types. Drives the Errors column of the agent
+   *  drawer's Runs tab. */
+  error_count?: number;
   /**
    * Every distinct policy enforcement ``event_type`` observed in the
    * session: any subset of ``policy_warn`` / ``policy_degrade`` /

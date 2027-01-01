@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router";
 import { RefreshCw, MessageSquareText } from "lucide-react";
-import { fetchBulkEvents, fetchEventFacets } from "@/lib/api";
+import { fetchBulkEvents, fetchEventFacets, refusalReason } from "@/lib/api";
 import type { AgentEvent, EventFacets, EventFacetValue } from "@/lib/types";
 import { useFleetStore } from "@/store/fleet";
 import { DateRangePicker } from "@/components/ui/DateRangePicker";
@@ -296,7 +296,7 @@ export function Investigate() {
   // ``isRefreshing``).
   const [settledFor, setSettledFor] = useState<EventsUrlState | null>(null);
   const loading = settledFor !== urlState;
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Refresh state.
   const [autoRefreshMs, setAutoRefreshMs] = useState(0);
@@ -439,15 +439,16 @@ export function Investigate() {
     (
       state: EventsUrlState,
       result: Awaited<ReturnType<typeof loadPage>> | null,
+      failure?: unknown,
     ) => {
       if (result) {
         const [rows, facetCounts] = result;
         setEvents(rows.events);
         setTotal(rows.total);
         setFacets(facetCounts);
-        setError(false);
+        setError(null);
       } else {
-        setError(true);
+        setError(refusalReason(failure, "Could not load events."));
       }
       setSettledFor(state);
     },
@@ -464,8 +465,8 @@ export function Investigate() {
       try {
         const result = await loadPage(state, controller.signal);
         if (!controller.signal.aborted) applyPage(state, result);
-      } catch {
-        if (!controller.signal.aborted) applyPage(state, null);
+      } catch (err) {
+        if (!controller.signal.aborted) applyPage(state, null, err);
       }
     },
     [loadPage, applyPage],
@@ -481,8 +482,8 @@ export function Investigate() {
       (result) => {
         if (!controller.signal.aborted) applyPage(urlState, result);
       },
-      () => {
-        if (!controller.signal.aborted) applyPage(urlState, null);
+      (err: unknown) => {
+        if (!controller.signal.aborted) applyPage(urlState, null, err);
       },
     );
     return () => controller.abort();
@@ -916,6 +917,19 @@ export function Investigate() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {/* Above the rows, which the page before the failed one
+                      leaves in the table. */}
+                  {error && !loading && (
+                    <TableRow data-testid="events-table-error">
+                      <TableCell
+                        colSpan={7}
+                        align="center"
+                        className="py-8 text-danger"
+                      >
+                        {error}
+                      </TableCell>
+                    </TableRow>
+                  )}
                   {events.map((event) => (
                     <ErrorBoundary
                       key={event.id}
@@ -954,17 +968,6 @@ export function Investigate() {
                         className="py-8 text-text-muted"
                       >
                         Loading events…
-                      </TableCell>
-                    </TableRow>
-                  )}
-                  {error && !loading && (
-                    <TableRow data-testid="events-table-error">
-                      <TableCell
-                        colSpan={7}
-                        align="center"
-                        className="py-8 text-danger"
-                      >
-                        Could not load events.
                       </TableCell>
                     </TableRow>
                   )}

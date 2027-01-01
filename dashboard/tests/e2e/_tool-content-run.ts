@@ -5,7 +5,8 @@
  * calls whose captured content travels in the event_content envelope
  * (T165: OpenAI Responses and litellm text_completion post_calls; T178:
  * Anthropic post_calls whose system is a list of blocks; T14: an
- * embeddings call given token ids). T162 and T163 post tool
+ * embeddings call given token ids; T211: failed calls with nothing
+ * captured). T162 and T163 post tool
  * calls whose captured arguments and result travel in the event_content
  * envelope the sensor builds (interceptor/base.py and interceptor/mcp.py,
  * ``_build_tool_capture_content``): ``tool_input`` / ``tool_output``,

@@ -288,6 +288,10 @@ type SessionListItem struct {
 	// and the row-level error indicator without a per-session
 	// follow-up fetch.
 	ErrorTypes []string `json:"error_types"`
+	// ErrorCount is how many error events the session has, the events
+	// ErrorTypes reads its distinct types from; one that names no type
+	// counts too. The agent drawer's Runs tab shows it.
+	ErrorCount int `json:"error_count"`
 	// PolicyEventTypes lists every distinct policy enforcement
 	// ``event_type`` observed in the session. Includes both the
 	// token-budget axis (``policy_warn`` / ``policy_degrade`` /
@@ -430,10 +434,7 @@ func (s *Store) sessionListProjection() string {
 			` + captureEnabledSQL("s.session_id") + ` AS capture_enabled,
 			CAST(s.token_id AS TEXT),
 			s.token_name,
-			` + s.distinctJSONArray(errorType, `FROM events e
-				WHERE e.session_id = s.session_id
-				AND `+s.errorEventFilter()+`
-				AND `+errorType+` IS NOT NULL`) + ` AS error_types,
+			` + s.errorTypeCountsSQL() + ` AS error_type_counts,
 			` + s.distinctJSONArray("e.event_type", `FROM events e
 				WHERE e.session_id = s.session_id
 				AND e.event_type IN (
@@ -535,7 +536,7 @@ func scanSessionListItem(row interface{ Scan(dest ...any) error }) (SessionListI
 	var item SessionListItem
 	var contextRaw []byte
 	var duration sql.NullFloat64
-	var errorTypes, policyEventTypes, mcpServerNames, mcpErrorTypes jsonStrings
+	var errorTypeCounts, policyEventTypes, mcpServerNames, mcpErrorTypes jsonStrings
 	var closeReasons, estimatedVia, matchedEntryIDs, callContexts jsonStrings
 	if err := row.Scan(
 		&item.SessionID,
@@ -557,7 +558,7 @@ func scanSessionListItem(row interface{ Scan(dest ...any) error }) (SessionListI
 		&item.CaptureEnabled,
 		&item.TokenID,
 		&item.TokenName,
-		&errorTypes,
+		&errorTypeCounts,
 		&policyEventTypes,
 		&mcpServerNames,
 		&mcpErrorTypes,
@@ -574,7 +575,10 @@ func scanSessionListItem(row interface{ Scan(dest ...any) error }) (SessionListI
 		return item, err
 	}
 	item.DurationS = duration.Float64
-	item.ErrorTypes = errorTypes.strings()
+	var err error
+	if item.ErrorTypes, item.ErrorCount, err = readErrorTypeCounts(errorTypeCounts); err != nil {
+		return item, err
+	}
 	item.PolicyEventTypes = policyEventTypes.strings()
 	item.MCPServerNames = mcpServerNames.strings()
 	item.MCPErrorTypes = mcpErrorTypes.strings()

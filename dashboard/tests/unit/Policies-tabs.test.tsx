@@ -5,10 +5,11 @@
 // the routing logic and don't trigger network roundtrips.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 const fetchPoliciesMock = vi.fn();
+const deletePolicyMock = vi.fn();
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<Record<string, unknown>>("@/lib/api");
@@ -25,12 +26,14 @@ vi.mock("@/lib/api", async () => {
   return {
     ...actual,
     fetchPolicies: (...args: unknown[]) => fetchPoliciesMock(...args),
+    deletePolicy: (...args: unknown[]) => deletePolicyMock(...args),
     fetchGlobalMCPPolicy: vi.fn().mockResolvedValue(stubGlobal),
     fetchFlavors: vi.fn().mockResolvedValue([]),
     fetchFlavorMCPPolicy: vi.fn().mockResolvedValue(null),
   };
 });
 
+import { ApiError } from "@/lib/api";
 import { Policies } from "@/pages/Policies";
 
 beforeEach(() => {
@@ -153,5 +156,36 @@ describe("TokenBudgetTab Create Policy CTA visibility", () => {
       screen.queryByTestId("policy-table-empty-create"),
     ).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Create Policy" })).toHaveLength(1);
+  });
+});
+
+describe("deleting a token policy", () => {
+  it.each([
+    [400, "policy id must be a UUID", "policy id must be a UUID"],
+    [500, "internal server error", "Failed to delete policy"],
+  ])("a %i shows above the table as the user can act on it", async (status, reason, shown) => {
+    fetchPoliciesMock.mockResolvedValue([
+      {
+        id: "p1",
+        scope: "org",
+        scope_value: "",
+        token_limit: 100,
+        warn_at_pct: null,
+        degrade_at_pct: null,
+        degrade_to: null,
+        block_at_pct: null,
+        created_at: "2026-05-07T00:00:00Z",
+        updated_at: "2026-05-07T00:00:00Z",
+      },
+    ]);
+    deletePolicyMock.mockRejectedValueOnce(new ApiError(status, "DELETE /v1/policies/p1", reason));
+    render(
+      <MemoryRouter initialEntries={["/policies"]}>
+        <Policies />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(shown)).toBeInTheDocument();
   });
 });

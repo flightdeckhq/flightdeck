@@ -5,6 +5,7 @@ import {
   fetchAccessTokens,
   createAccessToken,
   deleteAccessToken,
+  refusalReason,
   renameAccessToken,
 } from "@/lib/api";
 import { SUCCESS_MESSAGE_DISPLAY_MS } from "@/lib/constants";
@@ -286,8 +287,8 @@ function TokenRow({ token, onChanged, onError }: TokenRowProps) {
       await renameAccessToken(token.id, next);
       setEditing(false);
       await onChanged();
-    } catch {
-      onError("Failed to rename access token");
+    } catch (err) {
+      onError(refusalReason(err, "Failed to rename access token"));
     } finally {
       setSaving(false);
     }
@@ -304,8 +305,8 @@ function TokenRow({ token, onChanged, onError }: TokenRowProps) {
     try {
       await deleteAccessToken(token.id);
       await onChanged();
-    } catch {
-      onError("Failed to delete access token");
+    } catch (err) {
+      onError(refusalReason(err, "Failed to delete access token"));
       setDeleting(false);
       setConfirmDelete(false);
     }
@@ -540,8 +541,8 @@ function CreateAccessTokenDialog({
     try {
       const result = await createAccessToken(trimmed);
       setCreated(result);
-    } catch {
-      setError("Failed to create access token");
+    } catch (err) {
+      setError(refusalReason(err, "Failed to create access token"));
     } finally {
       setSubmitting(false);
     }

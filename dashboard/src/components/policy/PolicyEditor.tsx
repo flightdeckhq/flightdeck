@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import type { Policy, PolicyRequest, PricedModel } from "@/lib/types";
-import { ApiError, fetchDegradeTargets } from "@/lib/api";
+import { fetchDegradeTargets, refusalReason } from "@/lib/api";
 import { useFleetStore } from "@/store/fleet";
 import { truncateSessionId } from "@/lib/events";
 import { getProvider } from "@/lib/models";
@@ -162,9 +162,7 @@ export function PolicyEditor({ policy, onSave, onCancel }: PolicyEditorProps) {
       await onSave(data);
     } catch (err) {
       const fallback = policy ? "Failed to update policy" : "Failed to create policy";
-      setErrors({
-        submit: err instanceof ApiError && err.status === 400 ? err.message : fallback,
-      });
+      setErrors({ submit: refusalReason(err, fallback) });
     } finally {
       setSaving(false);
     }

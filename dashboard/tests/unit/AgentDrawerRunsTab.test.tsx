@@ -96,6 +96,25 @@ describe("AgentDrawerRunsTab", () => {
     ).toHaveLength(1);
   });
 
+  it("shows how many errors a run has, and their types in the cell's tooltip", async () => {
+    await renderTab(
+      [
+        mkRun("many", { error_count: 41, error_types: ["other", "rate_limit"] }),
+        mkRun("none", { error_count: 0, error_types: [] }),
+        mkRun("untyped", { error_count: 2, error_types: [] }),
+      ],
+      3,
+    );
+    const cell = (id: string) =>
+      within(screen.getByTestId(`agent-drawer-run-row-${id}`)).getByTestId("agent-drawer-run-errors");
+    expect(cell("many")).toHaveTextContent(/^41$/);
+    expect(cell("many")).toHaveAttribute("title", "Error types: other, rate_limit");
+    expect(cell("none")).toHaveTextContent(/^0$/);
+    expect(cell("none")).not.toHaveAttribute("title");
+    expect(cell("untyped")).toHaveTextContent(/^2$/);
+    expect(cell("untyped")).not.toHaveAttribute("title");
+  });
+
   it("shows a closed run's close reason", async () => {
     await renderTab([mkRun("r1", { state: "closed", close_reasons: ["normal_exit"] })], 1);
     const row = within(screen.getByTestId("agent-drawer-run-row-r1"));

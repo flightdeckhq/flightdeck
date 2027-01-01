@@ -53,9 +53,10 @@ openai = ["openai>=1.26", "tiktoken>=0.5"]
 # litellm is a framework-level router that aggregates multiple
 # underlying providers. Installing the extra pulls in litellm; the
 # sensor's SensorLitellm wrapper then intercepts ``litellm.completion``
-# / ``litellm.acompletion`` via module-level patching. The 1.95.0 floor
-# keeps installs off the releases with published advisories, the last of
-# them fixed in 1.95.0.
+# / ``litellm.acompletion`` via module-level patching. Every stable
+# release from 1.83.0 to 1.94.3 has a published advisory that 1.95.0, the
+# floor, fixes. 1.95.0 still has some of its own, about attacks by users of
+# LiteLLM's proxy server, which the sensor does not use.
 litellm = ["litellm>=1.95.0"]
 # Model Context Protocol (MCP) observability. The sensor's
 # MCP interceptor patches ``mcp.client.session.ClientSession`` so any

@@ -55,18 +55,19 @@ func NewStore(db *storage.DB) *Store {
 	return s
 }
 
-// queryTakePending marks the oldest undelivered directive addressed to
-// one of n sessions ($2 onwards), or to the first one's flavor with no
+// queryTakePending marks the oldest undelivered directive addressed to one
+// of n sessions ($3 onwards), or to the first one's flavor with no
 // session, delivered and returns it with the session it is addressed to
-// (empty for a flavor's). It is one statement whatever n is: on SQLite every
-// UPDATE takes the write lock, so one lookup per session would multiply
-// that on the hot path. The ids are read as text on both backends (CAST
-// is a no-op on SQLite, where the columns are text) and the session ids
-// are bound as text, which Postgres compares against its uuid column. Two
-// lookups that share a session cannot both take one row: the outer WHERE
-// repeats delivered_at IS NULL, so on Postgres (READ COMMITTED) the
-// lookup that waited on the row lock re-checks the updated row and
-// updates nothing, and on SQLite the one writer runs them in turn.
+// (empty for a flavor's). One issued at or before $2 has expired and is
+// not taken. It is one statement whatever n is: on SQLite every UPDATE
+// takes the write lock, so one lookup per session would multiply that on
+// the hot path. The ids are read as text on both backends (CAST is a no-op
+// on SQLite, where the columns are text) and the session ids are bound as
+// text, which Postgres compares against its uuid column. Two lookups that
+// share a session cannot both take one row: the outer WHERE repeats
+// delivered_at IS NULL, so on Postgres (READ COMMITTED) the lookup that
+// waited on the row lock re-checks the updated row and updates nothing,
+// and on SQLite the one writer runs them in turn.
 //
 // Directives issued at the same instant are delivered in the order they
 // were issued: issued_at resolves one millisecond on SQLite, where two
@@ -75,7 +76,7 @@ func NewStore(db *storage.DB) *Store {
 func queryTakePending(d storage.Dialect, n int) string {
 	params := make([]string, n)
 	for i := range params {
-		params[i] = "$" + strconv.Itoa(i+2)
+		params[i] = "$" + strconv.Itoa(i+3)
 	}
 	return takeOldest(pendingFor(d, strings.Join(params, ", ")))
 }
@@ -105,10 +106,14 @@ func orderColumns(d storage.Dialect) string {
 	return `id, issued_at, ` + d.InsertionOrder("", "id") + ` AS position`
 }
 
+// notExpired is the term that leaves out the directives issued at or
+// before $2, the moment storage.DirectiveLifetime ago.
+const notExpired = ` AND issued_at > $2`
+
 // pendingFor selects the undelivered directives addressed to one of
-// sessions (a list of parameters), or to the flavor of the session $2
-// with no session. The two are branches of a UNION ALL, not terms of an
-// OR, for which SQLite reads every undelivered directive.
+// sessions (a list of parameters), or to the flavor of the session $3 with
+// no session, that have not expired. The two are branches of a UNION ALL,
+// not terms of an OR, for which SQLite reads every undelivered directive.
 //
 // Both branches search the index on session_id. The CAST keeps SQLite
 // from the one on flavor, which it prefers while it has no statistics on
@@ -118,16 +123,16 @@ func orderColumns(d storage.Dialect) string {
 func pendingFor(d storage.Dialect, sessions string) string {
 	return `
 			SELECT ` + orderColumns(d) + ` FROM directives
-			WHERE session_id IN (` + sessions + `) AND delivered_at IS NULL
+			WHERE session_id IN (` + sessions + `) AND delivered_at IS NULL` + notExpired + `
 			UNION ALL
 			SELECT ` + orderColumns(d) + ` FROM directives
 			WHERE session_id IS NULL AND CAST(flavor AS TEXT) = (
-				SELECT flavor FROM sessions WHERE session_id = $2
+				SELECT flavor FROM sessions WHERE session_id = $3
 			)
-			AND delivered_at IS NULL`
+			AND delivered_at IS NULL` + notExpired
 }
 
-// queryTakePendingForRun is queryTakePending for the session $2 and every
+// queryTakePendingForRun is queryTakePending for the session $3 and every
 // session below it in the parent_session_id tree that is not closed. The
 // walk goes through closed sessions, which may have open ones under them,
 // and UNION, unlike UNION ALL, ends it should the parents form a cycle.
@@ -136,19 +141,19 @@ func pendingFor(d storage.Dialect, sessions string) string {
 // not use the index on session_id for an OR with an IN (subquery) term
 // and reads at least every pending directive instead.
 func queryTakePendingForRun(d storage.Dialect) string {
-	return takeOldest(pendingFor(d, "$2") + `
+	return takeOldest(pendingFor(d, "$3") + `
 			UNION ALL
 			SELECT ` + orderColumns(d) + ` FROM directives
 			WHERE session_id IN (
 				WITH RECURSIVE below(session_id, state) AS (
-					SELECT session_id, state FROM sessions WHERE parent_session_id = $2
+					SELECT session_id, state FROM sessions WHERE parent_session_id = $3
 					UNION
 					SELECT s.session_id, s.state FROM sessions s
 					JOIN below ON s.parent_session_id = below.session_id
 				)
 				SELECT session_id FROM below WHERE state <> 'closed'
 			)
-			AND delivered_at IS NULL`)
+			AND delivered_at IS NULL` + notExpired)
 }
 
 // LookupPending returns the oldest undelivered directive for the sessions
@@ -156,14 +161,14 @@ func queryTakePendingForRun(d storage.Dialect) string {
 // is one addressed to any of them, or one addressed to the first one's
 // flavor with no session. Age alone decides between them. A row for
 // another session of the same flavor is never returned, since that
-// session's own lookup must take it. Returns nil if none exist. Marks the
-// directive as delivered atomically.
+// session's own lookup must take it, and neither is one older than
+// storage.DirectiveLifetime, which has expired. Returns nil if none
+// exist. Marks the directive as delivered atomically.
 func (s *Store) LookupPending(ctx context.Context, sessionIDs []string) (*Directive, error) {
 	if len(sessionIDs) == 0 || len(sessionIDs) > MaxLookupSessions {
 		return nil, fmt.Errorf("lookup pending directive: %d sessions, want 1 to %d", len(sessionIDs), MaxLookupSessions)
 	}
-	args := make([]any, 0, len(sessionIDs)+1)
-	args = append(args, time.Now().UTC())
+	args := append(make([]any, 0, len(sessionIDs)+2), lookupTimes()...)
 	for _, id := range sessionIDs {
 		// Lower case: the canonical form the SQLite CHECK enforces, and
 		// the one Postgres' uuid type normalises to; the handlers accept
@@ -178,8 +183,16 @@ func (s *Store) LookupPending(ctx context.Context, sessionIDs []string) (*Direct
 // addressed to one of them, or to the session's flavor with no session.
 // The directive names the session it was addressed to.
 func (s *Store) LookupPendingForRun(ctx context.Context, sessionID string) (*Directive, error) {
-	args := []any{time.Now().UTC(), strings.ToLower(sessionID)}
+	args := append(lookupTimes(), strings.ToLower(sessionID))
 	return s.take(ctx, s.takePendingForRun, args, []string{sessionID})
+}
+
+// lookupTimes are the first two parameters of both statements: the moment
+// of the delivery, and the one at or before which a directive that is
+// still undelivered was issued too long ago.
+func lookupTimes() []any {
+	now := time.Now().UTC()
+	return []any{now, now.Add(-storage.DirectiveLifetime)}
 }
 
 // take runs one of the store's statements and returns the directive it

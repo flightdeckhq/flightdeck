@@ -259,6 +259,11 @@ func BuildEventExtra(e consumer.EventPayload) ([]byte, error) {
 	if e.IntendedModel != "" {
 		extra["intended_model"] = e.IntendedModel
 	}
+	// Ingestion takes a reason on any event, and only these two have one
+	// of their own: another event type's is not stored.
+	if e.Reason != "" && (e.EventType == "policy_warn" || e.EventType == "policy_block") {
+		extra["reason"] = e.Reason
+	}
 	// Operator-actionable enrichment.
 	// Project policy_decision (shared block on the 5 policy event
 	// types) + originating_event_id (chain) + turn_id (the event's turn,
@@ -891,8 +896,12 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 	// Insert the event record
 	ts, err := time.Parse(time.RFC3339, e.Timestamp)
 	if err != nil {
-		slog.Warn("event timestamp not RFC3339; using receive time",
-			"event_type", logcap.EventType(e.EventType), "raw_timestamp", logcap.Timestamp(e.Timestamp))
+		// A heartbeat's body is its session's id and no more, so one
+		// without a timestamp is the ordinary heartbeat.
+		if e.EventType != "heartbeat" || e.Timestamp != "" {
+			slog.Warn("event timestamp not RFC3339; using receive time",
+				"event_type", logcap.EventType(e.EventType), "raw_timestamp", logcap.Timestamp(e.Timestamp))
+		}
 		ts = time.Now().UTC()
 	}
 	// Server-authoritative capture gate. Prompt/MCP content may be

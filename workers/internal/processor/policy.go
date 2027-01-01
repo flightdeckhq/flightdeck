@@ -300,10 +300,11 @@ func (pe *PolicyEvaluator) Evaluate(ctx context.Context, sessionID string) error
 
 // writeStopSQL stores a stop for the session $1 unless one is pending for
 // it, whoever issued that one. A delivered stop does not count: the
-// session went on calling, so it is told again. The writing statement
-// makes the check itself; two worker replicas running it for one session
-// at the same moment can still both write, which costs that session one
-// stop more.
+// session went on calling, so it is told again. Nor does one issued at or
+// before $2, which has expired and will never be delivered. The writing
+// statement makes the check itself; two worker replicas running it for one
+// session at the same moment can still both write, which costs that
+// session one stop more.
 const writeStopSQL = `
 	INSERT INTO directives (session_id, flavor, action, reason, issued_by)
 	SELECT s.session_id, s.flavor, 'shutdown', 'token_budget_exceeded', 'policy_evaluator'
@@ -311,13 +312,15 @@ const writeStopSQL = `
 	WHERE s.session_id = $1
 	  AND NOT EXISTS (
 		SELECT 1 FROM directives d
-		WHERE d.session_id = s.session_id AND d.action = 'shutdown' AND d.delivered_at IS NULL
+		WHERE d.session_id = s.session_id AND d.action = 'shutdown'
+		  AND d.delivered_at IS NULL AND d.issued_at > $2
 	  )`
 
 // writeStop tells a session past its block threshold to stop. It runs for
 // every call past the threshold.
 func (pe *PolicyEvaluator) writeStop(ctx context.Context, sessionID string) error {
-	res, err := pe.db.ExecContext(ctx, writeStopSQL, sessionID)
+	res, err := pe.db.ExecContext(ctx, writeStopSQL, sessionID,
+		time.Now().UTC().Add(-storage.DirectiveLifetime))
 	if err != nil {
 		return err
 	}

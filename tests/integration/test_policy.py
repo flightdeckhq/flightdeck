@@ -390,6 +390,32 @@ def test_policy_fail_open_on_missing() -> None:
     assert query_directives(sid) == []
 
 
+def test_a_session_policy_needs_a_session_id() -> None:
+    """Any other text is refused, since no session could match it. The
+    session need not exist yet, and its id counts in either case."""
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        create_policy("session", "not-a-session", 100)
+    assert refused.value.code == 400
+    assert "session id" in refused.value.read().decode()
+
+    sid = str(uuid.uuid4())
+    policy = create_policy("session", sid.upper(), 100)
+    try:
+        assert policy["scope_value"] == sid
+        flavor = f"policy-session-{uuid.uuid4().hex[:6]}"
+        post_event(make_event(sid, flavor, "session_start"))
+        wait_for_session_in_fleet(sid, timeout=10)
+        assert get_session_detail(sid)["session"]["policy_token_limit"] == 100
+        _post_call(sid, flavor, tokens_total=150, tokens_used_session=150)
+        wait_until(
+            lambda: bool(query_directives(sid)),
+            timeout=10,
+            msg="the session's policy did not apply",
+        )
+    finally:
+        delete_policy(policy["id"])
+
+
 def test_policy_crud() -> None:
     """Full CRUD lifecycle on /v1/policies."""
     flavor = f"policy-crud-{uuid.uuid4().hex[:6]}"

@@ -816,7 +816,8 @@ So `halt` keeps an agent from starting without the control plane. It does
 not keep a running agent from going on without it: no model call is
 refused because the control plane is unreachable. A Stop or another
 directive issued to the session meanwhile does not arrive until the control
-plane answers again. It stays pending until then, and comes with the answer
+plane answers again. It stays pending until then, for seven days at most
+(see Database > `directives`), and comes with the answer
 to an event or a heartbeat the sensor sends: one directive with each
 answer, the oldest first. (One that was in an answer lost on the way counts
 as delivered and is not sent again.) What the sensor holds stays in force
@@ -7394,7 +7395,9 @@ callbacks call it to fetch a stop for a quiet session. The rest of the
 sensor does not (its post_call events give the same signal at the
 cadence it produces them). The body needs a `session_id`; any event
 field beside it must have its JSON type (see Validation rules), or the
-answer is 400.
+answer is 400. Flightdeck's clients send nothing else, so a heartbeat
+without a `timestamp` is the ordinary one, and the worker dates it by its
+own clock.
 
 An optional boolean, `include_sub_agents`, asks for the whole run:
 
@@ -9271,8 +9274,9 @@ session gets the same directive depends on the action:
   writes. A session that never asks for its directives (an OpenTelemetry
   exporter, a client that has gone) therefore keeps one pending stop
   however many calls it makes, and a session that goes on calling after
-  a stop was delivered gets another. Two worker replicas that evaluate
-  two calls of one session at the same moment can write one each.
+  a stop was delivered, or has expired, gets another. Two worker replicas
+  that evaluate two calls of one session at the same moment can write one
+  each.
 
 ### Notify
 
@@ -10474,8 +10478,20 @@ addressed to a flavor separately, both through
 `directives_session_pending_idx`, so its cost does not grow with the
 directives pending for other sessions.
 
-A directive does not expire. One whose session never asks for it stays
-pending, and is delivered should the session send an event again.
+A directive waits seven days for its session
+(`storage.DirectiveLifetime`, which the three services share). One that is
+still undelivered then has expired: no response carries it, so the client
+never learns of it, and it is pending no longer, so `has_pending_directive`
+is false, the run drawer of a live run offers Stop Agent again, and the
+next call past a block limit writes a new stop (a `warn` or `degrade` that
+expired is not written again while the worker remembers having written it;
+see Policy evaluator). Nothing sweeps expired rows: each statement that
+looks for a pending directive compares its `issued_at`, and the row stays as
+it is, with `delivered_at` null. Seven
+days are longer than the pauses of a run somebody means to go on with, a
+weekend or a few days off, so a Stop issued before one holds after it. A
+session that sends its next event later than that has been resumed, and
+what an operator decided about it then must not stop it now.
 
 `LookupPendingForRun(sessionID)` is the same statement for a heartbeat
 with `include_sub_agents`: it takes the oldest pending directive of the
@@ -10505,11 +10521,13 @@ narrows to the runs of that flavor. By flavor a sub-agent (a session with
 a `parent_session_id`) is left out because it runs in its parent's
 process, so reaching both would run the handler there once per live
 sub-agent; name its `session_id` to address one. A `shutdown_flavor`
-stops sub-agents too. A request that reaches no session answers 404, and
+stops sub-agents too. A request that reaches no session, or whose
+`session_id` no session has, answers 404 and stores nothing, and
 a fingerprint no flavor registered (or not the given one) answers 422.
 
 `has_pending_directive` on `GET /v1/sessions/:id` says that an undelivered
-stop will reach the session: one addressed to it, or one addressed to its
+stop that has not expired will reach the session: one addressed to it, or
+one addressed to its
 flavor with no session. It is the rule ingestion delivers by for a
 session's own event, so a stop pending for another session of the flavor
 (a flavor stop stores the flavor on each session's row, as a budget stop
@@ -10655,14 +10673,19 @@ An id that the database stores as a UUID (of a session, an agent, an
 event, a token policy or an access token) is checked before the database
 is asked, in a path, a query parameter or a body alike: one that is not a
 UUID in the 36-character hyphenated form is answered 400 with a message
-that names it, on Postgres and on SQLite. The one exception is the session
-of a token policy, which is stored as text beside the flavors
-(`scope_value`): creating or updating a policy takes any text there, and
-`GET /v1/policy` looks its `session_id` up as text, so one that is not a
-UUID is answered like any other: with the policy stored for that text, else
-the flavor's or the organization's, or a 404. A UUID that names nothing
+that names it, on Postgres and on SQLite. The `scope_value` of a token
+policy for a session is such an id too, though the column is text, which it
+shares with the flavors. It is stored in lower case, as session ids are.
+The one exception is the `session_id` of `GET /v1/policy`, which is looked
+up as text, first in lower case and then as given. The second lookup finds a
+policy that an earlier release stored under an id in another case, or under
+text that is no UUID, when it is asked for by that same text. With no policy
+for the session the answer is the flavor's or the organization's, or a 404.
+A UUID that names nothing
 keeps the answer its endpoint gives, such as 404 for one session asked for
-by its id, or an empty list for an id that filters one.
+by its id or sent a directive, or an empty list for an id that filters one.
+A token policy is accepted for a session that does not exist: a client can
+choose its session id, so the policy can be there before the session is.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -10677,11 +10700,11 @@ by its id, or an empty list for an id that filters one.
 | `GET` | `/v1/events/:id/content` | Event prompt content; 404 when capture was off for the session |
 | `GET` | `/v1/policy` | Sensor preflight: returns the policy applicable to a flavor + session_id |
 | `GET` | `/v1/policies` | List all token policies (org + flavor + session scopes) |
-| `POST` | `/v1/policies` | Create a policy, or replace the one with the same scope and scope value; validates `warn < degrade < block`, and that `degrade_to` is one of the models `GET /v1/pricing/models` lists (always checked, even when re-sending a policy's stored value) |
+| `POST` | `/v1/policies` | Create a policy, or replace the one with the same scope and scope value; validates `warn < degrade < block`, that the `scope_value` of a `session` policy is a UUID, and that `degrade_to` is one of the models `GET /v1/pricing/models` lists (always checked, even when re-sending a policy's stored value) |
 | `PUT` | `/v1/policies/:id` | Update a policy; the same validation as `POST`, except that an unchanged `degrade_to` is not re-checked |
 | `DELETE` | `/v1/policies/:id` | Delete a policy |
 | `GET` | `/v1/pricing/models` | The models a policy may degrade to: `model_pricing` rows priced on the provider's own API (the sensor passes `degrade_to` to the SDK as the model id, so a cloud-platform-only id would fail), with an output price (embedding models have none), that are not an operator alias from `pricing.yaml` or an `ft:<base>` fine-tune price key (a callable fine-tune id adds an org and suffix), and whose `deprecated_on` date (from the catalogue or a `pricing.yaml` override) has not passed; `[{model_id, provider}]` ordered by provider then model id |
-| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); `X-Directive-Count` carries how many rows were created |
+| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); 404, with nothing stored, when it reaches no session or names one that does not exist; `X-Directive-Count` carries how many rows were created |
 | `GET` | `/v1/directives/custom` | List registered custom directives; optional `flavor` filter |
 | `DELETE` | `/v1/directives/custom` | Delete custom directives by name prefix (`name_prefix` query param). Registered only when `ENVIRONMENT=dev`; the route does not exist otherwise |
 | `POST` | `/v1/directives/sync` | Sensor uploads its registered fingerprints; returns unknowns |
@@ -10750,6 +10773,11 @@ context returns 401 with:
      `last_used_at` and return `(id, name)`.
    - No match: 401.
 4. Any other format: 401.
+
+A lookup that fails is a 500 and an error in the log, on ingestion as on
+the query API. One that failed because the client cancelled the request
+is neither: both services log it at debug level, and the request ends as
+any cancelled one (see Metrics > Request latency).
 
 The resolved `(token_id, token_name)` is attached to the request context.
 For `session_start` events the ingestion API injects those values into the
@@ -11106,6 +11134,11 @@ the per-agent landing page. Query params:
 - `period` (optional): `1h`, `24h`, `7d` (default), `30d`.
 - `bucket` (optional): `hour`, `day`, `week`. Derived from
   `period` when omitted (1h / 24h → `hour`; 7d / 30d → `day`).
+
+The window starts `period` before the server's present moment and ends
+five minutes after it, as far ahead as ingestion accepts an event's date
+(see Validation rules), so an agent whose clock runs ahead of the
+server's has its newest calls counted at once.
 
 Returns:
 
@@ -11570,7 +11603,9 @@ returns them inside `totals`, scoped to the agent.
 `GET /v1/search?q=term` returns up to 5 hits per entity, grouped by
 agent / session / event. Implemented as three parallel ranked
 queries via `errgroup` so the slowest field doesn't gate the
-others. Powers the Cmd/Ctrl+K command palette.
+others. Powers the Cmd/Ctrl+K command palette. An empty `q`, one over 200
+bytes and one that holds a U+0000, which no stored text contains, are
+answered 400.
 
 Matched columns per entity:
 
@@ -11838,7 +11873,11 @@ JSON.
 `withRESTTimeout` middleware wraps every REST handler in
 `http.TimeoutHandler` with a 30-second limit (answering `503` with
 `{"error":"request timeout"}`) so a slow store query cannot hold an HTTP
-goroutine forever. The WebSocket route `/v1/stream` is registered WITHOUT
+goroutine forever. A request the client cancelled ends with the status
+`499` instead, unless it did so in the last 5 of the 30 seconds: that one
+counts as out of time and keeps the `503`, or what its handler answered
+first (see Metrics > Request latency). The WebSocket
+route `/v1/stream` is registered WITHOUT
 this wrapper — the WebSocket pump runs for the lifetime of a client
 connection and sets a write deadline of 10 seconds for each message. Its
 wait for the hub before the upgrade has a limit of its own, also 10
@@ -15339,7 +15378,14 @@ Two emission paths:
 
 Payload fields: `source`, `threshold_pct`, `tokens_used`,
 `token_limit`. The local path uses the local threshold (`local_warn_at`
-× 100); the server path uses `policy.warn_at_pct`.
+× 100); the server path uses `policy.warn_at_pct`. The clients that apply
+a directive through hooks (the coding-agent plugins, the hook command and
+the sensor's Claude Agent SDK runs) send `reason` as well, the reason of
+the directive the event reports (`token_budget_warning`). It is a string
+of its own beside `policy_decision.reason`, the sentence for the operator.
+The worker stores it in `events.payload.reason` on `policy_warn` and
+`policy_block`, where `GET /v1/events` and the session detail return it;
+a top-level `reason` on any other event type is not stored.
 
 A `warn` or `degrade` directive may carry the policy it comes from in its
 `payload`: `policy_id`, `policy_scope`, `token_limit` and
@@ -15378,7 +15424,9 @@ Payload fields: `source` (always `"server"` — local thresholds never
 upgrade past WARN), `threshold_pct`
 (`policy.block_at_pct`), `tokens_used`, `token_limit`,
 `intended_model` (the model the blocked call was going to use; lets
-operators answer "which call hit the limit?").
+operators answer "which call hit the limit?"), and, from the clients that
+apply a directive through hooks, `reason` (`token_budget_exceeded`), as on
+`policy_warn`.
 
 The worker's policy evaluator also detects block-threshold crossings
 on every `post_call` event, but it writes a `shutdown` directive rather
@@ -16416,8 +16464,10 @@ state. See "Event Types → policy_block".
 Directives are delivered in the HTTP response envelope of the sensor's
 next `POST /v1/events` call. `LookupPending(sessionIDs)` does an atomic
 UPDATE...RETURNING that combines lookup and mark-delivered in a single
-operation — directives are delivered exactly once. The response names the
-session a directive is for, and an event can ask for the directives of
+operation — directives are delivered exactly once, or not at all when the
+session does not ask within seven days (see Database > `directives`). The
+response names the session a directive is for, and an event can ask for the
+directives of
 other sessions as well as its own (see Ingestion API > Response envelope).
 `POST /v1/heartbeat` delivers them too, and can ask for those of a run's
 open sub-agents (see Ingestion API > Heartbeat and health).
@@ -17404,7 +17454,9 @@ deep-links and browser back/forward survive.
   (server URL, server name) + Resolve button. Renders the
   API's `MCPPolicyResolveResult` plus decision_path, scope,
   fingerprint. Educational — operators verify their policy's
-  effective behavior before they save.
+  effective behavior before they save. A sentence under the inputs says
+  what the preview leaves out: a deny entry for the name a server
+  reports, which the sensor applies too (see Identity model).
 - **Audit trail.** Calls `GET /:flavor/audit-log`. Paginated
   table with filters by event_type, actor, date range. Each
   row expands to reveal the full payload JSON.
@@ -20044,7 +20096,14 @@ do not break. Each series has three labels, all bounded:
 - `status_class` — `1xx` to `5xx` from the status the handler wrote (a
   handler that writes no status answered `200`). A panic the recovery
   middleware turns into a `500` counts as `5xx`, a REST call cut by the
-  query API's 30-second timeout as the `503` it returned.
+  query API's 30-second timeout as the `503` it returned. A request the
+  client cancelled is no fault of the server and counts as `4xx`: its
+  status is `499`, nginx's code for a client that closed the request,
+  which nobody is left to read. The query API gives it to a REST request
+  whose client has gone by the time the answer is written, ingestion to
+  one cancelled while its token was being looked up. A REST request whose
+  client gave up in the last 5 of the 30 seconds has run out of time (see
+  Endpoint inventory) and stays a `5xx`.
 
 The buckets, in seconds, are 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05,
 0.1, 0.25, 0.5, 1, 2.5, 5, 10 and 30, the same for both services so

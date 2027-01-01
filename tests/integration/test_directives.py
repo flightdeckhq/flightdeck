@@ -372,6 +372,25 @@ def test_pending_stop_marks_only_the_session_it_is_for() -> None:
     assert pending() == (False, True)
 
 
+def test_a_directive_for_an_unknown_session_is_refused() -> None:
+    """A well-formed session id that no session has: 404, and no row that
+    a session started under that id later would receive."""
+    flavor = f"test-dir-unknown-{uuid.uuid4().hex[:6]}"
+    fp = _unique_fingerprint("unknown")
+    assert _register_directive(flavor, fp, "reload")[0] == 200
+    unknown = str(uuid.uuid4())
+    try:
+        for request in (
+            {"action": "shutdown"},
+            {"action": "custom", "directive_name": "reload", "fingerprint": fp},
+        ):
+            code, body = _post_directive_action({**request, "session_id": unknown})
+            assert (code, body) == (404, {"error": "session not found"})
+        assert _query_directives_for_session(unknown) == []
+    finally:
+        _delete_custom_directive_by_fingerprint(fp)
+
+
 def test_custom_directive_unknown_fingerprint() -> None:
     """action=custom with an unregistered fingerprint returns 422 and creates no rows."""
     flavor = f"test-dir-422-{uuid.uuid4().hex[:6]}"

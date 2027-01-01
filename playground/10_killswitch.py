@@ -27,7 +27,7 @@ except ImportError:
 import flightdeck_sensor
 from flightdeck_sensor import DirectiveError, Provider
 
-from _helpers import API_TOKEN, API_URL, init_sensor, print_result
+from _helpers import API_TOKEN, API_URL, assert_event_landed, init_sensor, print_result
 
 MODEL, HI = "claude-haiku-4-5-20251001", [{"role": "user", "content": "hi"}]
 
@@ -41,6 +41,9 @@ def main():
     c.messages.create(model=MODEL, max_tokens=5, messages=HI)
     print_result("first call succeeds", True, 0)
 
+    # The API refuses a directive for a session it does not have, and the
+    # worker stores this one a moment after init returned.
+    assert_event_landed(sid, "session_start", timeout=15)
     body = json.dumps(
         {
             "action": "shutdown",

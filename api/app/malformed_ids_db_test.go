@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +44,7 @@ var idRequests = []struct {
 	{"DELETE", "/v1/policies/ID", "", "policy id", http.StatusNotFound},
 	{"PATCH", "/v1/access-tokens/ID", `{"name":"malformed-ids-test"}`, "token id", http.StatusNotFound},
 	{"DELETE", "/v1/access-tokens/ID", "", "token id", http.StatusNotFound},
-	{"POST", "/v1/directives", `{"action":"shutdown","session_id":"ID"}`, "session_id", http.StatusCreated},
+	{"POST", "/v1/directives", `{"action":"shutdown","session_id":"ID"}`, "session_id", http.StatusNotFound},
 	{"POST", "/v1/directives", `{"action":"shutdown","agent_id":"ID"}`, "agent_id", http.StatusNotFound},
 }
 
@@ -69,12 +68,6 @@ func TestAnIDThatIsNotAUUIDIsRefused(t *testing.T) {
 		bus := storage.NewBus(db)
 		t.Cleanup(func() { _ = bus.Close() })
 		s := store.New(db, bus)
-		// A directive for an unknown session is stored.
-		t.Cleanup(func() {
-			if _, err := db.ExecContext(context.Background(), "DELETE FROM directives WHERE session_id = $1", unknownID); err != nil {
-				t.Errorf("remove the test's directives: %v", err)
-			}
-		})
 		api := server.NewForTesting(":0", s, ws.NewHub(s), "*", nil).Handler
 		serve := func(method, target, body, id string) *httptest.ResponseRecorder {
 			escape := url.PathEscape

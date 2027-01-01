@@ -105,8 +105,8 @@ The sensor reports over HTTP on background daemon threads. An unreachable contro
 
 ### Known limitations
 
-- `patch()` must run before OpenAI clients are constructed. On openai 1.78 and later, instances that already accessed `.chat`, `.responses`, or `.embeddings` before `patch()` keep the raw resource cached and are not intercepted. Anthropic clients are intercepted from their next call on, whenever they were built, except that a `with_raw_response` / `with_streaming_response` view first touched before `patch()` binds the unpatched method and is not metered.
-- The OpenAI patch needs `openai>=1.26` (the first release whose chat `create` takes `stream_options`, which the sensor adds to streamed calls); an older SDK is reported with a warning at import and its calls are not metered. On openai before 1.78 a client built before `patch()` is metered from its next call. Its client-level `with_raw_response` / `with_streaming_response` view is the exception: the SDK builds it with the client, so on a client built before `patch()` or with no session active it is not metered, and on a client built while a session was active it reports to that session.
+- `patch()` must run before OpenAI clients are constructed. On openai 1.78 and later, instances that already accessed `.chat`, `.responses`, `.embeddings` or the legacy `.completions` before `patch()` keep the raw resource cached and are not intercepted. Anthropic clients are intercepted from their next call on, whenever they were built, except that a `with_raw_response` / `with_streaming_response` view first touched before `patch()` binds the unpatched method and is not metered.
+- The OpenAI patch needs `openai>=1.26` (the first release whose chat `create` takes `stream_options`, which the sensor adds to streamed calls); an older SDK is reported with a warning at import and its calls are not metered. On openai before 1.78 a client built before `patch()` is metered from its next call. Its client-level `with_raw_response` / `with_streaming_response` view is the exception: the SDK builds it with the client, so on a client built while the SDK is not patched (before `patch()`, or between `teardown()` and the next one) it is not metered, and on a client built while it is, it reports to the session active at each call.
 - The Anthropic patch needs `anthropic>=0.86` (the lowest release with the resource layout it imports); an older SDK is reported with a warning at import and its calls are not metered.
 - A `with_raw_response.create(stream=True)` response (Anthropic or OpenAI) that is never parsed has no close hook to settle on: it is reported on the pre-call estimate (as an aborted stream with no chunks when its body was never read), at the next LLM call the sensor intercepts after the response is collected, or when the session ends. The streaming view (`with_streaming_response`) settles when its `with` block exits, whether or not its stream was parsed or read.
 - Anthropic Message Batches (`messages.batches.*`) and `count_tokens` are not patched: batch spend runs outside the kill switch and the token budget.
@@ -144,7 +144,8 @@ interpreter and overrides via env (`PYTHON=python make -C sensor
 test`). The lock covers Python 3.11 to 3.15 and every CI lane: the
 framework lane (`dev` extra), the newest-SDK lane (`sdk-majors`
 dependency group), the oldest-openai lane (`openai-floor` dependency
-group, openai 1.26.0, which runs the OpenAI tests that need no other SDK)
+group, openai 1.26.0, which runs `test_openai_constructed_resources.py`,
+`test_openai_legacy_completions.py` and `test_openai_first_read_in_teardown.py`)
 and the SDK-floors lane (`sdk-floors` dependency group: anthropic
 0.86.0, openai 2.8.0, litellm 1.83.0 and mcp 1.30.0 on Python 3.11,
 which runs the unit suite; on 3.15 it cannot be installed, because

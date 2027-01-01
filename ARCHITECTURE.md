@@ -10717,6 +10717,11 @@ context returns 401 with:
    - No match: 401.
 4. Any other format: 401.
 
+A lookup that fails is a 500 and an error in the log, on ingestion as on
+the query API. One that failed because the client cancelled the request
+is neither: both services log it at debug level, and the request ends as
+any cancelled one (see Metrics > Request latency).
+
 The resolved `(token_id, token_name)` is attached to the request context.
 For `session_start` events the ingestion API injects those values into the
 NATS payload so the worker's `UpsertSession` persists them onto the new
@@ -11804,7 +11809,9 @@ JSON.
 `withRESTTimeout` middleware wraps every REST handler in
 `http.TimeoutHandler` with a 30-second limit (answering `503` with
 `{"error":"request timeout"}`) so a slow store query cannot hold an HTTP
-goroutine forever. The WebSocket route `/v1/stream` is registered WITHOUT
+goroutine forever. A request the client cancelled before that ends with
+the status `499` instead (see Metrics > Request latency). The WebSocket
+route `/v1/stream` is registered WITHOUT
 this wrapper — the WebSocket pump runs for the lifetime of a client
 connection and sets a write deadline of 10 seconds for each message. Its
 wait for the hub before the upgrade has a limit of its own, also 10
@@ -19867,7 +19874,14 @@ do not break. Each series has three labels, all bounded:
 - `status_class` — `1xx` to `5xx` from the status the handler wrote (a
   handler that writes no status answered `200`). A panic the recovery
   middleware turns into a `500` counts as `5xx`, a REST call cut by the
-  query API's 30-second timeout as the `503` it returned.
+  query API's 30-second timeout as the `503` it returned. A request the
+  client cancelled is no fault of the server and counts as `4xx`: its
+  status is `499`, nginx's code for a client that closed the request,
+  which nobody is left to read. The query API gives it to a REST request
+  whose client has gone by the time the answer is written, ingestion to
+  one cancelled while its token was being looked up. A REST request whose
+  client gave up in the last 5 of the 30 seconds has run out of time (see
+  Endpoint inventory) and stays a `5xx`.
 
 The buckets, in seconds, are 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05,
 0.1, 0.25, 0.5, 1, 2.5, 5, 10 and 30, the same for both services so

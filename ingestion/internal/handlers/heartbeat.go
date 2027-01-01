@@ -55,6 +55,9 @@ func HeartbeatHandler(
 		}
 		result, err := validator.Validate(r.Context(), token)
 		if err != nil {
+			if cancelledByClient(w, r, err) {
+				return
+			}
 			slog.Error("token validation error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

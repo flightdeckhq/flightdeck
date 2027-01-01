@@ -3,6 +3,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
 	"github.com/flightdeckhq/flightdeck/api/internal/handlers"
 	"github.com/flightdeckhq/flightdeck/api/internal/metrics"
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 	"github.com/flightdeckhq/flightdeck/api/internal/ws"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
@@ -235,12 +237,44 @@ func newServer(addr string, s store.Querier, hub *ws.Hub, validator *auth.Valida
 	}
 }
 
+// statusClientClosedRequest is the status of a request the client
+// cancelled: nginx's code for it, since HTTP defines none. Nobody is left
+// to read it. It is what the latency histogram counts, as a 4xx.
+const statusClientClosedRequest = 499
+
 // withRESTTimeout wraps a handler in http.TimeoutHandler so any
 // non-WebSocket REST endpoint has a maximum response time. This
 // matters because the server-level WriteTimeout was removed to
 // keep the WebSocket stream alive.
+//
+// TimeoutHandler answers 503 when the request's context ends, whoever
+// ended it, and 200 for a handler that wrote nothing because the client
+// had gone. A request the client cancelled gets
+// statusClientClosedRequest instead of either. The time limit is set on
+// the context here, where cancelledWriter can read it: TimeoutHandler sets
+// its own, a moment later and so without effect, on a context it does not
+// share.
 func withRESTTimeout(h http.Handler) http.Handler {
-	return http.TimeoutHandler(h, restTimeout, `{"error":"request timeout"}`)
+	limited := http.TimeoutHandler(h, restTimeout, `{"error":"request timeout"}`)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), restTimeout)
+		defer cancel()
+		limited.ServeHTTP(&cancelledWriter{ResponseWriter: w, ctx: ctx}, r.WithContext(ctx))
+	})
+}
+
+// cancelledWriter writes statusClientClosedRequest in place of any status
+// once the client has cancelled the request ctx belongs to.
+type cancelledWriter struct {
+	http.ResponseWriter
+	ctx context.Context
+}
+
+func (w *cancelledWriter) WriteHeader(code int) {
+	if request.EndedByClient(w.ctx) {
+		code = statusClientClosedRequest
+	}
+	w.ResponseWriter.WriteHeader(code)
 }
 
 func withRecovery(next http.Handler) http.Handler {

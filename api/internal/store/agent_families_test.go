@@ -381,11 +381,13 @@ func TestListAgentFamilies_Sorts(t *testing.T) {
 		f.agent("calm", agentSpec{seenAgo: 3 * hour})
 		f.agent("Plan", agentSpec{seenAgo: 2 * hour})
 		f.agent("idle", agentSpec{seenAgo: 9 * hour})
+		f.agent("Ahead", agentSpec{seenAgo: 12 * hour})
 		busy := f.run("Busy", runSpec{startedAgo: 2 * hour, state: "active"})
 		busy2 := f.run("Busy", runSpec{startedAgo: 1 * hour})
 		calm := f.run("calm", runSpec{startedAgo: 3 * hour, state: "stale"})
 		plan := f.run("Plan", runSpec{startedAgo: 2 * hour, state: "lost", parentRun: busy})
 		f.run("idle", runSpec{startedAgo: 9 * hour, state: "idle"})
+		ahead := f.run("Ahead", runSpec{startedAgo: 12 * hour, state: "closed"})
 
 		f.event(busy, "post_call", "metered", 500, 100, hour)
 		f.event(busy2, "post_call", "metered", 500, 200, hour)
@@ -394,6 +396,8 @@ func TestListAgentFamilies_Sorts(t *testing.T) {
 		f.event(calm, "post_call", "metered", 3000, 900, hour)
 		f.event(plan, "post_call", "subscription", 7000, 50, hour)
 		f.event(plan, "llm_error", "subscription", 0, 0, hour)
+		// Dated by a clock that runs ahead of the server's: the cells count it.
+		f.event(ahead, "post_call", "metered", 9000, 1200, -3*time.Minute)
 		// Outside the window: no column may count it.
 		f.event(calm, "post_call", "metered", 90000, 90000, 8*24*hour)
 
@@ -408,17 +412,17 @@ func TestListAgentFamilies_Sorts(t *testing.T) {
 			sort string
 			desc []string
 		}{
-			{"agent_name", []string{"Plan", "idle", "calm", "Busy"}},
-			{"state", []string{"Busy", "idle", "calm", "Plan"}},
+			{"agent_name", []string{"Plan", "idle", "calm", "Busy", "Ahead"}},
+			{"state", []string{"Busy", "idle", "calm", "Ahead", "Plan"}},
 			{"topology", []string{"Busy", "Plan"}},
-			{"tokens_7d", []string{"Plan", "calm", "Busy", "idle"}},
-			{"latency_p95_7d", []string{"calm", "Busy", "Plan", "idle"}},
+			{"tokens_7d", []string{"Ahead", "Plan", "calm", "Busy", "idle"}},
+			{"latency_p95_7d", []string{"Ahead", "calm", "Busy", "Plan", "idle"}},
 			{"errors_7d", []string{"Busy", "Plan"}},
 			{"sessions_7d", []string{"Busy"}},
 			// Plan's calls ran on a subscription: below the $0.00 of idle.
-			{"cost_usd_7d", []string{"calm", "Busy", "idle", "Plan"}},
-			{"last_seen_at", []string{"Busy", "Plan", "calm", "idle"}},
-			{"", []string{"Busy", "Plan", "calm", "idle"}},
+			{"cost_usd_7d", []string{"Ahead", "calm", "Busy", "idle", "Plan"}},
+			{"last_seen_at", []string{"Busy", "Plan", "calm", "idle", "Ahead"}},
+			{"", []string{"Busy", "Plan", "calm", "idle", "Ahead"}},
 		} {
 			// Each agent alone, so the order is the sort's and not a family's.
 			order := func(direction string) (names, ids []string) {

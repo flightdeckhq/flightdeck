@@ -570,8 +570,8 @@ func (s *Store) agentTopologyKeys(ctx context.Context) (map[string]float64, erro
 }
 
 // agentWindowKeys reads the figure of a _7d column for every agent with
-// activity in the last seven days: the aggregate agentSummaries computes
-// for it, over the same window.
+// activity in the 7-day summary's window (agentSummaryWindow): the
+// aggregate agentSummaries computes for it.
 func (s *Store) agentWindowKeys(ctx context.Context, sort string) (map[string]float64, error) {
 	var aggregate, filter, priceJoin, priceCTE string
 	switch sort {
@@ -594,9 +594,7 @@ func (s *Store) agentWindowKeys(ctx context.Context, sort string) (map[string]fl
 	default:
 		return nil, fmt.Errorf("unknown sort column %q", sort)
 	}
-	window, _ := agentSummaryPeriodToDuration("7d")
-	end := time.Now().UTC()
-	start := end.Add(-window)
+	start, end, _ := agentSummaryWindow("7d")
 
 	rows, err := s.reader().QueryContext(ctx, withCTEs(`
 		SELECT CAST(s.agent_id AS TEXT), `+aggregate+`

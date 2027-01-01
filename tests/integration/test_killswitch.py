@@ -28,6 +28,7 @@ from .conftest import (
     post_heartbeat,
     session_exists_in_fleet,
     wait_until,
+    worker_log_lines,
 )
 
 
@@ -332,6 +333,29 @@ def test_an_ended_sub_agents_stop_does_not_reach_the_run() -> None:
     delivered = post_heartbeat(root, include_sub_agents=True)["directive"]
     assert (delivered["session_id"], delivered["reason"]) == (grandchild, "still_open")
     assert _has_pending_stop(child)
+
+
+def test_a_heartbeat_without_a_timestamp_leaves_no_warning() -> None:
+    """A heartbeat is the session's id and no more, as every client sends
+    it. It is stored, and the worker has nothing to say about it."""
+    sid = str(uuid.uuid4())
+    flavor = f"killswitch-heartbeat-{uuid.uuid4().hex[:6]}"
+    started = time.time()
+    post_event(make_event(sid, flavor, "session_start"))
+    wait_until(
+        lambda: session_exists_in_fleet(sid),
+        timeout=10,
+        msg=f"session {sid} did not appear in fleet",
+    )
+    post_heartbeat(sid)
+    wait_until(
+        lambda: (
+            "heartbeat" in [e["event_type"] for e in get_session_detail(sid)["events"]]
+        ),
+        timeout=10,
+        msg=f"the heartbeat of {sid} was not stored",
+    )
+    assert not worker_log_lines("not RFC3339", "event_type=heartbeat", since=started)
 
 
 @pytest.mark.parametrize("value", ["true", 1, [True], {}])

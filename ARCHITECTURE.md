@@ -7360,7 +7360,9 @@ callbacks call it to fetch a stop for a quiet session. The rest of the
 sensor does not (its post_call events give the same signal at the
 cadence it produces them). The body needs a `session_id`; any event
 field beside it must have its JSON type (see Validation rules), or the
-answer is 400.
+answer is 400. Flightdeck's clients send nothing else, so a heartbeat
+without a `timestamp` is the ordinary one, and the worker dates it by its
+own clock.
 
 An optional boolean, `include_sub_agents`, asks for the whole run:
 

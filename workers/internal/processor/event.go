@@ -896,8 +896,12 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 	// Insert the event record
 	ts, err := time.Parse(time.RFC3339, e.Timestamp)
 	if err != nil {
-		slog.Warn("event timestamp not RFC3339; using receive time",
-			"event_type", logcap.EventType(e.EventType), "raw_timestamp", logcap.Timestamp(e.Timestamp))
+		// A heartbeat's body is its session's id and no more, so one
+		// without a timestamp is the ordinary heartbeat.
+		if e.EventType != "heartbeat" || e.Timestamp != "" {
+			slog.Warn("event timestamp not RFC3339; using receive time",
+				"event_type", logcap.EventType(e.EventType), "raw_timestamp", logcap.Timestamp(e.Timestamp))
+		}
 		ts = time.Now().UTC()
 	}
 	// Server-authoritative capture gate. Prompt/MCP content may be

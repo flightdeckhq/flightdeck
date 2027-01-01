@@ -10642,8 +10642,11 @@ that names it, on Postgres and on SQLite. The `scope_value` of a token
 policy for a session is such an id too, though the column is text, which it
 shares with the flavors. It is stored in lower case, as session ids are.
 The one exception is the `session_id` of `GET /v1/policy`, which is looked
-up as text, in lower case: one that is not a UUID is answered with the
-flavor's policy or the organization's, or a 404. A UUID that names nothing
+up as text, first in lower case and then as given. The second lookup finds a
+policy that an earlier release stored under an id in another case, or under
+text that is no UUID, when it is asked for by that same text. With no policy
+for the session the answer is the flavor's or the organization's, or a 404.
+A UUID that names nothing
 keeps the answer its endpoint gives, such as 404 for one session asked for
 by its id or sent a directive, or an empty list for an id that filters one.
 A token policy is accepted for a session that does not exist: a client can

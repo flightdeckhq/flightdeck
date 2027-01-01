@@ -1040,9 +1040,18 @@ func policyScopeValue(scope, value string) string {
 
 // GetEffectivePolicy returns the most specific policy for a given flavor/session.
 // Cascading lookup: session > flavor > org. Returns nil if no policy found.
+//
+// A session's policy is looked up under the spelling policies are stored in,
+// then under the id as it was given: a policy that an earlier release
+// stored has the spelling, or the text, its creator gave it.
 func (s *Store) GetEffectivePolicy(ctx context.Context, flavor, sessionID string) (*Policy, error) {
+	stored, asGiven := policyScopeValue("session", sessionID), sessionID
+	if asGiven == stored {
+		asGiven = ""
+	}
 	for _, pair := range []struct{ scope, value string }{
-		{"session", policyScopeValue("session", sessionID)},
+		{"session", stored},
+		{"session", asGiven},
 		{"flavor", flavor},
 		{"org", ""},
 	} {

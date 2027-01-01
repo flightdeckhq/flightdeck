@@ -74,11 +74,13 @@ test.describe("T86 — /agents search bar narrows the roster", () => {
       .toBe(0);
 
     // Press Escape — the input clears and the unfiltered roster is
-    // restored.
+    // restored. That is another answer, with the agents other specs
+    // started meanwhile, so it need not have as many rows as before.
     await search.press("Escape");
     await expect(search).toHaveValue("");
+    await expect(page.getByTestId("agents-count")).toHaveText(/^\d+ agents$/);
     await expect
       .poll(async () => rows.count(), { timeout: 10_000 })
-      .toBe(before);
+      .toBeGreaterThan(1);
   });
 });

@@ -57,7 +57,9 @@ const idOf = (row: ListedAgent) => row.agent.agent_id;
  * an agent missing from it no longer matches and leaves, and a new family
  * comes in at its sorted place among those that stay. If it is one page of
  * several, a family missing from it may just have moved to another page,
- * and a new one would push the rest: the rows stay as they are.
+ * and a new one would push the rest: the rows stay as they are. With no
+ * row on screen there is nothing to keep in place, and the answer is taken
+ * as it is.
  *
  * ``outdated`` says whether the answer's own rows, in their order, are
  * others than the ones returned.
@@ -66,6 +68,7 @@ export function mergeListing(
   shown: AgentListing,
   answer: AgentListing,
 ): { listing: AgentListing; outdated: boolean } {
+  if (shown.rows.length === 0) return { listing: answer, outdated: false };
   const whole = answer.rows.length === answer.total;
   const fresh = familiesOf(answer.rows);
   const kept = familiesOf(shown.rows);

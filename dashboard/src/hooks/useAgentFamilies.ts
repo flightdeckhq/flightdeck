@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type AgentFamiliesParams, fetchAgentFamilies } from "@/lib/api";
 import { type AgentListing, listingOf, mergeListing } from "@/lib/agent-listing";
-import type { AgentFamiliesResponse, FleetUpdate } from "@/lib/types";
+import type { AgentFamiliesResponse, FleetUpdate, SessionState } from "@/lib/types";
 import { useFleetStore } from "@/store/fleet";
 
 /** How long after a live change that concerns the list it is asked for
@@ -40,19 +40,28 @@ async function askFamilies(
   }
 }
 
-/** Whether a live update may change which agents the list holds, or their
- *  order: a run of an agent that is not on screen started, or an agent on
- *  screen changed its state. Every other update only changes what a row
- *  shows, and the store patches the row. Read before the store has.
- *  ``listing`` is null while there is none for the question asked. */
-function changesList(update: FleetUpdate, listing: AgentListing | null): boolean {
+/** Whether a live update may change which agents the list holds, their
+ *  order or the numbers beside them: an agent changed its state, on screen
+ *  or not, or a run of an agent that is not on screen started. Every other
+ *  update only changes what a row shows, and the store patches the row.
+ *  Read before the store has. ``listing`` is null while there is none for
+ *  the question asked. ``reported`` holds the last state the stream gave
+ *  for each agent, for those the store has no row of; one it does not hold
+ *  either may have been in any state, so its first update counts. */
+function changesList(
+  update: FleetUpdate,
+  listing: AgentListing | null,
+  reported: ReadonlyMap<string, SessionState>,
+): boolean {
   const agentId = update.session.agent_id;
   if (!agentId) return false;
-  if (!listing?.rows.some((row) => row.agent.agent_id === agentId)) {
-    return update.type === "session_start";
-  }
-  const state = useFleetStore.getState().agents.find((a) => a.agent_id === agentId)?.state;
-  return !!update.agent_state && update.agent_state !== state;
+  const known =
+    useFleetStore.getState().agents.find((a) => a.agent_id === agentId)?.state ?? reported.get(agentId);
+  if (update.agent_state && update.agent_state !== known) return true;
+  return (
+    update.type === "session_start" &&
+    !listing?.rows.some((row) => row.agent.agent_id === agentId)
+  );
 }
 
 /** An offset that names the page on screen: the place of its middle row.
@@ -102,6 +111,7 @@ export function useAgentFamilies(params: AgentFamiliesParams): {
   // The same question asked anew, for the page at ``offset``.
   const [anew, setAnew] = useState<{ params: AgentFamiliesParams; offset?: number } | null>(null);
   const listing = useRef<AgentListing | null>(null);
+  const reported = useRef(new Map<string, SessionState>());
 
   const show = useCallback(
     (next: AgentListing, since: FleetUpdate[], state: Omit<Answered, "listing">) => {
@@ -178,9 +188,17 @@ export function useAgentFamilies(params: AgentFamiliesParams): {
       const caughtUp =
         state.resyncSeq !== before.resyncSeq ||
         (before.liveStream === "late" && state.liveStream === "open");
+      // What the stream reported before it was lost may be out of date.
+      if (caughtUp) reported.current.clear();
       const update = state.lastUpdate !== before.lastUpdate ? state.lastUpdate : null;
-      if (caughtUp || (update && changesList(update, answeredOnce ? listing.current : null))) {
+      if (
+        caughtUp ||
+        (update && changesList(update, answeredOnce ? listing.current : null, reported.current))
+      ) {
         refreshSoon();
+      }
+      if (update?.agent_state && update.session.agent_id) {
+        reported.current.set(update.session.agent_id, update.agent_state);
       }
     });
     return () => {

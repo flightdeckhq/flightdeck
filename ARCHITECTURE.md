@@ -12376,20 +12376,33 @@ the agent of the open drawer with its family too, asked for by
 `agent_id`: a link to an agent that is not on the page opens its drawer, and
 the drawer stays open when the user turns the page.
 
-Rows never move by themselves. After a run started of an agent that is not
-on screen, after a listed agent changed its state, and after the stream
-reconnected, the page asks for the same page of the same question again,
-without a loading state: 300 ms after the change (`LIST_SETTLE_MS`), at most
-every five seconds (`LIST_REFRESH_MS`), since the answer is decided over the
-whole fleet. `mergeListing` then brings the list up to date around the rows
-on screen, which keep their order. A new sub-agent joins its family after
-the members already there. When all agents that match fit on one page, a new
+Rows never move by themselves. Three things make the page ask for the same
+page of the same question again, without a loading state:
+
+- a run started of an agent that is not on screen;
+- a live update gives an agent, on screen or not, another state than the
+  last one known for it: that of its row in the fleet store, or, for an
+  agent the store lacks, the last one the stream reported. The first report
+  on such an agent counts as another state;
+- the stream opened late, or reconnected.
+
+It asks 300 ms after the change (`LIST_SETTLE_MS`), at most every five
+seconds (`LIST_REFRESH_MS`), since the answer is decided over the whole
+fleet. `mergeListing` then brings the list up to date around the rows on
+screen, which keep their order. A new sub-agent joins its family after the
+members already there. When all agents that match fit on one page, a new
 family comes in at its sorted place and an agent that no longer matches
 leaves. On one page of several a new family would push the others, and a
 missing one may only have moved to another page: the rows stay, and the
-numbers of agents and the facets are updated. Whenever the server's rows,
-or their order, are others than those on screen, the page shows `List
-changed · Update`, which loads the page anew.
+numbers of agents and the facets are updated. With no row on screen there is
+nothing to keep in place, and the answer is shown as it is.
+
+When the rows of such an answer, their order or the place of the page are
+others than on screen, the page shows `List changed · Update`, which loads
+the page anew. Nothing else makes the page compare. A later last-seen time
+or another 7-day figure changes the cell of a listed agent, and may change
+the server's order, but the page does not ask for that and does not offer
+the update until one of the three happens.
 
 Nothing is asked for while the page's stream is still opening: the answer
 then holds everything stored before the stream opened. Updates that

@@ -220,12 +220,50 @@ describe("a live change", () => {
     await asked[0]!.answer(answer(["a"]));
     live(update("session_update", "a", "closed"));
     live(update("session_start", "a", "closed"));
-    live(update("session_update", "unlisted", "active"));
     await pass(LIST_REFRESH_MS);
     expect(asked).toHaveLength(1);
     live(update("session_update", "a", "active"));
     await pass(LIST_SETTLE_MS);
     expect(asked).toHaveLength(2);
+  });
+
+  it.each([
+    ["the store holds", [row("unlisted", "stale")]],
+    ["the store lacks", []],
+  ])("asks when an agent %s that is not listed changes its state, not when it only works on", async (_, agents) => {
+    useFleetStore.setState({ agents });
+    const hook = mount({ ...QUESTION, filters: { state: ["active"] } });
+    await asked[0]!.answer(answer(["a"]));
+    live(update("session_update", "unlisted", "active"));
+    await pass(LIST_SETTLE_MS);
+    expect(asked).toHaveLength(2);
+    await asked[1]!.answer(answer(["a", "unlisted"], { agents: [row("a"), row("unlisted", "active")] }));
+    expect(shown(hook)).toEqual(["a", "unlisted"]);
+
+    // It works on, here while another question's answer does not list it.
+    hook.rerender({ p: { ...QUESTION, q: "a" } });
+    await asked[2]!.answer(answer(["a"]));
+    live(update("session_update", "unlisted", "active"));
+    await pass(LIST_REFRESH_MS * 2);
+    expect(asked).toHaveLength(3);
+    live(update("session_update", "unlisted", "closed"));
+    await pass(LIST_SETTLE_MS);
+    expect(asked).toHaveLength(4);
+  });
+
+  it("forgets what the stream reported of an agent the store lacks when it was lost", async () => {
+    mount();
+    await asked[0]!.answer(answer(["a"]));
+    live(update("session_update", "unlisted", "active"));
+    await pass(LIST_SETTLE_MS);
+    await asked[1]!.answer(answer(["a"]));
+    act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    await pass(LIST_REFRESH_MS);
+    await asked[2]!.answer(answer(["a"]));
+    // It may have gone stale meanwhile, and be active again only now.
+    live(update("session_update", "unlisted", "active"));
+    await pass(LIST_REFRESH_MS);
+    expect(asked).toHaveLength(4);
   });
 
   it("asks at most once per LIST_REFRESH_MS, and once more for a change during a request", async () => {

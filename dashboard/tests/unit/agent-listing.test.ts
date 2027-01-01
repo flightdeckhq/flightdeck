@@ -108,9 +108,20 @@ describe("mergeListing when the answer is the whole list", () => {
     expect(ids(got)).toEqual(["p", "child<p", "x"]);
   });
 
-  it("empties and fills the list", () => {
-    expect(ids(mergeListing(listing(["a"]), listing([])).listing)).toEqual([]);
-    expect(ids(mergeListing(listing([]), listing(["a", "b"])).listing)).toEqual(["a", "b"]);
+  it("empties the list", () => {
+    expect(mergeListing(listing(["a"]), listing([]))).toEqual({ listing: listing([]), outdated: false });
+  });
+});
+
+describe("mergeListing when no row is on screen", () => {
+  it.each([
+    ["the whole list", listing(["a", "b", "b1<b"])],
+    ["one page of several", listing(["a", "b", "b1<b"], { total: 60, relatives: [agent("r")] })],
+  ])("takes the answer as it is: %s", (_, answer) => {
+    expect(mergeListing(listing([], { relatives: [agent("old")] }), answer)).toEqual({
+      listing: answer,
+      outdated: false,
+    });
   });
 });
 

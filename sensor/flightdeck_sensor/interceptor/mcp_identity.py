@@ -34,6 +34,7 @@ __all__ = [
     "Kind",
     "entry_may_be_url",
     "entry_texts",
+    "expanded",
     "fingerprint",
     "fingerprint_short",
     "match_form",
@@ -253,6 +254,12 @@ def _expand(pattern: re.Pattern[str], text: str, env: Mapping[str, str] | None) 
         return match[3] if match[2] is not None else match[0]
 
     return pattern.sub(value_of, text)
+
+
+def expanded(text: str, env: Mapping[str, str]) -> str:
+    """A server's URL, or the value of a header sent to it, with its references
+    expanded."""
+    return _expand(_REF_RE, text, env)
 
 
 def _hide_defaults(text: str) -> str:

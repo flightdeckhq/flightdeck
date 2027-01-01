@@ -2477,3 +2477,20 @@ misses it has an open server and no event); a global deny entry whatever the fla
 (no form of the flavor's exception would hold for old and new sensors at once); allowing
 by name (a way past an allowlist); the rule in `/resolve` and the plugin (the name they
 get is a label or a configuration's key, not what a server reported).
+
+## D357 -- A credential given to a hosted tool or an MCP server is taken out of later content too
+
+**Date:** 2026-12-31
+**Decision:** extends D348. With capture on, the sensor remembers, in memory
+only, the credentials that calls give hosted tools and applications give MCP
+servers, and replaces them in what it captures afterwards, in any session of the
+process: at least the latest 256 sets. When it fails to note them or to search an
+event, the call or the event goes without its content. ARCHITECTURE, "Credentials
+for hosted tools", lists what it cannot see.
+**Why:** a refusal can quote the request, and its text travels. The OpenAI
+Agents SDK 0.20 writes a sub-agent's exception into its parent's next request;
+httpx names an MCP server's whole URL in an error.
+**Rejected alternative:** patterns for what looks like a key (they miss a
+tenant's own tokens); replacing on the server (the value would have left the
+process); a longer minimum length, or a list of common words beyond flags such as
+`false` (no rule tells a header's `production` from a weak password).

@@ -344,6 +344,7 @@ flightdeck/
 │           ├── test_claude_agent_sdk_usage.py
 │           ├── test_containers_changed_while_read.py
 │           ├── test_context.py
+│           ├── test_credentials_in_later_content.py
 │           ├── test_cross_agent_messages.py
 │           ├── test_custom_directives.py
 │           ├── test_deferred_stream_unread.py
@@ -365,6 +366,7 @@ flightdeck/
 │           ├── test_llm_event_enrichment.py
 │           ├── test_mcp_2x_paths.py
 │           ├── test_mcp_availability.py
+│           ├── test_mcp_connection_credentials.py
 │           ├── test_mcp_identity.py
 │           ├── test_mcp_interceptor.py
 │           ├── test_mcp_policy_emission_enriched.py
@@ -948,7 +950,10 @@ def init(
                                          to a non-local control plane
 
     When capture_prompts=False (default):
-        Event payloads contain token counts, model, latency, tool names only.
+        Event payloads contain metadata such as token counts, model, latency
+        and tool names, and for MCP each server's name, version,
+        capabilities, address and instructions, and the names and addresses
+        of what it offers.
         No message content, no system prompts, no tool inputs/outputs.
 
     When capture_prompts=True:
@@ -1249,8 +1254,9 @@ other thread runs before it returns, and on a free-threaded build it
 holds the container's own lock, which every write takes.
 
 The stored content is the JSON the provider received, with one exception,
-the credentials a request gives its hosted tools (see Content Capture,
-Credentials for hosted tools), and never an object's string form: a
+the credentials the application gives hosted tools and MCP servers, also where
+later content repeats them (see Content Capture, Credentials for hosted
+tools), and never an object's string form: a
 pydantic model in an argument the sensor reads (the
 model's reply passed back in a tool-use loop, such as an OpenAI
 `ChatCompletionMessage`, Responses output items or Anthropic content
@@ -15989,8 +15995,8 @@ content capture stores.
   `litellm_proxy` and what follows it, is no URL and stays; another text that
   is none can be a key put there by mistake, and is an address that cannot be
   read.
-- Everything else stays as it was sent, in the provider's own fields and
-  order: the type, label and description, the allowed tools and domains,
+- Everything else stays as it was sent, unless it repeats such a value (see
+  below), in the provider's own fields and order: the type, label and description, the allowed tools and domains,
   the approval setting, a domain secret's name and domain, a search's own
   settings, and every other tool.
 
@@ -16036,31 +16042,41 @@ tool's credentials in its definitions: Pydantic AI and Strands list function
 tools only, OpenAI Agents none, and Google ADK a hosted tool's name and type.
 
 A provider can quote the request in the text of an error: "Invalid value at
-'tools[0].server_url'", and then the value. With capture on that text is on
-the `llm_error`, on the `session_end` of a sub-agent the error ended, and,
-for an answer that reports a failure, in the response's `error` or `errors`
-and in the `error` of its items. So the credentials the call's arguments give
-hosted tools, Anthropic's `mcp_servers` and what is in an `extra_body`
-included, are taken out of these texts before they are cut to size: each value
-of five characters or more, a URL as a whole by its shown form, and alone its
-user name, its password, its query with the fragment and each setting in that,
-with a name or without, and a token without the word before it (`Bearer`); all
-of these also as JSON, Python and a URL escape them. A shorter value stays, since `1` or `true` would be taken
-out of ordinary words. A piece of a value is found where an ellipsis marks the
-cut, as in the errors google-genai's own validation raises, which quote the
-arguments shortened; one cut in another way is not.
+'tools[0].server_url'", and then the value. With capture on that text is on the
+`llm_error`, on the `session_end` of a sub-agent the error ended, and, for an
+answer that reports a failure, in the response's `error` or `errors` and in the
+`error` of its items. So the credentials the call's arguments give hosted tools,
+Anthropic's `mcp_servers` and what is in an `extra_body` included, are taken out
+of these texts before they are cut to size: each value of five characters or
+more, whole; of a URL that has a user-info, a query or a fragment the whole by
+its shown form, and alone its user name, its password, the two as HTTP's `Basic`
+sends them, its query with the fragment and each setting in that, with a name or
+without; of another text the token after its first word (`Bearer`), the user and
+the password in a `Basic` one, and each value where it has several (a `Cookie`,
+`Token token="..."`). All of these are looked for as JSON and Python escape
+them, and as a URL does: as Python's `quote` and `quote_plus` write them and as
+httpx does, whose errors name the URL of the request and which leaves other
+characters as they are in a user-info than in a query; with an escape in small
+letters, and escaped once more. A shorter value stays, since `1` would be taken
+out of ordinary words, and so does a flag, which is an ordinary word itself
+(`true`, `false`, `null`, `none`, `yes`, `no`, `on`, `off`, `enabled`,
+`disabled`). A server's address that has none of the three, or flags alone in
+its query, stays as well: its shown form leaves out no secret. Any other value
+that is a URL is looked for whole, as that of an `Origin` header. An address or
+a query that ends in a setting too short to be looked for alone (`?v=1`) is no
+part of a longer one (`?v=10`). A piece of a value is found where an ellipsis
+marks the cut, as in the errors google-genai's own validation raises, which
+quote the arguments shortened; one cut in another way is not.
 
 Whatever shape the caller gave a credential in, either it is found or the
 text of the error that could quote it is not stored. Looked into are lists,
 tuples and every other collection, dicts and every other mapping, the SDKs'
 models, and as the value itself text, bytes and numbers. They are looked into
-as they are when the call fails, and lists, tuples and plain dicts also as
-they were when it was made, since the caller can change its own meanwhile
-(what it takes out of another collection, an `OrderedDict` or a `deque`, while
-a stream is open is not found). A call that is reported later than it is made
-keeps what was found when it was made: a background run of the Interactions
-API, a litellm stream whose request leaves at its first read, and an Anthropic
-stream manager made with no session active. Not looked into are:
+when the call is handed to the SDK and again when it is over, since the caller
+can change its own meanwhile. A call that is reported later than it is made keeps
+what was found when it was made: a background run of the Interactions API, a
+litellm stream whose request leaves at its first read, and an Anthropic stream
+manager made with no session active. Not looked into are:
 
 - an iterator the sensor does not read for itself, such as one given as
   `mcp_servers` or inside an `extra_body`: it is the SDK's to read, and reaches
@@ -16080,17 +16096,131 @@ The OTLP receiver never has the call's arguments to search with, so it
 replaces whole what it recognises as a provider's refusal (OTLP ingest >
 GenAI dialect > Capture, which also says what it does not recognise).
 
-This is the rule for errors. In the stored content of a call the tools are
-what JSON holds, and only what is a tool there is looked into, also in a list
-within a list: a tool given as text or as pairs of names and values, which no
-SDK's types allow, is stored as it was given.
+That text can come back in a later call: a framework hands a sub-agent's
+refusal to its parent as the result of a tool, or an application adds the
+error to the conversation and asks again. The later call may give no hosted
+tool, so nothing in its own arguments names the credential. So the sensor
+remembers, in the process's memory and nowhere else, the credentials that
+calls with capture on give hosted tools, from the moment a call is handed to the
+SDK, also those of a call that succeeds and of a stream that is still open. It
+takes them out of what it captures from then on, by the same replacements: the
+system prompt, messages, tool definitions, inputs, tools' arguments and results,
+responses, the messages to and from sub-agents, and the texts of errors, of any
+later call and any session of the process. The call's own answer is included, in
+which a model can repeat what a server said. The provider gets what the
+application sent.
+
+An application can also connect to an MCP server itself, and give that
+connection credentials of the same kinds. httpx names the whole URL in the
+error of a refused request, and a server can quote the request in the error or
+the result of a tool. The first is captured when the application hands the text
+to a model, the second in the MCP call's event too. So with capture on the
+sensor remembers these credentials as well (`interceptor/mcp.py`):
+
+- the URL's, given as text or as httpx's own object;
+- the values of the headers given to the transport;
+- of the HTTP client that the application gives the transport, or that a function
+  of its own makes for `sse_client`: its headers, its cookies (those the server
+  has set too), the query parameters it adds, and what its `auth` (or the
+  transport's) sends, for httpx's own `Basic` and the token the SDK's OAuth has.
+
+They are read as the transport opens, before it connects, and again after each
+request of the session, since an application can renew a token and the sensor's
+session can start after the connection. Between the two they are kept where the
+server's address is, in the entry of `_open_streams` and then on the
+`ClientSession`, so they are known for the same connections, however the
+transport was imported and whichever framework opens it. Nothing is known of
+what an application connects with, and a server that quotes it has it stored,
+where the transport runs nothing of the sensor's: in a session opened before
+`patch()`, an SSE or websocket transport made before `patch()` and entered after
+it without a `Client`, and a transport that is not the SDK's. For a session
+whose own transport the sensor cannot tell (an application that passes the
+messages on through streams of its own) it reads what every transport that is
+open connects with, which it keeps apart for this (`_open_connections`). The
+headers `Accept`, `Accept-Encoding`, `Connection`, `Content-Type` and
+`User-Agent` are left out: they say how the client speaks HTTP, httpx sets them
+itself, and their values are ordinary text.
+
+The servers in the options of a Claude Agent SDK run, given as a dict, are
+connected to by Claude Code: the URL and the headers of each are remembered when
+the run starts and for as long as it lasts, with their references as Claude Code
+expands them. Servers given as a file's path or as JSON text, and those of Claude
+Code's own configuration files, are not.
+
+With capture off nothing is remembered, and no text a model, a tool or a failed
+request gave is sent.
+
+What an MCP server says of itself goes with capture off too, and it can put the
+key of the connection there. The sensor takes what the session is connected with
+out of the server's instructions, version and capabilities, where the protocol's
+own names of these stay, and out of the addresses of its resources (`item_names`
+of an `mcp_resource_list`, `resource_uri` of an `mcp_resource_read`, `tool_name`
+of a policy event for such a read), whether it captures or not. It reads the
+connection for this alone and keeps nothing of it. Not searched are the names of
+the server, its tools and its prompts, by which policy entries, events and the
+dashboard know them. The address of a server that is started by a command is its
+command line with its arguments, and a credential among those is stored; the
+`env` it is started with is not sent.
+
+- The values are those looked for in an error, found as above: five characters
+  or more, in the same forms. A number counts when its digits are such a value,
+  anywhere in captured content, the `usage` of a stored response included; the
+  event's own token counts are not touched. A value that is an ordinary word is
+  replaced in later content too, also inside a longer word: a header's
+  `production`, the `default` of `?profile=default` in a server's URL, the user
+  name `admin`. The beginning of a value before an ellipsis is not looked for,
+  since `https://...` is ordinary text; a piece that an error showed that way
+  is, as the error showed it.
+- What says whose event it is and what kind of event (the flavor, the model,
+  names, ids, an error's type) is not searched, and stays, but for the addresses
+  of an MCP server's resources.
+- The latest 256 different sets of credentials are remembered at least, and
+  twice as many at most. A call gives one set, however many places it gives them
+  in, and a connection one, or two where a function of the application's makes its
+  HTTP client; when the arguments or the token change it gives another, and so
+  does an error that shows a value shortened. Giving a set again, or quoting it in an event, counts as new. An
+  application whose servers are always the same keeps theirs until the process
+  ends; one that gives more sets than that in the meantime has an old one stored
+  when it comes back.
+- The search is made on the JSON of an event as it is sent, before it is cut to
+  the size limit: on the sensor's own thread for the events of model calls. In
+  the caller's call the sensor only notes the values, which takes about 0.25 ms
+  for a server with six of them (about 0.1 ms for each request to an MCP
+  server the application connects to), and searches the text of a failed call's
+  error, before it is cut to size. With no credential remembered nothing is
+  searched.
+- Should the sensor fail to note what a call gives, that call is reported
+  without its content, and a Claude Agent SDK run whose servers it is about
+  without that of the whole run. Should it fail to read or note what an MCP
+  server is connected to with, each call to that server is reported as with
+  capture off until it succeeds, with `<redacted>` for the addresses of its
+  resources and for its instructions, version and capabilities. A warning is
+  logged. A later call's content is still sent, and can hold the value: the
+  sensor does not know what to look for.
+- Should the search of an event fail, it is sent without its content, with
+  `<redacted>` for the captured texts and the addresses outside it, and a warning
+  is logged.
+
+Not found is a credential in one of the shapes above that are not looked into;
+one that the sensor cannot see being given to a connection, such as a header that
+an event hook of the HTTP client adds or a token that an `auth` object of another
+kind makes; and one that comes back in another form than those above, such as cut
+in two by the framework that hands it on, or as Base64. A secret in the command
+line or the `env` of an MCP server that the application or Claude Code starts is
+not remembered: most values there are settings, whose words are ordinary text.
+
+This is the rule for errors and for what comes back later. In the stored
+content of a call the tools are what JSON holds, and only what is a tool there
+is looked into, also in a list within a list: a tool given as text or as pairs
+of names and values, which no SDK's types allow, is stored as it was given.
 
 A unit test reads the tool types of the installed SDKs and fails when one
 has a field that is named like a secret, or that the SDK marks as
 sensitive, and is neither replaced nor listed there as none.
 
 It covers these fields only. A key somebody wrote into a message or gave to
-a function as an argument is content.
+a function as an argument is content, unless the same process has given it to
+a hosted tool or to an MCP server.
 
 ### Why two knobs
 

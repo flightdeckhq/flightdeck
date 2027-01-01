@@ -2861,9 +2861,7 @@ if __name__ == "__main__":
             f"{SUBAGENT_REFRESH_OFFSET_SEC} s and bump its session + "
             "agent last_seen_at to NOW. Used by T56 in test.beforeAll "
             "to harden the 1-h time-window assertion against dev-stack "
-            "age, and by T113 when its sub-agents are not among the "
-            "agents seen most recently, the ones the Agents page loads. "
-            "Idempotent."
+            "age. Idempotent."
         ),
     )
     args = parser.parse_args()

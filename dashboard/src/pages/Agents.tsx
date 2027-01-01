@@ -2,29 +2,39 @@ import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useFleetStore } from "@/store/fleet";
 import { useFleet } from "@/hooks/useFleet";
+import { useAgentFamilies, useDrawerAgent } from "@/hooks/useAgentFamilies";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { AgentSummary } from "@/lib/types";
 import { AgentTable } from "@/components/agents/AgentTable";
 import { AgentFacetSidebar } from "@/components/agents/AgentFacetSidebar";
 import { ContainedSwimlaneModal } from "@/components/agents/ContainedSwimlaneModal";
-import { useAgentSummaries } from "@/hooks/useAgentSummary";
-import {
-  type AgentFilterState,
-  EMPTY_FILTER,
-  filterAgents,
-} from "@/lib/agents-filter";
+import { type AgentFilterState, EMPTY_FILTER, filterParams } from "@/lib/agents-filter";
+import { type SortState, toggleSort } from "@/lib/agents-sort";
+
+/** How many agents a page of the table holds at most; a family is never
+ *  split, so a page can hold fewer. Each row asks for its own figures,
+ *  and fifty rows are more than a screen shows at once. */
+const PAGE_SIZE = 50;
+
+/** How long the search box waits after the last key before it asks, as on
+ *  the Events page. */
+const SEARCH_DEBOUNCE_MS = 300;
+
+/** The most engaged agents first. */
+const DEFAULT_SORT: SortState = { column: "state", direction: "desc" };
 
 /**
- * `/agents` route. SentinelOne-grade one-row-per-agent table with
- * KPI sparklines, a left facet sidebar, sort, and pagination.
+ * `/agents` route: a one-row-per-agent table with KPI sparklines, a left
+ * facet sidebar, search, sort and pagination.
  *
- * Reads the fleet roster from the shared `useFleetStore`; calls
- * `useFleet()` for its side-effects: it loads the roster when the
- * page mounts (a direct visit included), and its WebSocket
- * subscription is live on this page, so the per-agent swimlane
- * modal opened from a row's STATUS chip receives live event ticks
- * via the store's `lastEvent` selector. Without that subscription a
- * direct deep-link to `/agents` (no prior `/fleet` visit) would
- * leave `lastEvent` null and the modal's feed would never tick.
+ * The API decides the list (`useAgentFamilies`): search, filters, sort
+ * and paging cover every agent of the fleet, and the sidebar counts them
+ * all. The rows are read from the fleet store, which holds the listed
+ * agents for as long as they are listed, so the live stream patches them.
+ *
+ * `useFleet()` is called for its side-effects: it holds the page's live
+ * stream, and it loads the runs of the last day, which the per-agent
+ * swimlane modal opened from a row's STATUS chip draws.
  *
  * A row click opens that agent's drawer by setting the
  * `?agent_drawer=<agent_id>` URL param — the app-level
@@ -32,40 +42,41 @@ import {
  * chip opens the per-agent swimlane modal.
  */
 export function Agents() {
-  // Side-effects only — the modal's feed reads from
-  // ``useFleetStore.lastEvent``, not from this hook's return.
-  // useFleet loads the roster on mount, so the page starts no load
-  // of its own: one keyed on an empty roster would load again each
-  // time a load ended empty or failed. useFleet is per-page;
-  // navigation cleanly tears down its WS.
   useFleet();
-  const agents = useFleetStore((s) => s.agents);
-  const [, setSearchParams] = useSearchParams();
+  const storeAgents = useFleetStore((s) => s.agents);
+  const [searchParams, setSearchParams] = useSearchParams();
+  useDrawerAgent(searchParams.get("agent_drawer"));
 
   const [filter, setFilter] = useState<AgentFilterState>(EMPTY_FILTER);
+  const [search, setSearch] = useState("");
+  const q = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS);
+  const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [modalAgent, setModalAgent] = useState<AgentSummary | null>(null);
 
-  const filtered = useMemo(
-    () => filterAgents(agents, filter),
-    [agents, filter],
+  // Another question starts on its first page: the place belongs to the
+  // question it was reached on.
+  const question = useMemo(
+    () => ({
+      filters: filterParams(filter),
+      q,
+      sort: sort.column,
+      order: sort.direction,
+      limit: PAGE_SIZE,
+    }),
+    [filter, q, sort],
   );
+  const [place, setPlace] = useState({ question, offset: 0 });
+  const offset = place.question === question ? place.offset : 0;
+  const params = useMemo(() => ({ ...question, offset }), [question, offset]);
+  const { listing, loading, error, outdated, update } = useAgentFamilies(params);
 
-  // Per-agent KPI summaries, keyed by agent_id. `useAgentSummaries`
-  // shares the same module-level cache the per-row `useAgentSummary`
-  // hook reads, so each agent is fetched at most once regardless of
-  // how many components subscribe. The map drives the KPI sort
-  // columns (tokens / latency / errors / cost) — without it the
-  // sort comparator falls back to zero for every row and those
-  // columns never reorder. The fetch set is the FILTERED agents so
-  // chips narrowing the view also narrow the fetch fan-out.
-  const agentIds = useMemo(
-    () => filtered.map((a) => a.agent_id),
-    [filtered],
-  );
-  const summariesByAgentId = useAgentSummaries(agentIds, {
-    period: "7d",
-    bucket: "day",
-  });
+  const rows = useMemo(() => {
+    const live = new Map(storeAgents.map((a) => [a.agent_id, a]));
+    return (listing?.rows ?? []).map((row) => ({
+      ...row,
+      agent: live.get(row.agent.agent_id) ?? row.agent,
+    }));
+  }, [listing, storeAgents]);
 
   // Row click → open the agent drawer via the `?agent_drawer=` URL
   // param. A normal (pushed) navigation so the browser back button
@@ -81,6 +92,9 @@ export function Agents() {
     [setSearchParams],
   );
 
+  const total = listing?.total ?? 0;
+  const fleetTotal = listing?.fleetTotal ?? 0;
+
   return (
     <div
       data-testid="agents-page"
@@ -93,9 +107,10 @@ export function Agents() {
       }}
     >
       {/* Top-of-page free-text search — spans the full page width
-          above the facet sidebar + table. Client-side filter (the
-          /agents roster is O(100s) of rows at most). */}
+          above the facet sidebar + table, with the number of agents
+          beside it. */}
       <div
+        className="flex items-center gap-3"
         style={{
           borderBottom: "1px solid var(--border)",
           background: "var(--surface)",
@@ -105,15 +120,16 @@ export function Agents() {
         <input
           data-testid="agents-search-input"
           type="text"
-          value={filter.search}
-          onChange={(e) => setFilter({ ...filter, search: e.target.value })}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setFilter({ ...filter, search: "" });
+            if (e.key === "Escape") setSearch("");
           }}
           placeholder="Search agents…"
           aria-label="Search agents"
           style={{
-            width: "100%",
+            flex: 1,
+            minWidth: 0,
             fontSize: 13,
             padding: "6px 10px",
             borderRadius: 6,
@@ -123,17 +139,48 @@ export function Agents() {
             outline: "none",
           }}
         />
+        {outdated && !loading && (
+          <button
+            type="button"
+            data-testid="agents-list-update"
+            onClick={update}
+            title="Agents started or changed their state since this list was loaded. The rows stay where they are until you update it."
+            className="shrink-0 cursor-pointer rounded-xs border border-border bg-transparent px-2 py-1 text-[11px] text-text"
+          >
+            List changed · Update
+          </button>
+        )}
+        <span
+          data-testid="agents-count"
+          role="status"
+          className="shrink-0 font-mono text-[11px] text-text-muted"
+        >
+          {loading
+            ? "Loading…"
+            : total === fleetTotal
+              ? `${fleetTotal} ${fleetTotal === 1 ? "agent" : "agents"}`
+              : `${total} of ${fleetTotal} agents`}
+        </span>
       </div>
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
         <AgentFacetSidebar
-          agents={agents}
+          facets={listing?.facets ?? {}}
           filter={filter}
           onChange={setFilter}
         />
         <div style={{ flex: 1, overflow: "auto" }}>
           <AgentTable
-            agents={filtered}
-            summariesByAgentId={summariesByAgentId}
+            rows={rows}
+            offset={listing?.offset ?? 0}
+            total={total}
+            loading={loading}
+            error={error}
+            sort={sort}
+            onSort={(column) => setSort((s) => toggleSort(s, column))}
+            onTurnTo={(to) => {
+              // The rows on screen are another page's until it lands.
+              if (!loading) setPlace({ question, offset: to });
+            }}
             onOpenDrawer={openDrawer}
             onOpenSwimlaneModal={setModalAgent}
           />

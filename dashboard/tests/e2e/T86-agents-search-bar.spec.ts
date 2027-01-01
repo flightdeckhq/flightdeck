@@ -1,8 +1,8 @@
 /**
  * T86 — the /agents page has a top-of-page free-text search bar.
  *
- * Polish Batch 2 Fix 4 — the /agents page gains a client-side
- * search input (`agents-search-input`). Typing narrows the agent
+ * The /agents page has a search input (`agents-search-input`), which
+ * searches the whole fleet through the API. Typing narrows the agent
  * table rows to those whose name / agent_type / client_type /
  * framework / recent-session model match the query
  * (case-insensitive substring). Pressing Escape clears the input

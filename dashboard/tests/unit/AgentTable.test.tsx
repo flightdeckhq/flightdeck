@@ -1,8 +1,10 @@
+import type { ComponentProps } from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { AgentTable } from "@/components/agents/AgentTable";
 import { ClientType } from "@/lib/agent-identity";
+import type { SortState } from "@/lib/agents-sort";
 import type { AgentSummary, AgentSummaryResponse } from "@/lib/types";
 import { __resetAgentSummaryCacheForTests } from "@/hooks/useAgentSummary";
 
@@ -52,39 +54,28 @@ function mkAgent(over: Partial<AgentSummary> = {}): AgentSummary {
   };
 }
 
-function mkSummary(agentId: string, tokens: number): AgentSummaryResponse {
-  return {
-    agent_id: agentId,
-    period: "7d",
-    bucket: "day",
-    totals: {
-      tokens,
-      errors: 0,
-      sessions: 1,
-      cost_usd: 0,
-      latency_p50_ms: 0,
-      latency_p95_ms: 0,
-    },
-    series: [],
-  };
-}
+const SORT: SortState = { column: "state", direction: "desc" };
 
-function renderTable(agents: AgentSummary[]) {
+/** The table over ``agents``, each the head of its own family unless
+ *  ``props`` says otherwise. */
+function renderTable(agents: AgentSummary[], props: Partial<ComponentProps<typeof AgentTable>> = {}) {
   __resetAgentSummaryCacheForTests();
-  return render(
+  const handlers = { onSort: vi.fn(), onTurnTo: vi.fn(), onOpenDrawer: vi.fn(), onOpenSwimlaneModal: vi.fn() };
+  render(
     <MemoryRouter>
       <AgentTable
-        agents={agents}
-        summariesByAgentId={
-          new Map(
-            agents.map((a) => [a.agent_id, mkSummary(a.agent_id, 100)]),
-          )
-        }
-        onOpenDrawer={() => {}}
-        onOpenSwimlaneModal={() => {}}
+        rows={agents.map((agent) => ({ agent, rootId: null }))}
+        offset={0}
+        total={agents.length}
+        loading={false}
+        error={null}
+        sort={SORT}
+        {...handlers}
+        {...props}
       />
     </MemoryRouter>,
   );
+  return handlers;
 }
 
 describe("AgentTable", () => {
@@ -118,32 +109,70 @@ describe("AgentTable", () => {
     expect(screen.getByTestId("agent-table-empty")).toBeInTheDocument();
   });
 
-  it("flips sort direction when the same header is clicked twice", () => {
-    renderTable([mkAgent()]);
-    const header = screen.getByTestId("agent-table-th-tokens_7d");
-    fireEvent.click(header);
-    expect(header.getAttribute("data-sort-direction")).toBe("desc");
-    fireEvent.click(header);
-    expect(header.getAttribute("data-sort-direction")).toBe("asc");
+  it("renders the rows in the order given, a family's sub-agents marked as such", () => {
+    const [parent, child] = [mkAgent({ agent_id: "z-parent" }), mkAgent({ agent_id: "a-child" })];
+    renderTable([], {
+      rows: [
+        { agent: parent, rootId: null },
+        { agent: child, rootId: "z-parent" },
+      ],
+      total: 2,
+    });
+    expect(
+      screen.getAllByTestId(/^agent-row-[az]-\w+$/).map((row) => [row.dataset.agentId, row.dataset.topology]),
+    ).toEqual([
+      ["z-parent", undefined],
+      ["a-child", "child"],
+    ]);
   });
 
-  it("hides pagination when total rows ≤ page size", () => {
+  it("says that it is loading, and why a request failed, above the rows it still has", () => {
+    renderTable([], { loading: true });
+    expect(screen.getByTestId("agent-table-loading")).toHaveTextContent("Loading agents…");
+    expect(screen.queryByTestId("agent-table-empty")).toBeNull();
+    cleanup();
+
+    renderTable([], { error: "the database is away" });
+    expect(screen.getByTestId("agent-table-error")).toHaveTextContent("the database is away");
+    expect(screen.queryByTestId("agent-table-empty")).toBeNull();
+    cleanup();
+
+    renderTable([mkAgent()], { error: "the database is away" });
+    expect(screen.getByTestId("agent-table-error")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-row-agent-1")).toBeInTheDocument();
+  });
+
+  it("marks the sorted column and asks for the one clicked, or chosen with the keyboard", () => {
+    const { onSort } = renderTable([mkAgent()], { sort: { column: "tokens_7d", direction: "asc" } });
+    const tokens = screen.getByTestId("agent-table-th-tokens_7d");
+    expect(tokens).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getByTestId("agent-table-th-state")).toHaveAttribute("aria-sort", "none");
+    fireEvent.click(tokens);
+    fireEvent.keyDown(screen.getByTestId("agent-table-th-agent_name"), { key: "Enter" });
+    expect(onSort.mock.calls).toEqual([["tokens_7d"], ["agent_name"]]);
+  });
+
+  it("has no pagination when every agent that matches is on the page", () => {
     renderTable([mkAgent()]);
     expect(screen.queryByTestId("agent-table-pagination")).toBeNull();
   });
 
-  it("shows pagination + advances pages when total > 50", () => {
-    const agents = Array.from({ length: 75 }, (_, i) =>
-      mkAgent({ agent_id: `a-${String(i).padStart(3, "0")}` }),
-    );
-    renderTable(agents);
-    expect(screen.getByTestId("agent-table-pagination")).toBeInTheDocument();
-    expect(screen.getByTestId("agent-table-pagination-counts").textContent).toContain(
-      "1-50 of 75",
-    );
+  it("says which agents the page holds, and turns to the page before and after it", () => {
+    const agents = Array.from({ length: 3 }, (_, i) => mkAgent({ agent_id: `a-${i}` }));
+    const { onTurnTo } = renderTable(agents, { offset: 48, total: 120 });
+    expect(screen.getByTestId("agent-table-pagination-counts")).toHaveTextContent("49-51 of 120");
+    fireEvent.click(screen.getByTestId("agent-table-page-prev"));
     fireEvent.click(screen.getByTestId("agent-table-page-next"));
-    expect(screen.getByTestId("agent-table-pagination-counts").textContent).toContain(
-      "51-75 of 75",
-    );
+    // The agent before the page's first, and the one after its last.
+    expect(onTurnTo.mock.calls).toEqual([[47], [51]]);
+    cleanup();
+
+    renderTable(agents, { offset: 117, total: 120 });
+    expect(screen.getByTestId("agent-table-page-next")).toBeDisabled();
+    expect(screen.getByTestId("agent-table-page-prev")).toBeEnabled();
+    cleanup();
+
+    renderTable(agents, { offset: 0, total: 120 });
+    expect(screen.getByTestId("agent-table-page-prev")).toBeDisabled();
   });
 });

@@ -165,6 +165,26 @@ interface FleetState {
   /** Refetch the fleet as the first load does, after the live stream
    *  reconnected, and tell views holding their own fetch to refetch. */
   resync: () => void;
+  /** Who holds which agents (see ``holdAgents``). */
+  held: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The agents in ``agents`` only because they are held: the fleet's
+   *  own load did not bring them. */
+  heldOnly: ReadonlySet<string>;
+  /**
+   * Keep agents in the store for as long as ``holder`` shows them,
+   * whether or not they are among those the fleet load brings (the
+   * ``perPage`` seen most recently). Live updates then reach their rows,
+   * and the agent drawer, the swimlane modal and the topology pill find
+   * them as they find any other. ``rows`` replaces what ``holder`` held
+   * before, and the store's rows of the same agents; an empty list lets
+   * go. ``since`` are the live updates that arrived while ``rows`` was
+   * being fetched: one may be newer than the answer, so they are applied
+   * over it.
+   */
+  holdAgents: (holder: string, rows: AgentSummary[], since?: Iterable<FleetUpdate>) => void;
+  /** The last live update applied, for a view that keeps a list of its
+   *  own. */
+  lastUpdate: FleetUpdate | null;
   /** Apply a live update. Returns whether the page shows its run, so
    *  the caller can skip the event of a run the page does not show. */
   applyUpdate: (update: FleetUpdate) => boolean;
@@ -233,8 +253,8 @@ function listItemToSession(li: SessionListItem): Session {
 // shape (the WebSocket envelope's ``update.session`` payload) into
 // the leaner ``RecentSession`` projection that lives on
 // ``AgentSummary.recent_sessions``. Lets ``applyUpdate`` keep
-// ``recent_sessions`` patched live so the
-// ``deriveFamilyDescendantSet`` parent / child resolver finds
+// ``recent_sessions`` patched live so the parent / child linkage
+// (the topology pill, the agent drawer's links) has the run's
 // ``parent_session_id`` immediately — without waiting for the
 // next ``load()`` refetch to repopulate the rollup. Without it the
 // resolver only sees fresh ``parent_session_id`` linkage after a
@@ -330,6 +350,11 @@ function isActivity(update: FleetUpdate): boolean {
     event.event_type === "session_end" &&
     event.payload?.close_reason === "orphan_timeout"
   );
+}
+
+/** Every agent id some holder holds (see ``holdAgents``). */
+function heldIds(held: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
+  return new Set([...held.values()].flatMap((ids) => [...ids]));
 }
 
 /** Whether a swimlane row of this page holds the run. */
@@ -519,6 +544,9 @@ export const useFleetStore = create<FleetState>((set, get) => ({
   lastSessionChange: null,
   liveStream: "none",
   resyncSeq: 0,
+  held: new Map(),
+  heldOnly: new Set(),
+  lastUpdate: null,
   enteredBucketAt: new Map<string, number>(),
 
   load: async (opts = {}) => {
@@ -591,13 +619,22 @@ export const useFleetStore = create<FleetState>((set, get) => ({
       // for ``sessions.sessions``.
       const safeAgents = fleet.agents ?? [];
       const safeSessions = sessions.sessions ?? [];
+      // Agents a view holds stay, with the runs their rows have.
+      const loaded = new Set(safeAgents.map((a) => a.agent_id));
+      const before = get();
+      const heldOnly = new Set([...heldIds(before.held)].filter((id) => !loaded.has(id)));
+      const agents = [...safeAgents, ...before.agents.filter((a) => heldOnly.has(a.agent_id))];
       set({
-        agents: safeAgents,
+        agents,
+        heldOnly,
         total: fleet.total,
         page: fleet.page,
         perPage: fleet.per_page,
         contextFacets: fleet.context_facets ?? {},
-        flavors: buildFlavors(safeAgents, safeSessions),
+        flavors: [
+          ...buildFlavors(safeAgents, safeSessions),
+          ...before.flavors.filter((f) => heldOnly.has(f.flavor)),
+        ],
         customDirectives: directives,
         loading: false,
         // Seed the bucket-entry map from the loaded roster. Every
@@ -606,7 +643,7 @@ export const useFleetStore = create<FleetState>((set, get) => ({
         // applyUpdate calls only advance the entry on bucket
         // crossings, so within-bucket ordering stays stable.
         enteredBucketAt: seedBucketEntries(
-          safeAgents.map((a) => ({
+          agents.map((a) => ({
             id: a.agent_id,
             lastSeenAt: a.last_seen_at,
           })),
@@ -680,7 +717,12 @@ export const useFleetStore = create<FleetState>((set, get) => ({
       nextShuttingDown.delete(update.session.session_id);
     }
 
-    set({ flavors: updated, shuttingDown: nextShuttingDown });
+    set({
+      flavors: updated,
+      shuttingDown: nextShuttingDown,
+      // A replayed update has been announced when it arrived.
+      ...(liveLoad.replaying ? {} : { lastUpdate: update }),
+    });
 
     if (update.type === "session_start" && isNewAgent && !liveLoad.replaying) {
       // A brand-new agent: refetch directives (which are flavor /
@@ -706,9 +748,9 @@ export const useFleetStore = create<FleetState>((set, get) => ({
     // load(), which was what made the table view drift out of sync
     // with the swimlane under WebSocket traffic.
     //
-    // Sub-agent indent on the Agents table also depends on this path:
-    // ``deriveFamilyDescendantSet`` resolves parent / child linkage
-    // by walking ``AgentSummary.recent_sessions[*].parent_session_id``,
+    // The topology pill and the agent drawer's links also depend on this
+    // path: they resolve the parent / child linkage by walking
+    // ``AgentSummary.recent_sessions[*]``,
     // so the live patch below has to keep ``recent_sessions`` in sync
     // (head-prepend the new session, drop the tail past the 5-row
     // window the API uses). For a brand-new agent that has no row
@@ -716,8 +758,8 @@ export const useFleetStore = create<FleetState>((set, get) => ({
     // race the table render — so we ALSO eagerly synthesise a
     // minimal ``AgentSummary`` here from the WS payload, populating
     // ``recent_sessions`` with the new session at index 0. That
-    // gives the resolver everything it needs to mark the agent as
-    // a descendant on first paint; the in-flight ``load()`` overwrites
+    // gives them everything they need to name the agent's parent
+    // on first paint; the in-flight ``load()`` overwrites
     // the row with the authoritative shape a beat later.
     if (update.session.agent_id) {
       const aid = update.session.agent_id;
@@ -898,6 +940,51 @@ export const useFleetStore = create<FleetState>((set, get) => ({
       }
     }
     return shown;
+  },
+
+  holdAgents: (holder, rows, since = []) => {
+    const before = get();
+    const held = new Map(before.held);
+    if (rows.length > 0) held.set(holder, new Set(rows.map((a) => a.agent_id)));
+    else held.delete(holder);
+    const wanted = heldIds(held);
+    const dropped = (id: string) => before.heldOnly.has(id) && !wanted.has(id);
+
+    const given = new Map(rows.map((a) => [a.agent_id, a]));
+    const known = new Set(before.agents.map((a) => a.agent_id));
+    const added = rows.filter((a) => !known.has(a.agent_id));
+    // An agent the page did not know may have a swimlane row all the same,
+    // with the one run a live event named: it keeps that run.
+    const addedFlavors = buildFlavors(added, []).map((f) => {
+      const runs = before.flavors.find((b) => b.flavor === f.flavor)?.sessions ?? [];
+      const ids = new Set(runs.map((s) => s.session_id));
+      return { ...f, sessions: [...runs, ...f.sessions.filter((s) => !ids.has(s.session_id))] };
+    });
+    const addedIds = new Set(addedFlavors.map((f) => f.flavor));
+    set({
+      held,
+      heldOnly: new Set(
+        [...before.heldOnly, ...added.map((a) => a.agent_id)].filter((id) => wanted.has(id)),
+      ),
+      agents: [
+        ...before.agents
+          .filter((a) => !dropped(a.agent_id))
+          .map((a) => given.get(a.agent_id) ?? a),
+        ...added,
+      ],
+      flavors: [
+        ...before.flavors.filter((f) => !dropped(f.flavor) && !addedIds.has(f.flavor)),
+        ...addedFlavors,
+      ],
+    });
+    liveLoad.replaying = true;
+    try {
+      for (const update of since) {
+        if (given.has(update.session.agent_id ?? "")) get().applyUpdate(update);
+      }
+    } finally {
+      liveLoad.replaying = false;
+    }
   },
 
   selectSession: (id) => set({ selectedSessionId: id }),

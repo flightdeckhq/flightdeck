@@ -1,15 +1,7 @@
-import { useMemo, useState } from "react";
 import { Info } from "lucide-react";
-import type { AgentSummary, AgentSummaryResponse } from "@/lib/types";
-import { useFleetStore } from "@/store/fleet";
-import {
-  type AgentSortColumn,
-  type SortState,
-  deriveFamilyDescendantSet,
-  paginateFamilies,
-  sortAgentsWithFamilies,
-  toggleSort,
-} from "@/lib/agents-sort";
+import type { AgentSummary } from "@/lib/types";
+import type { ListedAgent } from "@/lib/agent-listing";
+import type { AgentSortColumn, SortState } from "@/lib/agents-sort";
 import {
   Tooltip,
   TooltipContent,
@@ -28,18 +20,25 @@ import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { AgentTableRow } from "./AgentTableRow";
 
 interface AgentTableProps {
-  agents: AgentSummary[];
-  /** Per-agent summaries the parent has cached. Drives the sort
-   *  key for KPI columns. */
-  summariesByAgentId: Map<string, AgentSummaryResponse>;
+  /** The page's rows, each family's head followed by its sub-agents. */
+  rows: ListedAgent[];
+  /** The place of the first row among the ``total`` agents that match. */
+  offset: number;
+  total: number;
+  /** An answer is on its way; the rows are the last one's. */
+  loading: boolean;
+  /** Why the last request failed, or null. */
+  error: string | null;
+  sort: SortState;
+  onSort: (column: AgentSortColumn) => void;
+  /** Turn to the page that holds the agent at ``offset``. */
+  onTurnTo: (offset: number) => void;
   /** Row click — host page opens the agent drawer. */
   onOpenDrawer: (agent: AgentSummary) => void;
   /** Status-badge click on a row — host page mounts the
    *  per-agent swimlane modal. */
   onOpenSwimlaneModal: (agent: AgentSummary) => void;
 }
-
-const PAGE_SIZE = 50;
 
 interface ColumnSpec {
   column: AgentSortColumn;
@@ -74,59 +73,23 @@ const COLUMNS: ColumnSpec[] = [
   { column: "last_seen_at", label: "Last seen" },
 ];
 
+/** The Agents table: renders the page of the listing it is given. The API
+ *  sorts, groups the families and cuts the pages. */
 export function AgentTable({
-  agents,
-  summariesByAgentId,
+  rows,
+  offset,
+  total,
+  loading,
+  error,
+  sort,
+  onSort,
+  onTurnTo,
   onOpenDrawer,
   onOpenSwimlaneModal,
 }: AgentTableProps) {
-  const [sort, setSort] = useState<SortState>({
-    column: "state",
-    direction: "desc",
-  });
-  const [page, setPage] = useState(0);
-
-  // Augment the parent-resolution input with the fleet store's
-  // flavors view. ``AgentSummary.recent_sessions`` is capped at 5
-  // per agent on both server and client, so a busy parent that
-  // has spawned 5+ sessions since starting a sub-agent can roll
-  // the spawn-context session out of its own window — the linkage
-  // then fails to resolve on that source alone, and the child
-  // floats away from its parent under any sort. The flavors view
-  // carries the broader ``/v1/sessions`` window and recovers the
-  // linkage. The two sources are complementary; see
-  // ``resolveParents`` in agents-sort.ts for the full rationale.
-  const flavors = useFleetStore((s) => s.flavors);
-
-  // Family-grouped sort: parents (and lone agents) order as
-  // families by the active column; each family's children render
-  // directly under their root. Orphan children (parent not in
-  // the current ``agents`` slice) become single-row families at
-  // their own sort position.
-  const sorted = useMemo(
-    () => sortAgentsWithFamilies(agents, summariesByAgentId, sort, flavors),
-    [agents, summariesByAgentId, sort, flavors],
-  );
-  // Descendant set — drives the per-row ``data-topology="child"``
-  // stamp on ``AgentTableRow`` so the existing
-  // ``[data-topology="child"] > td:first-child`` rule in
-  // ``globals.css`` lands the 28-px first-cell indent.
-  const descendantSet = useMemo(
-    () => deriveFamilyDescendantSet(agents, flavors),
-    [agents, flavors],
-  );
-  // Family-respecting pagination: a family never splits across a
-  // page boundary. The page renders fewer than ``PAGE_SIZE`` rows
-  // when an in-progress family would straddle. The total counter
-  // below still counts agents (not families).
-  const pages = useMemo(
-    () => paginateFamilies(sorted, descendantSet, PAGE_SIZE),
-    [sorted, descendantSet],
-  );
-  const total = sorted.length;
-  const pageCount = Math.max(1, pages.length);
-  const safePage = Math.min(page, pageCount - 1);
-  const slice = pages[safePage] ?? [];
+  const end = offset + rows.length;
+  const hasPrev = offset > 0;
+  const hasNext = end < total;
 
   return (
     <div data-testid="agent-table-wrapper">
@@ -161,7 +124,7 @@ export function AgentTable({
                     }
                     tabIndex={0}
                     className="cursor-pointer select-none"
-                    onClick={() => setSort((s) => toggleSort(s, col.column))}
+                    onClick={() => onSort(col.column)}
                     onKeyDown={(e) => {
                       // Enter / Space sort the column — `<th>` is not
                       // in the tab order or keyboard-actionable by
@@ -169,7 +132,7 @@ export function AgentTable({
                       // give keyboard users parity with the click.
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        setSort((s) => toggleSort(s, col.column));
+                        onSort(col.column);
                       }
                     }}
                   >
@@ -233,7 +196,20 @@ export function AgentTable({
           </TableHeader>
         </TooltipProvider>
         <TableBody>
-          {slice.map((a) => (
+          {/* Above the rows, which the answer before the failed request
+              leaves in the table. */}
+          {error && !loading && (
+            <TableRow data-testid="agent-table-error">
+              <TableCell
+                colSpan={COLUMNS.length + 1}
+                align="center"
+                className="py-8 text-danger"
+              >
+                {error}
+              </TableCell>
+            </TableRow>
+          )}
+          {rows.map(({ agent: a, rootId }) => (
             <ErrorBoundary
               key={a.agent_id}
               resetKey={a.agent_id}
@@ -247,14 +223,14 @@ export function AgentTable({
             >
               <AgentTableRow
                 agent={a}
-                isFamilyDescendant={descendantSet.has(a.agent_id)}
+                isFamilyDescendant={rootId !== null}
                 onOpenDrawer={onOpenDrawer}
                 onOpenSwimlaneModal={onOpenSwimlaneModal}
               />
             </ErrorBoundary>
           ))}
-          {slice.length === 0 && (
-            <TableRow data-testid="agent-table-empty">
+          {rows.length === 0 && (loading || !error) && (
+            <TableRow data-testid={loading ? "agent-table-loading" : "agent-table-empty"}>
               {/* +1 spans the trailing actions column whose header
                   lives outside COLUMNS (the row renders an extra
                   cell for the Events shortcut). */}
@@ -263,37 +239,28 @@ export function AgentTable({
                 align="center"
                 className="py-8 text-text-muted text-[13px]"
               >
-                No agents match the active filters.
+                {loading ? "Loading agents…" : "No agents match the active filters."}
               </TableCell>
             </TableRow>
           )}
         </TableBody>
       </Table>
-      {pageCount > 1 && (
+      {(hasPrev || hasNext) && (
         <div
           data-testid="agent-table-pagination"
           className="flex items-center justify-between px-3 py-2 border-t border-border-subtle text-[11px] text-text-muted font-mono"
         >
-          {/* Family-respecting pagination produces variable-size
-              pages, so the displayed range is computed from the
-              actual page slice sizes, not a fixed PAGE_SIZE
-              multiplier. ``startIdx`` is the count of rows on
-              all preceding pages + 1 (1-indexed for display). */}
+          {/* A page holds whole families, so pages differ in length and
+              the range follows from the rows shown. */}
           <span data-testid="agent-table-pagination-counts">
-            {pages.slice(0, safePage).reduce((sum, p) => sum + p.length, 0) +
-              1}
-            -
-            {pages
-              .slice(0, safePage + 1)
-              .reduce((sum, p) => sum + p.length, 0)}{" "}
-            of {total}
+            {offset + 1}-{end} of {total}
           </span>
           <div className="flex gap-2">
             <button
               type="button"
               data-testid="agent-table-page-prev"
-              disabled={safePage === 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={!hasPrev}
+              onClick={() => onTurnTo(offset - 1)}
               className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-text-muted disabled:cursor-not-allowed cursor-pointer"
             >
               ← Prev
@@ -301,8 +268,8 @@ export function AgentTable({
             <button
               type="button"
               data-testid="agent-table-page-next"
-              disabled={safePage >= pageCount - 1}
-              onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
+              disabled={!hasNext}
+              onClick={() => onTurnTo(end)}
               className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-text-muted disabled:cursor-not-allowed cursor-pointer"
             >
               Next →

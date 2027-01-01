@@ -276,6 +276,54 @@ class _HelperStreamAccumulator:
         return getattr(getattr(self._helper, "_state", None), _RESPONSE_STATE_SNAPSHOT_ATTR, None)
 
 
+# Random characters OpenAI pads each streamed chunk with, so that a chunk's
+# size on the wire does not tell its text's length; no part of a response.
+_STREAM_PADDING_FIELD = "obfuscation"
+
+
+class _LegacyCompletionsStreamAccumulator:
+    """Assembles a raw legacy completions stream into the ``Completion`` a
+    plain call returns; the SDK has no accumulator for it. Each chunk is a
+    ``Completion`` whose choices carry the next piece of theirs: ``text``
+    and the lists in ``logprobs`` are joined by choice ``index``, and of
+    every other field the last value that is not null is kept (``usage``
+    and ``finish_reason`` come last)."""
+
+    def __init__(self) -> None:
+        self._fields: dict[str, Any] = {}
+        self._choices: dict[int, dict[str, Any]] = {}
+
+    def add(self, chunk: Any) -> None:
+        fields = chunk.model_dump(exclude_unset=True, warnings=False)
+        fields.pop(_STREAM_PADDING_FIELD, None)
+        for choice in fields.pop("choices", None) or []:
+            kept = self._choices.setdefault(choice.get("index") or 0, {"text": ""})
+            kept["text"] += choice.pop("text", None) or ""
+            logprobs = choice.pop("logprobs", None)
+            if logprobs:
+                joined = kept.setdefault("logprobs", {})
+                for name, values in logprobs.items():
+                    before = joined.get(name)
+                    joined[name] = values if before is None else before + (values or [])
+            _keep_last(kept, choice)
+        _keep_last(self._fields, fields)
+
+    def message(self) -> Any | None:
+        if not self._fields:
+            return None
+        from openai.types import Completion
+
+        choices = [self._choices[index] for index in sorted(self._choices)]
+        return Completion.construct(**self._fields, choices=choices)
+
+
+def _keep_last(kept: dict[str, Any], new: dict[str, Any]) -> None:
+    """Fold ``new`` into ``kept``: a null never replaces a value."""
+    for name, value in new.items():
+        if value is not None or name not in kept:
+            kept[name] = value
+
+
 def helper_stream_accumulator(helper: Any) -> StreamAccumulator:
     """The accumulator for a stream an OpenAI ``.stream()`` helper reads
     through the guard (see :class:`_HelperStreamAccumulator`)."""
@@ -508,6 +556,13 @@ class OpenAIProvider:
     @property
     def inference_scope(self) -> str | None:
         return None
+
+    def for_legacy_completions(self) -> OpenAILegacyCompletionsProvider:
+        """The adapter for a legacy completions call on the same client:
+        the same capture setting and endpoint."""
+        return OpenAILegacyCompletionsProvider(
+            capture_prompts=self._capture_prompts, platform=self._platform, local=self._local
+        )
 
     def estimate_tokens(self, request_kwargs: dict[str, Any]) -> tuple[int, str]:
         """Estimate input tokens; returns ``(count, source)``.
@@ -1069,3 +1124,78 @@ class OpenAIProvider:
                     _log, "read an item of a response; a tool call in it is not reported", exc
                 )
         return invocations
+
+
+def _prompt_as_messages(prompt: Any) -> tuple[list[dict[str, str]], int]:
+    """A legacy completions ``prompt`` for the estimator: its texts (the
+    prompt, or those in a list of prompts) as one user message, and the
+    number of token ids in it (a list of ids, or a list of such lists),
+    each of which is one token."""
+    parts = prompt if isinstance(prompt, (list, tuple)) else [prompt]
+    texts = [part for part in parts if isinstance(part, str)]
+    ids = sum(len(part) for part in parts if isinstance(part, (list, tuple)))
+    ids += sum(1 for part in parts if isinstance(part, int))
+    return ([{"role": "user", "content": "\n".join(texts)}] if texts else []), ids
+
+
+class OpenAILegacyCompletionsProvider(OpenAIProvider):
+    """Adapter for the legacy completions endpoint
+    (``client.completions.create``).
+
+    The request carries a ``prompt`` (a string, a list of strings, token
+    ids or a list of token-id lists) and no ``messages``; the response and
+    every streamed chunk is a ``Completion``, whose choices carry ``text``.
+    Its ``usage``, ``model``, ``finish_reason`` and headers are chat's, so
+    those are read by :class:`OpenAIProvider`.
+    """
+
+    def estimate_tokens(self, request_kwargs: dict[str, Any]) -> tuple[int, str]:
+        """Count the prompt's texts as one user message and its token ids
+        as the tokens they are."""
+        try:
+            messages, ids = _prompt_as_messages(_given(request_kwargs.get("prompt")))
+            if not messages:
+                return ids, "tiktoken" if ids else "none"
+            request = {"model": request_kwargs.get("model", ""), "messages": messages}
+            count, source = super().estimate_tokens(request)
+            return count + ids, source
+        except Exception:
+            return 0, "none"
+
+    def stream_accumulator(
+        self, stream: Any, request_kwargs: dict[str, Any]
+    ) -> StreamAccumulator | None:
+        """Only content capture reads the assembled text: the endpoint has
+        no tools."""
+        if not self._capture_prompts or not _is_raw_stream_object(stream):
+            return None
+        return _LegacyCompletionsStreamAccumulator()
+
+    def extract_content(
+        self,
+        request_kwargs: dict[str, Any],
+        response: Any,
+        event_type: Any = None,
+    ) -> PromptContent | None:
+        """The ``prompt`` verbatim in ``input`` (the request has no
+        ``messages``) and the response. ``None`` when capture is off."""
+        if not self._capture_prompts:
+            return None
+        try:
+            from datetime import datetime
+
+            return PromptContent(
+                system=None,
+                messages=[],
+                tools=None,
+                response=stored_response(response_message(response), _is_raw_stream_object),
+                provider="openai",
+                model=_given(request_kwargs.get("model")) or "",
+                session_id="",
+                event_id="",
+                captured_at=datetime.now(UTC).isoformat(),
+                input=_given(request_kwargs.get("prompt")),
+            )
+        except Exception as exc:
+            log_fault(_log, "read a call's content; it is reported without it", exc)
+            return None

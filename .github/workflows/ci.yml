@@ -216,7 +216,11 @@ jobs:
         run: pip list | grep -iE "^(openai|httpx) "
 
       - name: OpenAI tests
-        run: pytest tests/unit/test_openai_constructed_resources.py tests/unit/test_installed_files.py -q
+        run: >-
+          pytest tests/unit/test_openai_constructed_resources.py
+          tests/unit/test_openai_legacy_completions.py
+          tests/unit/test_openai_first_read_in_teardown.py
+          tests/unit/test_installed_files.py -q
 
   sensor-sdk-floors:
     name: Sensor (Python 3.11, SDK floors)

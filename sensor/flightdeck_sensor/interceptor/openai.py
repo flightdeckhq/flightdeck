@@ -1,25 +1,29 @@
 """OpenAI client proxy: intercepts chat.completions.create() / parse() /
 stream() (on ``client.chat`` and on ``client.beta.chat``),
-responses.create() / parse() / stream(), embeddings.create(), and the
-``with_raw_response`` and ``with_streaming_response`` views of those
-resources.
+responses.create() / parse() / stream(), embeddings.create(), the legacy
+completions.create(), and the ``with_raw_response`` and
+``with_streaming_response`` views of those resources.
 
 Two intercept paths exist for OpenAI clients (mirroring the Anthropic
 interceptor):
 
 1. **Class-level patching (recommended)** -- :func:`patch_openai_classes`
    mutates ``openai.OpenAI`` and ``openai.AsyncOpenAI`` in place,
-   replacing three ``cached_property`` descriptors on each class:
+   replacing four ``cached_property`` descriptors on each class:
 
    * ``chat`` → :class:`_OpenAIChatDescriptor` → :class:`SensorChat`
    * ``responses`` → :class:`_OpenAIResponsesDescriptor` →
      :class:`SensorResponses`
    * ``embeddings`` → :class:`_OpenAIEmbeddingsDescriptor` →
      :class:`SensorEmbeddings`
+   * ``completions`` (the legacy endpoint) →
+     :class:`_OpenAILegacyCompletionsDescriptor` →
+     :class:`SensorLegacyCompletions`
 
    Each resource uses its own idempotency sentinel
    (``_flightdeck_patched`` for chat, ``_flightdeck_patched_responses``
-   for responses, ``_flightdeck_patched_embeddings`` for embeddings)
+   for responses, ``_flightdeck_patched_embeddings`` for embeddings,
+   ``_flightdeck_patched_completions`` for legacy completions)
    so multiple resources on the same class can coexist. The chat
    sentinel keeps the historical attribute name for backward
    compatibility with :func:`flightdeck_sensor.wrap` which checks it
@@ -30,7 +34,7 @@ interceptor):
    is no ``cached_property`` to replace; each resource the client class
    declares gets a :class:`_OpenAIConstructedResourceDescriptor`, a data
    descriptor that keeps the SDK's resource in the instance ``__dict__``
-   and hands out the same sensor proxy over it while a session is active.
+   and hands out the same sensor proxy over it.
    Below openai 1.26 (:data:`_MIN_SDK_VERSION`) nothing is patched.
 2. **Per-instance wrapping** via :class:`SensorOpenAI` and the public
    ``flightdeck_sensor.wrap()`` API.
@@ -40,12 +44,14 @@ Interception hierarchy for class-level patching::
     openai.OpenAI._flightdeck_patched              ← chat sentinel
     openai.OpenAI._flightdeck_patched_responses    ← responses sentinel
     openai.OpenAI._flightdeck_patched_embeddings   ← embeddings sentinel
+    openai.OpenAI._flightdeck_patched_completions  ← legacy completions sentinel
     openai.OpenAI.chat                             ← _OpenAIChatDescriptor
     openai.OpenAI.responses                        ← _OpenAIResponsesDescriptor
     openai.OpenAI.embeddings                       ← _OpenAIEmbeddingsDescriptor
+    openai.OpenAI.completions                      ← _OpenAILegacyCompletionsDescriptor
       └── on first __get__ of each:
             real = orig_descriptor.func(instance)  # raw resource
-            wrapped = Sensor{Chat,Responses,Embeddings}(real, ...)
+            wrapped = Sensor{Chat,Responses,Embeddings,LegacyCompletions}(real, ...)
             instance.__dict__[name] = wrapped
             return wrapped
 
@@ -70,6 +76,8 @@ Interception hierarchy for per-instance wrapping::
       ├── @property responses →  SensorResponses (same shape: create(),
       │                          parse(), stream(), with_raw_response,
       │                          with_streaming_response)
+      ├── @property completions → SensorLegacyCompletions (create(),
+      │                           with_raw_response, with_streaming_response)
       ├── with_options()     →  new SensorOpenAI
       ├── with_raw_response  →  the SDK's client view over this proxy
       ├── with_streaming_response → the SDK's client view over this proxy
@@ -90,8 +98,7 @@ usage is asked for there when the body the SDK sends does not ask
 (``extra_body`` merged over the arguments; an explicit
 ``include_usage: false`` is sent as ``true``), what the ask causes is
 taken out of the SDK stream before litellm reads it, and the counts are
-handed to the litellm call. Every other SDK call, a direct legacy
-``completions.create`` included, is the SDK's own as before.
+handed to the litellm call. The hook leaves every other SDK call as it is.
 
 The SDK's raw and streaming views (``with_raw_response`` /
 ``with_streaming_response``, on a resource or on the client) mark their
@@ -722,33 +729,19 @@ def _helper_stream(proxy: Any, real: Any, kwargs: dict[str, Any]) -> Any:
 
 
 def _stream_options_for(kwargs: dict[str, Any]) -> tuple[dict[str, Any], Any]:
-    """A chat request with ``stream=True`` gets ``stream_options
-    .include_usage`` (see :func:`_inject_stream_options`) and the guard
-    hides the usage chunk from a caller who did not ask for it. Returns
-    the kwargs to send and the guard's ``hide_chunk``."""
+    """A chat or legacy completions request with ``stream=True`` gets
+    ``stream_options.include_usage`` (see :func:`_inject_stream_options`)
+    and the guard hides the usage chunk from a caller who did not ask for
+    it. Returns the kwargs to send and the guard's ``hide_chunk``."""
     if not kwargs.get("stream"):
         return kwargs, None
     call_kwargs, caller_asked_for_usage = _inject_stream_options(kwargs)
     return call_kwargs, (None if caller_asked_for_usage else _hide_asked_usage)
 
 
-class SensorCompletions(base.SessionProxy):
-    """Proxy for ``chat.completions`` -- intercepts ``create()``."""
-
-    @base.SDKMethod
-    def create(self, **kwargs: Any) -> Any:
-        """Intercept chat.completions.create().
-
-        When ``stream=True``, injects ``stream_options`` so OpenAI includes
-        token usage in the final streaming chunk.
-
-        Async streaming is supported via
-        :func:`base.call_stream_async`. Sync and async streaming go through
-        guarded wrappers that measure TTFT, chunk count, and abort
-        reasons. A following async proxy resolves its session when the
-        call is awaited (see :meth:`base.SessionProxy._call`).
-        """
-        return self._call(self._create, kwargs, self._real.create)
+class _CompletionsProxy(base.SessionProxy):
+    """The ``create()`` path chat completions and legacy completions
+    share: both stream their usage only when asked for it."""
 
     def _create(self, kwargs: dict[str, Any], target: tuple[Session, OpenAIProvider] | None) -> Any:
         if target is None:
@@ -804,6 +797,25 @@ class SensorCompletions(base.SessionProxy):
         if self._is_async:
             return base.call_async(real_fn, kwargs, session, provider)
         return base.call(real_fn, kwargs, session, provider)
+
+
+class SensorCompletions(_CompletionsProxy):
+    """Proxy for ``chat.completions`` -- intercepts ``create()``."""
+
+    @base.SDKMethod
+    def create(self, **kwargs: Any) -> Any:
+        """Intercept chat.completions.create().
+
+        When ``stream=True``, injects ``stream_options`` so OpenAI includes
+        token usage in the final streaming chunk.
+
+        Async streaming is supported via
+        :func:`base.call_stream_async`. Sync and async streaming go through
+        guarded wrappers that measure TTFT, chunk count, and abort
+        reasons. A following async proxy resolves its session when the
+        call is awaited (see :meth:`base.SessionProxy._call`).
+        """
+        return self._call(self._create, kwargs, self._real.create)
 
     @base.SDKMethod
     def parse(self, **kwargs: Any) -> Any:
@@ -1214,6 +1226,51 @@ class SensorEmbeddings(base.SessionProxy):
         return getattr(self._real, name)
 
 
+class SensorLegacyCompletions(_CompletionsProxy):
+    """Proxy for ``client.completions``, OpenAI's legacy completions
+    endpoint -- intercepts ``create()``, its only method.
+
+    The request carries a ``prompt`` in place of chat's ``messages``, which
+    the provider's own adapter for it reads
+    (:class:`OpenAILegacyCompletionsProvider`); everything else is as on
+    chat: ``pre_call`` and ``post_call``, the policy check before the
+    request, and the usage asked for on a stream.
+    """
+
+    def _target(self) -> tuple[Session, OpenAIProvider] | None:
+        target = super()._target()
+        if target is None:
+            return None
+        session, provider = target
+        return session, provider.for_legacy_completions()
+
+    @base.SDKMethod
+    def create(self, **kwargs: Any) -> Any:
+        """Intercept completions.create() -- sync or async dispatch,
+        streamed or not."""
+        # The request an outer interceptor (litellm) makes itself is
+        # already metered by it: hand it to the SDK untouched (see
+        # base.outer_call_owns).
+        if base.outer_call_owns("openai"):
+            return self._real.create(**kwargs)
+        return self._call(self._create, kwargs, self._real.create)
+
+    @property
+    def with_streaming_response(self) -> Any:
+        """The SDK's streaming view built over this proxy (see
+        :attr:`SensorCompletions.with_streaming_response`)."""
+        return type(self._real.with_streaming_response)(self)
+
+    @property
+    def with_raw_response(self) -> Any:
+        """The SDK's raw view built over this proxy (see
+        :attr:`SensorEmbeddings.with_raw_response`)."""
+        return type(self._real.with_raw_response)(self)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
 class SensorBeta(base.SessionProxy):
     """Proxy for ``client.beta`` on a ``wrap()``-built client --
     intercepts ``.chat`` (``beta.chat.completions.parse()`` /
@@ -1242,8 +1299,8 @@ _Proxy = TypeVar("_Proxy", bound=base.SessionProxy)
 class SensorOpenAI(base.SessionProxy):
     """Proxy for ``openai.OpenAI`` or ``openai.AsyncOpenAI``.
 
-    ``.chat``, ``.responses`` and ``.embeddings`` are ``@property``
-    hooks -- this is how per-instance interception works.
+    ``.chat``, ``.responses``, ``.embeddings`` and ``.completions`` are
+    ``@property`` hooks -- this is how per-instance interception works.
     ``__getattr__`` delegates everything else to the wrapped client.
 
     With ``follow`` (what ``wrap()`` builds) each call reports to the
@@ -1292,6 +1349,16 @@ class SensorOpenAI(base.SessionProxy):
     def embeddings(self) -> SensorEmbeddings:
         """Return a :class:`SensorEmbeddings` proxy that intercepts create()."""
         return self._resource("embeddings", SensorEmbeddings)
+
+    @property
+    def completions(self) -> SensorLegacyCompletions:
+        """Return a :class:`SensorLegacyCompletions` proxy that intercepts
+        create(); the class patch's own when it already wrapped the
+        resource, so the call is metered once."""
+        real = self._client.completions
+        if isinstance(real, SensorLegacyCompletions):
+            return real
+        return self._resource("completions", SensorLegacyCompletions)
 
     @property
     def beta(self) -> SensorBeta:
@@ -1752,23 +1819,48 @@ def _follow_for(client: Any, patched_on: tuple[type, str] | None) -> base.Follow
     return base.FollowSession(client, _provider_for, patched_on)
 
 
-class _OpenAIChatDescriptor:
-    """Replacement for the ``chat`` cached_property on OpenAI clients.
+def _following_proxy(
+    proxy_cls: type[_Proxy],
+    raw: Any,
+    client: Any,
+    *,
+    is_async: bool,
+    patched_on: tuple[type, str] | None,
+) -> _Proxy:
+    """The sensor proxy the class patch hands out over ``raw``, a resource
+    of ``client``. With no session active (inside ``teardown()``, once the
+    session has ended and before the patch comes off) it is the same
+    proxy, built with none: the client or a framework may keep it, and
+    what is made from it, into the next session, which then polices and
+    reports its requests like any other."""
+    session = _current_session()
+    return proxy_cls(
+        raw,
+        session,
+        None if session is None else _provider_for(client, session),
+        is_async=is_async,
+        follow=_follow_for(client, patched_on),
+    )
+
+
+class _OpenAIResourceDescriptor:
+    """Replacement for a resource's ``cached_property`` on OpenAI clients;
+    each subclass names the proxy it hands out.
 
     The Anthropic interceptor patches the resource classes instead (see
     ``interceptor/anthropic.py``). On first access on a given instance,
-    obtains the raw ``Chat`` (or ``AsyncChat``) resource by invoking
-    the original ``cached_property``'s underlying function, wraps it
-    in a :class:`SensorChat` proxy, and stores the wrapped version in
-    ``instance.__dict__[name]`` so subsequent accesses bypass the
-    descriptor. The proxy reports each call to the session active at
-    that call and passes it through when there is none or the class is
-    unpatched (see :func:`_follow_for`), so the client keeps working
-    across ``teardown()`` and a new ``init()``.
-
-    If no flightdeck session is currently active the descriptor returns
-    the raw resource without wrapping AND without populating the cache.
+    obtains the raw resource by invoking the original
+    ``cached_property``'s underlying function, wraps it in the sensor's
+    proxy, and stores the wrapped version in ``instance.__dict__[name]``
+    so subsequent accesses bypass the descriptor. The proxy reports each
+    call to the session active at that call and passes it through when
+    there is none or the class is unpatched (see :func:`_follow_for`), so
+    the client keeps working across ``teardown()`` and a new ``init()``,
+    whether or not a session was active at the first access (see
+    :func:`_following_proxy`).
     """
+
+    _proxy_cls: type[base.SessionProxy]
 
     def __init__(
         self,
@@ -1793,25 +1885,24 @@ class _OpenAIChatDescriptor:
         if instance is None:
             return self
 
-        raw = self._original.func(instance)
-
-        session = _current_session()
-        if session is None:
-            return raw
-
-        client = self._client_of(instance)
-        wrapped = SensorChat(
-            raw,
-            session,
-            _provider_for(client, session),
+        wrapped = _following_proxy(
+            self._proxy_cls,
+            self._original.func(instance),
+            self._client_of(instance),
             is_async=self._is_async,
-            follow=_follow_for(client, self._patched_on),
+            patched_on=self._patched_on,
         )
 
         if self._attr_name is not None:
             instance.__dict__[self._attr_name] = wrapped
 
         return wrapped
+
+
+class _OpenAIChatDescriptor(_OpenAIResourceDescriptor):
+    """``chat``: a :class:`SensorChat` over ``Chat`` / ``AsyncChat``."""
+
+    _proxy_cls = SensorChat
 
 
 class _OpenAIBetaChatDescriptor(_OpenAIChatDescriptor):
@@ -1825,94 +1916,26 @@ class _OpenAIBetaChatDescriptor(_OpenAIChatDescriptor):
         return getattr(instance, "_client", instance)
 
 
-class _OpenAIResponsesDescriptor:
-    """Replacement for the ``responses`` cached_property on OpenAI clients.
+class _OpenAIResponsesDescriptor(_OpenAIResourceDescriptor):
+    """``responses``: a :class:`SensorResponses` over ``Responses`` /
+    ``AsyncResponses``."""
 
-    Structurally identical to :class:`_OpenAIChatDescriptor`; wraps the
-    raw ``Responses`` / ``AsyncResponses`` resource in a
-    :class:`SensorResponses` proxy that follows the active session.
-    """
-
-    def __init__(
-        self,
-        original: Any,
-        is_async: bool,
-    ) -> None:
-        self._original = original
-        self._is_async = is_async
-        self._attr_name: str | None = None
-        self._patched_on: tuple[type, str] | None = None
-
-    def __set_name__(self, owner: type, name: str) -> None:
-        self._attr_name = name
-
-    def __get__(self, instance: Any, owner: type | None = None) -> Any:
-        if instance is None:
-            return self
-
-        raw = self._original.func(instance)
-
-        session = _current_session()
-        if session is None:
-            return raw
-
-        wrapped = SensorResponses(
-            raw,
-            session,
-            _provider_for(instance, session),
-            is_async=self._is_async,
-            follow=_follow_for(instance, self._patched_on),
-        )
-
-        if self._attr_name is not None:
-            instance.__dict__[self._attr_name] = wrapped
-
-        return wrapped
+    _proxy_cls = SensorResponses
 
 
-class _OpenAIEmbeddingsDescriptor:
-    """Replacement for the ``embeddings`` cached_property on OpenAI clients.
+class _OpenAIEmbeddingsDescriptor(_OpenAIResourceDescriptor):
+    """``embeddings``: a :class:`SensorEmbeddings` over ``Embeddings`` /
+    ``AsyncEmbeddings``."""
 
-    Structurally identical to :class:`_OpenAIChatDescriptor`; wraps the
-    raw ``Embeddings`` / ``AsyncEmbeddings`` resource in a
-    :class:`SensorEmbeddings` proxy.
-    """
+    _proxy_cls = SensorEmbeddings
 
-    def __init__(
-        self,
-        original: Any,
-        is_async: bool,
-    ) -> None:
-        self._original = original
-        self._is_async = is_async
-        self._attr_name: str | None = None
-        self._patched_on: tuple[type, str] | None = None
 
-    def __set_name__(self, owner: type, name: str) -> None:
-        self._attr_name = name
+class _OpenAILegacyCompletionsDescriptor(_OpenAIResourceDescriptor):
+    """``completions``, the legacy endpoint: a
+    :class:`SensorLegacyCompletions` over ``Completions`` /
+    ``AsyncCompletions``."""
 
-    def __get__(self, instance: Any, owner: type | None = None) -> Any:
-        if instance is None:
-            return self
-
-        raw = self._original.func(instance)
-
-        session = _current_session()
-        if session is None:
-            return raw
-
-        wrapped = SensorEmbeddings(
-            raw,
-            session,
-            _provider_for(instance, session),
-            is_async=self._is_async,
-            follow=_follow_for(instance, self._patched_on),
-        )
-
-        if self._attr_name is not None:
-            instance.__dict__[self._attr_name] = wrapped
-
-        return wrapped
+    _proxy_cls = SensorLegacyCompletions
 
 
 # The instance attribute holding the proxies an
@@ -1925,18 +1948,17 @@ class _OpenAIConstructedResourceDescriptor:
     """The sensor's hook for a resource the client builds in its
     constructor (``self.chat = resources.Chat(self)``), the layout of
     openai before 1.78; from 1.78 the resources are ``cached_property``
-    descriptors, which :class:`_OpenAIChatDescriptor` and its siblings
+    descriptors, which the :class:`_OpenAIResourceDescriptor` classes
     replace.
 
     An instance attribute shadows a plain descriptor, so this is a data
     descriptor (it defines ``__set__``), which Python consults before the
     instance ``__dict__``. ``__set__`` stores the SDK's resource in the
     instance ``__dict__`` as the constructor intended; ``__get__`` reads it
-    from there and, while a session is active, hands out the sensor proxy
-    (``wrapper_cls``) over it. The proxy is kept per instance and reused
-    while the resource and the session are the ones it was built for, so
-    ``client.chat is client.chat`` holds; with no session active the
-    resource itself is returned and nothing is kept. A proxy handed out
+    from there and hands out the sensor proxy (``wrapper_cls``) over it
+    (see :func:`_following_proxy`). The proxy is kept per instance and
+    reused while the resource and the session are the ones it was built
+    for, so ``client.chat is client.chat`` holds. A proxy handed out
     earlier and kept elsewhere (the client-level raw view the constructor
     builds) reports each call to the session active at that call. Because the resource
     always lives in the instance ``__dict__``, a client built before
@@ -1980,20 +2002,16 @@ class _OpenAIConstructedResourceDescriptor:
         except KeyError:
             raise AttributeError(self._attr_name) from None
 
-        session = _current_session()
-        if session is None:
-            return raw
-
         proxies = instance.__dict__.setdefault(_CONSTRUCTED_PROXIES_ATTR, {})
         kept = proxies.get(self._attr_name)
-        if kept is not None and kept._real is raw and kept._session is session:
+        if kept is not None and kept._real is raw and kept._session is _current_session():
             return kept
-        wrapped = self._wrapper_cls(
+        wrapped: Any = _following_proxy(
+            self._wrapper_cls,
             raw,
-            session,
-            _provider_for(instance, session),
+            instance,
             is_async=self._is_async,
-            follow=_follow_for(instance, self._patched_on),
+            patched_on=self._patched_on,
         )
         proxies[self._attr_name] = wrapped
         return wrapped
@@ -2025,7 +2043,7 @@ def _built_in_constructor(cls: Any, attr_name: str) -> bool:
 # entry keeps the historical name ``_flightdeck_patched`` because
 # ``flightdeck_sensor.wrap()`` (and existing unit tests) check for it
 # to decide whether a client is already covered by the class-level
-# patch. The two new entries use per-resource sentinels so multiple
+# patch. The other entries use per-resource sentinels so multiple
 # resources can coexist on the same class.
 #
 # The last element is the sensor proxy for the resource, which
@@ -2040,6 +2058,12 @@ _OPENAI_PATCH_RESOURCES: tuple[tuple[str, str, type, type], ...] = (
         "_flightdeck_patched_embeddings",
         _OpenAIEmbeddingsDescriptor,
         SensorEmbeddings,
+    ),
+    (
+        "completions",
+        "_flightdeck_patched_completions",
+        _OpenAILegacyCompletionsDescriptor,
+        SensorLegacyCompletions,
     ),
 )
 
@@ -2070,8 +2094,8 @@ def patch_openai_classes(quiet: bool = False) -> None:
        :func:`unpatch_openai_classes` can restore it.
     4. Replace ``cls.<resource>`` with a fresh descriptor instance.
 
-    The three resources patched are ``chat``, ``responses`` and
-    ``embeddings``. See :data:`_OPENAI_PATCH_RESOURCES`. On openai
+    The resources patched are ``chat``, ``responses``, ``embeddings`` and
+    the legacy ``completions``. See :data:`_OPENAI_PATCH_RESOURCES`. On openai
     before 1.78, whose clients build each resource in the constructor, step 2
     finds no descriptor and a
     :class:`_OpenAIConstructedResourceDescriptor` is installed instead,
@@ -2133,8 +2157,8 @@ def _patch_one_resource(
     """Patch one resource attribute on one OpenAI / AsyncOpenAI class.
 
     Parameterized form of the previous ``_patch_one_class`` so that
-    ``chat``, ``responses`` and ``embeddings`` all share the same
-    helper instead of three copy-pasted variants. Each resource has
+    ``chat``, ``responses``, ``embeddings`` and ``completions`` all share
+    the same helper instead of copy-pasted variants. Each resource has
     its own idempotency sentinel attribute so multiple patched
     resources coexist on the same class.
 

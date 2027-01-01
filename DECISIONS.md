@@ -2526,3 +2526,20 @@ remembers having written it; a block limit's stop is, by the next call.
 **Rejected alternative:** one day, the reaper's default for a silent run (a Stop of Friday
 would be gone on Monday, and nobody told); ending a directive with its session (the same
 loss); an `expires_at` column or a sweep (a migration and writes for one comparison).
+
+## D360 -- The Agents page has a listing endpoint of its own
+
+**Date:** 2027-01-01
+**Decision:** `GET /v1/agents/families` lists every agent of the fleet in whole families,
+with the page's filters, search, sorts and facets. `GET /v1/agents` and `GET /v1/fleet`
+stay as they are. The store reads one light row per agent and the newest runs of each,
+and matches, groups, sorts and cuts the page in Go.
+**Why:** the page worked on the 200 agents seen most recently, so others could not be
+found. Which agent heads a family depends on which of its ancestors match, a page must not
+split a family, and the facets count every agent: each needs the whole roster for any page.
+With 5,000 agents and 100,000 runs an answer took 0.2 to 0.3 s on both databases, and up to
+2.7 s sorted by a 7-day figure (cost, over 500,000 calls in the week).
+**Rejected alternative:** more parameters on `/v1/agents` (it pages agent by agent, and its
+`os` matches any run of an agent, the page's the run its row shows); deciding in SQL (a
+recursive walk per request, and the storage module's `ILike` folds ASCII letters only); all
+agents in the browser (megabytes per visit); re-sorting live (rows moved under the pointer).

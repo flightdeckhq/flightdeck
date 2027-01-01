@@ -65,6 +65,7 @@ from flightdeck_sensor.interceptor.tool_credentials import (
     can_be_quoted,
     credentials_given,
     credentials_to_keep,
+    earlier_ones_taken_out_of,
     without_tool_credentials,
 )
 from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once, token_count
@@ -1281,7 +1282,30 @@ def _sending(session: Session, call_kwargs: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         log_fault(_log, "copy a call's arguments; it is reported without its content", exc)
         sending.without_content = True
+        return sending
+    # Now, not when the call is over: a stream says what it was given in its first
+    # event, and other calls can carry that before it ends.
+    before = () if sending.given is None else (sending.given,)
+    _note_credentials(sending, call_kwargs, *before)
     return sending
+
+
+def _note_credentials(
+    kept: _ReadArguments, *states: dict[str, Any] | Credentials, remembered: bool = True
+) -> None:
+    """Keep with a call's arguments the credentials that ``states`` of them give
+    hosted tools now. A fault costs the call its content, which can quote what
+    was not found."""
+    try:
+        kept.given = credentials_to_keep(*states, remembered=remembered)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "note the credentials a call gives hosted tools, which a later call's content can "
+            "hold; the call is reported without its content",
+            exc,
+        )
+        kept.without_content = True
 
 
 def _states_of(call_kwargs: dict[str, Any]) -> tuple[dict[str, Any] | Credentials, ...]:
@@ -1445,17 +1469,20 @@ class _ReadArguments(dict):  # type: ignore[type-arg]
 
 
 def kept_of(
-    call_kwargs: dict[str, Any], kept: dict[str, Any], *, capturing: bool = True
+    call_kwargs: dict[str, Any], kept: dict[str, Any], *, session: Session | None = None
 ) -> dict[str, Any]:
     """``kept``, what a later report of a call keeps of its arguments
     ``call_kwargs``, with what the sensor could not do with those: a report
     made from a plain dict would take them for arguments it had read. Also,
-    unless no content is captured, with the credentials they give now: an
-    error can quote them then, and the caller can have changed its arguments,
-    and an SDK used up an iterator among them."""
+    unless ``session`` captures no content, with the credentials they give now:
+    an error can quote them then, and the caller can have changed its
+    arguments, and an SDK used up an iterator among them. With no session yet
+    they stay with the call alone: the one that is found when it is sent can be
+    one that captures nothing."""
     part = _ReadArguments(kept, marked_as=call_kwargs)
+    capturing = session is None or session.config.capture_prompts
     if capturing and not part.without_content:
-        part.given = credentials_to_keep(*_states_of(call_kwargs))
+        _note_credentials(part, *_states_of(call_kwargs), remembered=session is not None)
     return part
 
 
@@ -4774,7 +4801,7 @@ def _storable_text(exc: BaseException, call_kwargs: dict[str, Any]) -> str:
     else:
         try:
             credentials = credentials_given(*_states_of(call_kwargs))
-            text = credentials.taken_out_of(text)
+            text = earlier_ones_taken_out_of(credentials.taken_out_of(text))
         except Exception as fault:
             log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)
             text = ""

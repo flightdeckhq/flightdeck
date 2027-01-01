@@ -26,6 +26,11 @@ import threading
 from typing import Any
 
 from flightdeck_sensor.core.containers import dict_copy
+from flightdeck_sensor.core.faults import log_fault
+from flightdeck_sensor.interceptor.tool_credentials import (
+    with_nothing_captured,
+    without_earlier_credentials,
+)
 from flightdeck_sensor.providers._access import UnreadableResponse
 
 _log = logging.getLogger("flightdeck_sensor.transport.body_limit")
@@ -207,6 +212,21 @@ def _encode(payload: dict[str, Any]) -> tuple[bytes | None, str]:
         return None, f"a value json refuses with a {type(exc).__name__}"
 
 
+def _without_earlier_credentials(payload: dict[str, Any], body: bytes) -> dict[str, Any]:
+    """``payload``, whose JSON is ``body``, without the credentials an earlier
+    call gave a hosted tool, before a cut can leave a part of one. Should the
+    search fail, it can still hold one: it is sent with nothing captured."""
+    try:
+        return without_earlier_credentials(payload, body)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "take the credentials of earlier calls out of an event; it is sent without its content",
+            exc,
+        )
+        return _without_content(with_nothing_captured(payload))
+
+
 def serialize_event(payload: dict[str, Any]) -> bytes:
     """The JSON body for one event, kept within :data:`MAX_EVENT_BODY_BYTES`.
 
@@ -252,6 +272,10 @@ def serialize_event(payload: dict[str, Any]) -> bytes:
                 event_type,
                 unencodable,
             )
+    cleaned = _without_earlier_credentials(payload, body)
+    if cleaned is not payload:
+        payload = cleaned
+        body = json.dumps(payload, allow_nan=False).encode()
     size = encoded_size(body)
     content = payload.get("content")
     if size <= MAX_EVENT_BODY_BYTES or content is None:

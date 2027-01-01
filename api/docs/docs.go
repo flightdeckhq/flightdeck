@@ -2329,7 +2329,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "q is missing, longer than 200 characters, or holds a null character (U+0000)",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }

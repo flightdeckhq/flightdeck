@@ -11546,7 +11546,9 @@ returns them inside `totals`, scoped to the agent.
 `GET /v1/search?q=term` returns up to 5 hits per entity, grouped by
 agent / session / event. Implemented as three parallel ranked
 queries via `errgroup` so the slowest field doesn't gate the
-others. Powers the Cmd/Ctrl+K command palette.
+others. Powers the Cmd/Ctrl+K command palette. An empty `q`, one over 200
+bytes and one that holds a U+0000, which no stored text contains, are
+answered 400.
 
 Matched columns per entity:
 

@@ -81,6 +81,22 @@ func TestSearchHandler_OverlongQ_Returns400(t *testing.T) {
 	}
 }
 
+// Postgres refuses a text with a U+0000 and SQLite reads it only up to
+// there, so the query is refused before either is asked.
+func TestSearchHandler_NullCharacterInQ_Returns400(t *testing.T) {
+	for _, q := range []string{"%00", "agent%00", "a%00b"} {
+		stub := &searchStubQuerier{resp: &store.SearchResults{}}
+		rec := httptest.NewRecorder()
+		SearchHandler(stub).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/search?q="+q, nil))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "null character") {
+			t.Errorf("q=%s: %d %s, want a 400 that names the character", q, rec.Code, rec.Body)
+		}
+		if stub.called {
+			t.Errorf("q=%s: store.Search should not be called", q)
+		}
+	}
+}
+
 func TestSearchHandler_StoreError_Returns500(t *testing.T) {
 	stub := &searchStubQuerier{err: errors.New("simulated store failure")}
 	h := SearchHandler(stub)

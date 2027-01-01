@@ -782,19 +782,21 @@ class _UsageAsk:
     def hide_chunk(self, chunk: Any) -> bool:
         return not self._taken_back and _hide_asked_usage(chunk)
 
-    def _as_written(self, refusal: Exception, sent: dict[str, Any]) -> dict[str, Any] | None:
+    def _as_written(self, refusal: Any, sent: dict[str, Any]) -> dict[str, Any] | None:
         """The arguments to send the refused request with again, without the
-        ask, or None when the refusal stands. OpenAI's own API takes the
-        field, so there it counts only when the error names it; another
-        server may refuse the field without naming it."""
+        ask, or None when ``refusal``, what the call raised, stands.
+        OpenAI's own API takes the field, so there it counts only when the
+        server's answer names it; another server may refuse the field
+        without naming it."""
         if getattr(refusal, "status_code", None) not in _REFUSED_ARGUMENT_STATUSES:
             return None
-        if self._platform == PLATFORM_OPENAI and _STREAM_OPTIONS not in str(refusal):
-            return None
         try:
+            named = _STREAM_OPTIONS.encode() in refusal.response.content
+            if self._platform == PLATFORM_OPENAI and not named:
+                return None
             # From the body that went out: an iterator among the arguments
             # is used up by now.
-            body = json.loads(refusal.request.content)  # type: ignore[attr-defined]
+            body = json.loads(refusal.request.content)
             again = {name: body.get(name, value) for name, value in sent.items()}
         except Exception as exc:
             log_fault(_log, "read a refused request to send it again; the refusal stands", exc)

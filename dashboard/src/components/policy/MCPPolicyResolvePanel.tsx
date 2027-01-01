@@ -150,6 +150,17 @@ export function MCPPolicyResolvePanel({
             />
           </div>
 
+          <p
+            className="mt-3 text-[11px]"
+            style={{ color: "var(--text-muted)" }}
+            data-testid={`mcp-policy-resolve-panel-note-${scopeKey}`}
+          >
+            Compares the address only: the sensor also applies a deny entry for
+            the name a server reports (
+            <span className="font-mono">named://unidentified/&lt;name&gt;</span>),
+            so it can refuse a server shown as Allow here.
+          </p>
+
           <div className="mt-3 flex items-center justify-between gap-3">
             <span
               className="text-[11px]"

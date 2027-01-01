@@ -17271,7 +17271,9 @@ deep-links and browser back/forward survive.
   (server URL, server name) + Resolve button. Renders the
   API's `MCPPolicyResolveResult` plus decision_path, scope,
   fingerprint. Educational — operators verify their policy's
-  effective behavior before they save.
+  effective behavior before they save. A sentence under the inputs says
+  what the preview leaves out: a deny entry for the name a server
+  reports, which the sensor applies too (see Identity model).
 - **Audit trail.** Calls `GET /:flavor/audit-log`. Paginated
   table with filters by event_type, actor, date range. Each
   row expands to reveal the full payload JSON.

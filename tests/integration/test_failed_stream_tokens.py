@@ -8,7 +8,8 @@ processed by the worker, those tokens reach the session's
 columns, the analytics ``tokens`` and ``estimated_cost`` metrics, the
 sub-agent token sums and the per-agent summary, once, next to the
 session's completed call and its embeddings call, which every one of
-those totals counts too.
+those totals counts too. With the cache split and the platform the event
+also carries, those tokens cost what the same tokens of a call cost.
 
 Wire-seeded, mock-free. Parallel-safe: fresh session ids, unique flavors
 and a unique user (so a unique agent) per test.
@@ -20,8 +21,11 @@ import json
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import pytest
 
 from .conftest import (
     API_URL,
@@ -40,6 +44,14 @@ CALL_IN, CALL_OUT = 1000, 100
 PARTIAL_IN, PARTIAL_OUT = 1500, 240
 CALL_TOKENS = CALL_IN + CALL_OUT
 PARTIAL_TOKENS = PARTIAL_IN + PARTIAL_OUT
+# What of PARTIAL_IN was read from and written to the prompt cache, and the
+# one-hour share of the writes, as a call and as a failed stream say it.
+CALL_SPLIT = {
+    "tokens_cache_read": 800,
+    "tokens_cache_creation": 600,
+    "tokens_cache_creation_1h": 400,
+}
+PARTIAL_SPLIT = {f"partial_{key}": count for key, count in CALL_SPLIT.items()}
 EMBEDDING_TOKENS = 300
 FAILED_STREAM_ERROR: dict[str, Any] = {
     "error_type": "stream_error",
@@ -111,7 +123,14 @@ def _call(
     )
 
 
-def _failed_stream(sid: str, flavor: str, user: str, **extra: Any) -> None:
+def _failed_stream(
+    sid: str,
+    flavor: str,
+    user: str,
+    *,
+    split: dict[str, int] | None = None,
+    **extra: Any,
+) -> None:
     post_event(
         make_event(
             sid,
@@ -122,7 +141,7 @@ def _failed_stream(sid: str, flavor: str, user: str, **extra: Any) -> None:
             latency_ms=700,
             retry_attempt=1,
             terminal=False,
-            error=FAILED_STREAM_ERROR,
+            error={**FAILED_STREAM_ERROR, **(split or {})},
             **extra,
         )
     )
@@ -217,6 +236,79 @@ def test_failed_stream_is_priced_like_a_call_of_its_tokens() -> None:
     two_calls = _analytics("estimated_cost", calls_flavor, "model")
     assert with_failure > 0
     assert abs(with_failure - two_calls) < 1e-9, (with_failure, two_calls)
+
+
+def _only_event(
+    user: str, send: Callable[[str, str, str], None]
+) -> tuple[dict[str, Any], float]:
+    """The one event ``send`` posts, in a session of its own, as the API
+    returns it, and what the API says the session cost."""
+    sid = str(uuid.uuid4())
+    flavor = f"test-failed-stream-{uuid.uuid4().hex[:6]}"
+    _start(sid, flavor, user)
+    send(sid, flavor, user)
+    (event,) = (
+        e for e in _stored(sid, 2)["events"] if e["event_type"] != "session_start"
+    )
+    return event, _analytics("estimated_cost", flavor, "model")
+
+
+@pytest.mark.parametrize("platform", ["anthropic", "bedrock", "vertex", "foundry"])
+def test_failed_stream_with_its_split_and_platform_costs_what_the_call_would(
+    platform: str,
+) -> None:
+    """Cache reads, five-minute and one-hour cache writes, platform and
+    billing mode are stored where a ``post_call``'s are, so the same tokens
+    cost the same. Without the split (an older sensor) every input token
+    costs the uncached rate, as before."""
+    user = f"failed-stream-split-{uuid.uuid4().hex[:8]}"
+    served: dict[str, Any] = {
+        "provider_metadata": {"platform": platform},
+        "billing_mode": "metered",
+    }
+    call, call_cost = _only_event(
+        user,
+        lambda *to: _call(*to, PARTIAL_IN, PARTIAL_OUT, **CALL_SPLIT, **served),
+    )
+    failed, failed_cost = _only_event(
+        user, lambda *to: _failed_stream(*to, split=PARTIAL_SPLIT, **served)
+    )
+    old, old_cost = _only_event(user, _failed_stream)
+
+    def priced_by(event: dict[str, Any]) -> dict[str, Any]:
+        payload = event["payload"]
+        return {
+            **{
+                key: event[key]
+                for key in (
+                    "tokens_input",
+                    "tokens_output",
+                    "tokens_total",
+                    "tokens_cache_read",
+                    "tokens_cache_creation",
+                    "billing_mode",
+                    "provider",
+                    "model",
+                )
+            },
+            "tokens_cache_creation_1h": payload.get("tokens_cache_creation_1h"),
+            "platform": payload.get("provider_metadata", {}).get("platform"),
+        }
+
+    assert priced_by(failed) == priced_by(call)
+    assert priced_by(failed)["platform"] == platform
+    assert {key: priced_by(failed)[key] for key in CALL_SPLIT} == CALL_SPLIT
+    assert failed_cost > 0
+    assert abs(failed_cost - call_cost) < 1e-9, (failed_cost, call_cost)
+
+    assert (old["tokens_input"], old["tokens_total"]) == (PARTIAL_IN, PARTIAL_TOKENS)
+    assert not old.get("tokens_cache_read") and not old.get("tokens_cache_creation")
+    assert "provider_metadata" not in old["payload"], old
+    _, uncached_cost = _only_event(
+        user, lambda *to: _call(*to, PARTIAL_IN, PARTIAL_OUT)
+    )
+    assert abs(old_cost - uncached_cost) < 1e-9, (old_cost, uncached_cost)
+    assert old_cost > failed_cost, "the cached tokens are not the cheaper ones"
 
 
 def test_failed_stream_tokens_reach_the_parents_sub_agent_sums() -> None:

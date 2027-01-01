@@ -259,6 +259,11 @@ func BuildEventExtra(e consumer.EventPayload) ([]byte, error) {
 	if e.IntendedModel != "" {
 		extra["intended_model"] = e.IntendedModel
 	}
+	// Ingestion takes a reason on any event, and only these two have one
+	// of their own: another event type's is not stored.
+	if e.Reason != "" && (e.EventType == "policy_warn" || e.EventType == "policy_block") {
+		extra["reason"] = e.Reason
+	}
 	// Operator-actionable enrichment.
 	// Project policy_decision (shared block on the 5 policy event
 	// types) + originating_event_id (chain) + turn_id (the event's turn,

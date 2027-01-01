@@ -15303,7 +15303,14 @@ Two emission paths:
 
 Payload fields: `source`, `threshold_pct`, `tokens_used`,
 `token_limit`. The local path uses the local threshold (`local_warn_at`
-× 100); the server path uses `policy.warn_at_pct`.
+× 100); the server path uses `policy.warn_at_pct`. The clients that apply
+a directive through hooks (the coding-agent plugins, the hook command and
+the sensor's Claude Agent SDK runs) send `reason` as well, the reason of
+the directive the event reports (`token_budget_warning`). It is a string
+of its own beside `policy_decision.reason`, the sentence for the operator.
+The worker stores it in `events.payload.reason` on `policy_warn` and
+`policy_block`, where `GET /v1/events` and the session detail return it;
+a top-level `reason` on any other event type is not stored.
 
 A `warn` or `degrade` directive may carry the policy it comes from in its
 `payload`: `policy_id`, `policy_scope`, `token_limit` and
@@ -15342,7 +15349,9 @@ Payload fields: `source` (always `"server"` — local thresholds never
 upgrade past WARN), `threshold_pct`
 (`policy.block_at_pct`), `tokens_used`, `token_limit`,
 `intended_model` (the model the blocked call was going to use; lets
-operators answer "which call hit the limit?").
+operators answer "which call hit the limit?"), and, from the clients that
+apply a directive through hooks, `reason` (`token_budget_exceeded`), as on
+`policy_warn`.
 
 The worker's policy evaluator also detects block-threshold crossings
 on every `post_call` event, but it writes a `shutdown` directive rather

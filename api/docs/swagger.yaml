@@ -1166,6 +1166,12 @@ definitions:
         type: string
       ended_at:
         type: string
+      error_count:
+        description: |-
+          ErrorCount is how many error events the session has, the events
+          ErrorTypes reads its distinct types from; one that names no type
+          counts too. The agent drawer's Runs tab shows it.
+        type: integer
       error_types:
         description: |-
           ErrorTypes lists every distinct ``payload->'error'->>'error_type''

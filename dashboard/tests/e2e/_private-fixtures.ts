@@ -50,7 +50,7 @@ export const PRIVATE_FIXTURE_HOSTS = {
   /** ``createPrivateAgent`` / ``createPrivateSubAgent`` and every
    *  ``postPrivate*`` call on their runs (_fixtures.ts). */
   privateAgent: "e2e-host-private",
-  /** ``newRun`` (_tool-content-run.ts): T14, T162, T163, T165, T166, T178. */
+  /** ``newRun`` (_tool-content-run.ts): T14, T162, T163, T165, T166, T178, T211. */
   toolContentRun: "e2e-tool-content-host",
   /** T130's fixed-id agents. */
   fleetControls: "e2e-fleet-controls-host",

@@ -2477,3 +2477,16 @@ misses it has an open server and no event); a global deny entry whatever the fla
 (no form of the flavor's exception would hold for old and new sensors at once); allowing
 by name (a way past an allowlist); the rule in `/resolve` and the plugin (the name they
 get is a label or a configuration's key, not what a server reported).
+
+## D358 -- A run in the session listing carries how many errors it has, beside their distinct types
+
+**Date:** 2027-01-01
+**Decision:** each row of `GET /v1/sessions` has `error_count`, the number of its
+events that match the error predicate of D251: the failures the agent summary's
+`errors` counts. `error_types[]` stays the distinct types. One subquery per row gives
+both.
+**Why:** the Runs tab showed the length of `error_types[]` as the run's errors, so 40
+failed `Bash` calls read 1.
+**Rejected alternative:** a count per type on the wire (no reader needs it); MCP
+failures in the count (D251 keeps them on `mcp_error_types[]`); a second subquery that
+counts (it reads the payload of every `tool_call` of the run once more).

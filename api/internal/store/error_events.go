@@ -1,6 +1,12 @@
 package store
 
-import "regexp"
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
 
 // errorEventFilter matches the events that count as errors on every
 // per-session and per-agent surface: an llm_error, and a tool_call
@@ -9,12 +15,47 @@ import "regexp"
 // the error block rather than as an event type of its own). A failed
 // mcp_tool_call is left out: MCP failures carry the JSON-RPC taxonomy
 // and have their own mcp_error_types aggregate. The events alias is
-// `e`. The session listing's error_types aggregate and error_type
-// filter and the agent summary's errors count all use this one
-// predicate so they cannot drift apart.
+// `e`. The session listing's error_types and error_count aggregates
+// and error_type filter and the agent summary's errors count all use
+// this one predicate so they cannot drift apart.
 func (s *Store) errorEventFilter() string {
 	return "(e.event_type = 'llm_error' OR " +
 		"(e.event_type = 'tool_call' AND " + s.d.JSONTypeOf("e.payload", "error") + " = 'object'))"
+}
+
+// errorTypeCountsSQL is a scalar subquery over the error events of the
+// session in scope as `s`: a JSON array with one string per error_type,
+// how many of them carry it and then ":" and the type, or the number
+// alone for those that name no type. It is one pass over the run's
+// events for error_types and error_count together; readErrorTypeCounts
+// reads it. Types are compared as text, as distinctJSONArray does.
+func (s *Store) errorTypeCountsSQL() string {
+	errorType := "CAST(" + s.d.JSONText("e.payload", "error", "error_type") + " AS TEXT)"
+	return "(SELECT " + s.q.jsonArrayAgg("tc.v") + ` FROM (
+				SELECT CAST(COUNT(*) AS TEXT) || COALESCE(':' || ` + errorType + `, '') AS v
+				FROM events e
+				WHERE e.session_id = s.session_id
+				AND ` + s.errorEventFilter() + `
+				GROUP BY ` + errorType + `) tc)`
+}
+
+// readErrorTypeCounts splits errorTypeCountsSQL's strings into the
+// distinct error types, sorted, and the number of error events.
+func readErrorTypeCounts(counts []string) (types []string, total int, err error) {
+	types = []string{}
+	for _, c := range counts {
+		number, errorType, typed := strings.Cut(c, ":")
+		n, err := strconv.Atoi(number)
+		if err != nil {
+			return nil, 0, fmt.Errorf("store: error type count: %w", err)
+		}
+		total += n
+		if typed {
+			types = append(types, errorType)
+		}
+	}
+	slices.Sort(types)
+	return types, total, nil
 }
 
 // mcpServerFacetExpr is the /v1/events mcp_server facet's value

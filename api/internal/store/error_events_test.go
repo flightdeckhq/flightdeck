@@ -119,11 +119,12 @@ func TestGetSessions_ErrorTypesCountFailedToolCalls(t *testing.T) {
 		for _, tc := range []struct {
 			name, sid      string
 			wantErrorTypes []string
+			wantErrorCount int
 			wantMCPTypes   []string
 		}{
-			{"mixed", sc.mixed, sc.wantMixedTypes, []string{"invalid_params"}},
-			{"failed tool_call only", sc.toolOnly, sc.wantTools, []string{}},
-			{"failed mcp_tool_call only", sc.mcpOnly, []string{}, []string{"other"}},
+			{"mixed", sc.mixed, sc.wantMixedTypes, 2, []string{"invalid_params"}},
+			{"failed tool_call only", sc.toolOnly, sc.wantTools, 1, []string{}},
+			{"failed mcp_tool_call only", sc.mcpOnly, []string{}, 0, []string{"other"}},
 		} {
 			row, ok := byID[tc.sid]
 			if !ok {
@@ -133,6 +134,9 @@ func TestGetSessions_ErrorTypesCountFailedToolCalls(t *testing.T) {
 			slices.Sort(got)
 			if !slices.Equal(got, tc.wantErrorTypes) {
 				t.Errorf("%s: error_types = %q, want %q", tc.name, got, tc.wantErrorTypes)
+			}
+			if row.ErrorCount != tc.wantErrorCount {
+				t.Errorf("%s: error_count = %d, want %d", tc.name, row.ErrorCount, tc.wantErrorCount)
 			}
 			if !slices.Equal(row.MCPErrorTypes, tc.wantMCPTypes) {
 				t.Errorf("%s: mcp_error_types = %q, want %q", tc.name, row.MCPErrorTypes, tc.wantMCPTypes)
@@ -158,6 +162,74 @@ func TestGetSessions_ErrorTypesCountFailedToolCalls(t *testing.T) {
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("error_type=other matched %q, want %q", got, want)
+		}
+	})
+}
+
+// TestGetSessions_ErrorCountCountsEveryFailure: error_count is the
+// number of error events, error_types each of their types once, and the
+// count is the one the agent summary gives for the same run.
+func TestGetSessions_ErrorCountCountsEveryFailure(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		agentID, sessionID := randomUUID(t), randomUUID(t)
+		flavor := "test-error-count-" + randomUUID(t)[:8]
+		seedAgent(t, s, agentID, now.Add(-time.Hour), now, 1, 0)
+		seedSession(t, s, agentID, sessionID, now.Add(-time.Hour), now.Add(-time.Minute), 0)
+		failures := []struct {
+			eventType, payload string
+			times              int
+		}{
+			{"tool_call", `{"error":{"error_type":"other"}}`, 12},
+			{"llm_error", `{"error":{"error_type":"rate_limit"}}`, 1},
+			// A type a client made up, one sent as a number and the same
+			// one as text, an empty one, and failures that name none.
+			{"tool_call", `{"error":{"error_type":"db:timeout"}}`, 2},
+			{"tool_call", `{"error":{"error_type":5}}`, 1},
+			{"tool_call", `{"error":{"error_type":"5"}}`, 1},
+			{"tool_call", `{"error":{"error_type":""}}`, 1},
+			{"tool_call", `{"error":{"message":"no type"}}`, 2},
+		}
+		want := 0
+		for _, f := range failures {
+			for range f.times {
+				want++
+				if _, err := s.db.ExecContext(ctx, `
+					INSERT INTO events (session_id, flavor, event_type, payload, occurred_at)
+					VALUES ($1, $2, $3, $4, $5)`,
+					sessionID, flavor, f.eventType, f.payload, now.Add(-30*time.Minute)); err != nil {
+					t.Fatalf("seed %s: %v", f.payload, err)
+				}
+			}
+		}
+		t.Cleanup(func() {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM events WHERE session_id = $1`, sessionID)
+		})
+
+		resp, err := s.GetSessions(ctx, SessionsParams{
+			From: now.Add(-2 * time.Hour), To: now, AgentID: agentID, Limit: 100,
+		})
+		if err != nil {
+			t.Fatalf("GetSessions: %v", err)
+		}
+		if len(resp.Sessions) != 1 {
+			t.Fatalf("sessions = %d, want 1", len(resp.Sessions))
+		}
+		row := resp.Sessions[0]
+		if row.ErrorCount != want {
+			t.Errorf("error_count = %d, want %d", row.ErrorCount, want)
+		}
+		if wantTypes := []string{"", "5", "db:timeout", "other", "rate_limit"}; !slices.Equal(row.ErrorTypes, wantTypes) {
+			t.Errorf("error_types = %q, want %q", row.ErrorTypes, wantTypes)
+		}
+
+		summary, err := s.AgentSummary(ctx, AgentSummaryParams{AgentID: agentID, Period: "24h", Bucket: "hour"})
+		if err != nil {
+			t.Fatalf("AgentSummary: %v", err)
+		}
+		if summary.Totals.Errors != int64(row.ErrorCount) {
+			t.Errorf("agent summary errors = %d, the listing's error_count = %d", summary.Totals.Errors, row.ErrorCount)
 		}
 	})
 }

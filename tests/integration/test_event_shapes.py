@@ -310,6 +310,8 @@ def test_sessions_listing_exposes_error_types_per_session() -> None:
     #   - one error: error_types contains exactly that taxonomy value
     #   - multiple distinct errors: error_types contains every value
     #     once, no duplicates
+    # ``error_count`` beside it is how many error events each session
+    # has, duplicates included.
     sid_clean = str(uuid.uuid4())
     sid_one = str(uuid.uuid4())
     sid_many = str(uuid.uuid4())
@@ -383,6 +385,8 @@ def test_sessions_listing_exposes_error_types_per_session() -> None:
     by_id: dict[str, list[str]] = {
         s["session_id"]: s.get("error_types") or [] for s in body.get("sessions", [])
     }
+    counts = {s["session_id"]: s.get("error_count") for s in body.get("sessions", [])}
+    assert counts == {sid_clean: 0, sid_one: 1, sid_many: 3}
     assert sid_clean in by_id, f"clean session missing from listing: {by_id!r}"
     assert by_id[sid_clean] == [], (
         f"clean session should have empty error_types, got {by_id[sid_clean]!r}"

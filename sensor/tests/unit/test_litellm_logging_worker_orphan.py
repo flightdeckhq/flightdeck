@@ -14,7 +14,7 @@ leaves the machine.
 
 litellm 1.113 runs a sync call's fallbacks in the calling thread, with no
 loop of its own, so that call no longer leaves the worker behind and the
-test is skipped there; the SDK-floors lane (litellm 1.83) runs it. The
+test is skipped there; the SDK-floors lane (litellm 1.95) runs it. The
 fixture stays in every lane: an async call run with ``asyncio.run`` still
 leaves its handler queued on a closed loop.
 """
@@ -30,7 +30,7 @@ import pytest
 pytest_plugins = ["pytester"]
 
 # The first litellm line measured (1.113.2) to run a sync call's fallbacks
-# in the calling thread; 1.83.0 and 1.104.2 run them on a loop of their own.
+# in the calling thread; 1.95.0 and 1.104.2 run them on a loop of their own.
 FALLBACKS_IN_THE_CALLING_THREAD = (1, 113)
 
 # sensor/, so the inner session imports the suite's own retirement helper.

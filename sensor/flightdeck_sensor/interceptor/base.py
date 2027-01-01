@@ -1398,7 +1398,7 @@ def _keep_the_copy_sent(
     """For a stream manager the SDK made when the call was made, once it
     has sent its request: keep, as what content capture stores, the copy
     of the arguments taken at the moment the SDK built that request. A
-    release builds it when ``stream()`` is called (anthropic 0.86) or when
+    release builds it when ``stream()`` is called (anthropic 0.87) or when
     the manager is entered (anthropic 2.x), and no release number is
     read: the two copies differ only when the caller changed its
     arguments in between, and then the request the stream answered says
@@ -3338,7 +3338,7 @@ class StreamHelperCall:
         # A second request from the same arguments. An iterator the sensor
         # read into a list is sent whole again. When the sensor failed to
         # read the arguments, one of theirs was handed to the SDK as it is,
-        # and an SDK that read it at the call (anthropic 0.86; 2.x reads it
+        # and an SDK that read it at the call (anthropic 0.87; 2.x reads it
         # on entry) finds it used up here: the API then refuses empty
         # messages, and takes empty tools.
         return sent, _returning(self._send(**_sending(session, sent)))

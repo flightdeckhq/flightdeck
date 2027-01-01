@@ -6,7 +6,7 @@ warning and nothing else. So what a test leaves there runs in the tests
 after it, and enough of it costs a later one the callback it waits for,
 depending on which tests share a process.
 
-A ``litellm.Router`` is what fills them. On litellm 1.83 each one registers
+A ``litellm.Router`` is what fills them. On litellm 1.95 each one registers
 four methods of its own, which stay until its ``discard()`` is called; on
 1.113 it registers none.
 """

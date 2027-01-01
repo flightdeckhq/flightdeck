@@ -43,7 +43,7 @@ provider without a native Responses API (Anthropic) bridges through
 Responses-only model through ``litellm.responses``, and a call with
 ``fallbacks`` runs each attempt through ``litellm.acompletion`` (the
 global ``litellm.model_fallbacks`` reaches the same loop, but in litellm
-1.83.0 and 1.104.2 a call with it set never returns, with or without the
+1.95.0 and 1.104.2 a call with it set never returns, with or without the
 sensor: every attempt re-reads it and opens a new loop). ``text_completion`` calls
 ``completion`` through the name bound in ``litellm.main``, which is not
 patched. So the wrapper of the entry point the caller used is the single
@@ -326,7 +326,7 @@ def _named_arguments(
 # and the fallback loop (a call with ``fallbacks`` runs every attempt --
 # the caller's model first -- through ``litellm.acompletion``; the global
 # ``litellm.model_fallbacks`` reaches it too, but such a call never
-# returns in litellm 1.83.0 and 1.104.2). A call such a module
+# returns in litellm 1.95.0 and 1.104.2). A call such a module
 # makes while the outer litellm call is in flight is that same call,
 # which the outer wrapper reports, so it passes through: once, with the
 # response that came back (a fallback's carries the model that answered),
@@ -355,8 +355,8 @@ def _reissued_by_litellm(caller: FrameType | None) -> bool:
 
 # The litellm providers whose request is in OpenAI's shape but which
 # litellm sends with its own HTTP handler rather than the OpenAI SDK
-# (measured on litellm 1.83.0 and 1.104.2; together_ai and edenai are
-# such providers on 1.104, and together_ai goes through the SDK on 1.83).
+# (measured on litellm 1.95.0 and 1.104.2; together_ai and edenai are
+# such providers on 1.104, and together_ai goes through the SDK on 1.95).
 # Their usage is asked for in the request body only (see
 # :func:`_asked_in_the_body`). A provider litellm sends through the OpenAI
 # SDK is asked at the SDK, on the request litellm built (the OpenAI

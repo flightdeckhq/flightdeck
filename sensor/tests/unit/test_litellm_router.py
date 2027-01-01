@@ -4,7 +4,7 @@ a deployment attempt sends is reported once.
 
 A Router calls litellm's patched entry points for each deployment
 attempt and inspects what they return: it wraps a ``CustomStreamWrapper``
-(on litellm 1.104 an ``aresponses`` stream too) in a stream wrapper of
+(and an ``aresponses`` stream) in a stream wrapper of
 its own that runs its fallbacks when the stream fails before its first
 chunk, reads the stream's ``_hidden_params``, and on 1.104 sends a
 lazily-sent stream's request itself (``fetch_sync_stream`` /
@@ -33,7 +33,7 @@ a second call: the failed attempt's ``llm_error``, the fallback's
 
 Not covered: litellm's sync ``Router.completion`` answers a stream that
 fails before its first chunk by calling the failed model group again
-until Python's recursion limit (litellm 1.83 and 1.104, with or without
+until Python's recursion limit (litellm 1.95 and 1.104, with or without
 the sensor), so its mid-stream fallback rows are async only.
 """
 
@@ -101,13 +101,9 @@ pytestmark = pytest.mark.usefixtures("litellm_callbacks_restored")
 
 # litellm 1.104's sync Router.completion sends a lazily-sent stream's
 # request itself (fetch_sync_stream), so a request it refuses fails inside
-# the Router's fallback handling; 1.83's sync Router meets that failure
+# the Router's fallback handling; 1.95's sync Router meets that failure
 # mid-stream and calls the failed group again until the recursion limit.
 SYNC_ROUTER_FETCHES = _litellm_release() >= (1, 104)
-# litellm 1.104 raises MidStreamFallbackError for a stream cut before its
-# first chunk, which the Router answers with its fallback; 1.83 hands the
-# caller one None chunk and ends the stream, with or without the sensor.
-CUT_STREAM_FALLS_BACK = _litellm_release() >= (1, 104)
 
 
 @pytest.fixture(scope="module")
@@ -207,14 +203,7 @@ def _rows() -> list[Any]:
                 marks.append(
                     pytest.mark.skipif(
                         not SYNC_ROUTER_FETCHES,
-                        reason="litellm 1.83's sync Router recurses on a mid-stream failure",
-                    )
-                )
-            if name == "cut mid-stream, then the fallback":
-                marks.append(
-                    pytest.mark.skipif(
-                        not CUT_STREAM_FALLS_BACK,
-                        reason="litellm 1.83 ends a stream cut before its first chunk",
+                        reason="litellm 1.95's sync Router recurses on a mid-stream failure",
                     )
                 )
             rows.append(pytest.param(name, read, id=f"{name}-{read}", marks=marks))
@@ -474,7 +463,7 @@ def test_the_stream_an_attempt_returns_is_litellms_own(
     assert (post_call["tokens_input"], post_call["tokens_output"]) == USAGE
 
 
-@pytest.mark.skipif(not SYNC_ROUTER_FETCHES, reason="litellm 1.83's Router does not fetch")
+@pytest.mark.skipif(not SYNC_ROUTER_FETCHES, reason="litellm 1.95's Router does not fetch")
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 def test_a_router_fetch_sends_the_request_and_reports_it_then(
     provider: FakeProvider, sensored: Session, is_async: bool

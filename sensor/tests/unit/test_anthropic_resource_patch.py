@@ -1485,7 +1485,7 @@ def test_sdk_layout_the_patch_relies_on() -> None:
 
     # The exported client classes: nothing unknown may appear, and the
     # core set must stay. Mantle and AWS exist from 0.91 and Google Cloud
-    # from later releases; all three are optional at the 0.86 floor.
+    # from later releases; all three are optional at the 0.87 floor.
     exported = frozenset(CLIENT_NAMES)
     assert exported <= EXPECTED_CLIENT_NAMES, (
         f"new client classes exported: {exported - EXPECTED_CLIENT_NAMES}; extend the matrix"

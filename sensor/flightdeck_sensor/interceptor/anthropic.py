@@ -133,12 +133,12 @@ _log = logging.getLogger("flightdeck_sensor.interceptor.anthropic")
 # ``anthropic`` is not installed (e.g. ``flightdeck-sensor[openai]``
 # only installs).
 
-# The lowest SDK release carrying the resource layout imported below
-# (the Messages resource modules, their parse method, the Bedrock and
-# Vertex beta resources and the raw-response header); the matrix is run
-# against 0.94. An installed SDK below it is reported once, at import,
-# rather than silently left unmetered.
-_MIN_SDK_VERSION = "0.86"
+# The lowest SDK release supported: 0.86 has published advisories that
+# 0.87.0 fixes. The matrix is run against 0.94. An installed SDK without
+# the resource layout imported below (the Messages resource modules, their
+# parse method, the Bedrock and Vertex beta resources and the raw-response
+# header) is reported once, at import, rather than silently left unmetered.
+_MIN_SDK_VERSION = "0.87"
 
 try:
     import anthropic as _anthropic_module

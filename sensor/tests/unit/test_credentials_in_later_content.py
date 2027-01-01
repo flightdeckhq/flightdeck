@@ -21,6 +21,7 @@ import json
 import logging
 import string
 import threading
+import time
 import types
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, quote_plus
@@ -61,6 +62,11 @@ if TYPE_CHECKING:
 
 start = credentials.start
 
+# How long a test waits for the sensor to send what it was given. It takes
+# milliseconds; on a machine with much else to do one event can take as long as the
+# sensor's client allows, two attempts of 10 s, and a test reads a few at once.
+_SENT_WITHIN_SECS = 60.0
+
 
 class ControlPlane:
     """What a session sent, read at the server that received it."""
@@ -69,8 +75,17 @@ class ControlPlane:
         self.session = session
         self._requests = requests
 
+    def wait_until_sent(self) -> None:
+        """The sensor's own flush gives up after 3 s and says so in the log alone. A
+        test would read too little then, and find no credential in it."""
+        queue = self.session.event_queue
+        deadline = time.monotonic() + _SENT_WITHIN_SECS
+        while queue._queue.unfinished_tasks:
+            assert time.monotonic() < deadline, "the sensor has not sent its events"
+            queue.flush()
+
     def events(self, event_type: str | None = None) -> list[dict[str, Any]]:
-        self.session.event_queue.flush()
+        self.wait_until_sent()
         sent = [r["body"] for r in self._requests if r["path"] == "/v1/events"]
         return [e for e in sent if event_type in (None, e["event_type"])]
 
@@ -954,7 +969,7 @@ def test_when_an_event_cannot_be_searched_it_goes_without_what_was_captured(
     text = _refusal(
         providers, lambda: openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)]), f"bad {TOKEN}"
     )
-    control_plane.session.event_queue.flush()
+    control_plane.wait_until_sent()
     monkeypatch.setattr(tool_credentials._Earlier, "quoted_in", broken)
     with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"):
         _with_openai_chat(providers, text)

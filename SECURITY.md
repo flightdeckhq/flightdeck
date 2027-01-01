@@ -62,22 +62,22 @@ alone does not stop it.
 
 The sensor of v0.12.1 and earlier stores the credentials a request gives to the
 tools its provider runs, when capture is enabled. v0.12.2 takes them out of the
-stored request and of the error of a call the provider refused. v0.12.3 also takes
-them out of later content that repeats them, for example when the text of such an
-error is put into a later call, and does the same for what an application connects
-to an MCP server with: the password and query of its URL, and the headers, cookies
-and token of its HTTP client. Some are still stored, such as a key in the path of
-the URL, one among the plain `env` values of a Gemini interaction's environment,
-and those of an MCP session opened before `patch()`; the sensor's README lists them
-under Known limitations.
+stored request and of the error of a call the provider refused. Releases after
+v0.12.2 also take them out of later content that repeats them, for example when the
+text of such an error is put into a later call, and do the same for what an
+application connects to an MCP server with: the password and query of its URL, and
+the headers, cookies and token of its HTTP client. Some are still stored, such as a
+key in the path of the URL, one among the plain `env` values of a Gemini
+interaction's environment, and those of an MCP session opened before `patch()`; the
+sensor's README lists them under Known limitations.
 
 With capture disabled too, the sensor of v0.5.0 to v0.12.2 stores what an
 application connects to an MCP server with where that server repeats it in the
 addresses of its resources, its instructions, its version or its capabilities: in
-the events about the server and in the session's list of MCP servers. v0.12.3 takes
-it out of both for the connections the sensor can read, which an MCP session opened
-before `patch()` is not. A server that puts it into its own name, or into that of a
-tool or a prompt, has it stored by every version.
+the events about the server and in the session's list of MCP servers. Releases
+after v0.12.2 take it out of both for the connections the sensor can read, which an
+MCP session opened before `patch()` is not. A server that puts it into its own name,
+or into that of a tool or a prompt, has it stored by every version.
 
 Every version, with capture disabled too, stores the address of an MCP server, and
 the address of a server started by a command is its command line, arguments

@@ -1352,7 +1352,13 @@ OpenAI call path gets a real pre-call estimate. An inline binary payload
 priced at a fixed allowance of 1,000 tokens each, the order of what the
 provider charges for an image input, so a multi-megabyte image cannot
 estimate as hundreds of thousands of tokens and trip a policy limit
-before the call. `GoogleProvider.estimate_tokens` counts the characters
+before the call. `LitellmProvider.estimate_tokens` uses litellm's
+`token_counter`, which picks the tokeniser by the model, and falls back to
+`char // 4`. It counts a chat call's `messages`, and for
+`litellm.embedding` / `aembedding` the `input`: the text of a string or a
+list of strings, one token for each id of a list of token ids or of
+token-id lists, and the same fixed allowance for an inline `data:` URL.
+`GoogleProvider.estimate_tokens` counts the characters
 of `contents`, the config's `system_instruction` and its `tools` at
 `char // 4`, with each inline payload (a `Blob`'s data, a PIL image)
 priced at the same 1,000-token allowance instead of its bytes (Gemini

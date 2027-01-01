@@ -1,6 +1,7 @@
 """litellm -- multi-provider chat (Anthropic + OpenAI routes), sync and
 async streaming, single-count through the OpenAI SDK, embeddings,
-embeddings capture round-trip, and invalid-model error classification.
+embeddings capture round-trip, the embeddings pre-call estimate against
+the provider's count, and invalid-model error classification.
 
 litellm.completion routes to many underlying providers through a single
 entry point. The Anthropic route uses raw httpx instead of the
@@ -57,6 +58,18 @@ POST_CALL_SETTLE_POLLS = 3
 POST_CALL_SETTLE_POLL_S = 0.5
 POST_CALL_SETTLE_DEADLINE_S = 15.0
 
+# The embeddings calls' model, and a long input beside the short one: about
+# 2,000 tokens, well inside the model's 8,192 and a fraction of a cent.
+EMBEDDING_MODEL = "text-embedding-3-small"
+LONG_EMBEDDING_INPUT = "The quick brown fox jumps over the lazy dog. " * 200
+# The two embeddings calls and their pre_calls land within a second or two
+# on an idle stack; 15 s covers one loaded by other runs.
+EMBEDDINGS_DEADLINE_S = 15.0
+# How far the pre_call estimate may be from the provider's count: a tenth,
+# and for a short input a few tokens.
+ESTIMATE_TOLERANCE = 0.1
+ESTIMATE_TOLERANCE_TOKENS = 3
+
 
 def settled_post_calls(session_id: str) -> tuple[list[dict], list[dict]]:
     """``(events, post_calls)`` once the post_call count has stopped
@@ -78,6 +91,29 @@ def settled_post_calls(session_id: str) -> tuple[list[dict], list[dict]]:
         last = len(post_calls)
         time.sleep(POST_CALL_SETTLE_POLL_S)
     return events, post_calls
+
+
+def embedding_counts(session_id: str, calls: int) -> list[tuple[int, int]]:
+    """``(estimate, reported)`` of the session's embeddings calls, in the
+    order of size: the ``pre_call``'s token count and the count the
+    provider reported on the ``embeddings`` event. Polled until ``calls``
+    of each have landed, or the deadline."""
+    deadline = time.monotonic() + EMBEDDINGS_DEADLINE_S
+    while True:
+        events = fetch_events_for_session(
+            session_id, expect_event_types=["pre_call", "embeddings"], timeout_s=5.0
+        )
+        estimated, reported = (
+            sorted(
+                e.get("tokens_input") or 0
+                for e in events
+                if e.get("event_type") == kind and EMBEDDING_MODEL in (e.get("model") or "")
+            )
+            for kind in ("pre_call", "embeddings")
+        )
+        if min(len(estimated), len(reported)) >= calls or time.monotonic() > deadline:
+            return list(zip(estimated, reported, strict=False))
+        time.sleep(POST_CALL_SETTLE_POLL_S)
 
 
 def main() -> None:
@@ -238,7 +274,7 @@ def main() -> None:
     payload = "playground litellm embeddings capture"
     t0 = time.monotonic()
     litellm.embedding(
-        model="text-embedding-3-small",
+        model=EMBEDDING_MODEL,
         input=payload,
     )
     print_result(
@@ -273,6 +309,24 @@ def main() -> None:
         0,
         f"captured input shape: {type(captured_input).__name__}",
     )
+
+    # The pre_call estimate, which a policy checks before the request
+    # leaves, is the size of the input: near the provider's count for the
+    # short input above and for a long one.
+    litellm.embedding(model=EMBEDDING_MODEL, input=LONG_EMBEDDING_INPUT)
+    counts = embedding_counts(session_id, calls=2)
+    near = len(counts) == 2 and all(
+        abs(estimate - reported) <= max(ESTIMATE_TOLERANCE_TOKENS, ESTIMATE_TOLERANCE * reported)
+        for estimate, reported in counts
+    )
+    print_result(
+        "litellm embeddings pre_call estimate is near the provider's count",
+        near,
+        0,
+        ", ".join(f"estimated {e}, reported {r}" for e, r in counts),
+    )
+    if not near:
+        raise AssertionError(f"embeddings estimates off: {counts!r} (estimated, reported)")
 
     # Invalid-model path -- litellm raises BadRequestError /
     # NotFoundError depending on routing; the sensor must classify it

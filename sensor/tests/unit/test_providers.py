@@ -125,6 +125,42 @@ def test_litellm_estimation_falls_back_to_char_heuristic() -> None:
     assert source in ("tiktoken", "heuristic", "none")
 
 
+def test_litellm_embedding_estimate_falls_back_to_char_heuristic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    litellm = pytest.importorskip("litellm")
+
+    def fails(**_kwargs: object) -> int:
+        raise ValueError("no tokeniser")
+
+    monkeypatch.setattr(litellm, "token_counter", fails)
+    provider = LitellmProvider()
+    for given, tokens in (
+        ("A" * 400, 100),
+        (["A" * 400, "B" * 400], 200),
+        ([1, 2, 3], 3),
+        ([[1, 2, 3], [4, 5]], 5),
+    ):
+        request = {"model": "text-embedding-3-small", "input": given}
+        assert provider.estimate_tokens(request) == (tokens, "heuristic")
+
+
+def test_litellm_embedding_estimate_counts_an_image_at_a_fixed_allowance() -> None:
+    """As text, this image would be hundreds of thousands of tokens, which
+    could trip a policy limit before the call."""
+    image = "data:image/png;base64," + "iVBORw0KGgo" * 100_000
+    provider = LitellmProvider()
+    for given in (image, [image], [{"image": image}]):
+        estimate, _source = provider.estimate_tokens({"model": "embed-v4.0", "input": given})
+        assert 1_000 <= estimate < 1_050
+
+
+def test_litellm_chat_estimate_reads_the_messages_only() -> None:
+    provider = LitellmProvider()
+    chat = {"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]}
+    assert provider.estimate_tokens({**chat, "input": "A" * 400}) == provider.estimate_tokens(chat)
+
+
 def test_litellm_extract_usage_reads_prompt_and_completion() -> None:
     """Litellm ModelResponse carries OpenAI-shaped usage; extract_usage
     reads prompt_tokens / completion_tokens symmetrically.

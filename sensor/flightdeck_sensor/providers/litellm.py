@@ -30,6 +30,10 @@ from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
 from flightdeck_sensor.providers._access import stored_vector, token_count, vector_dimension
+from flightdeck_sensor.providers.openai import (
+    _BINARY_INPUT_TOKEN_ALLOWANCE,
+    _without_binary_payloads,
+)
 from flightdeck_sensor.providers.protocol import (
     PromptContent,
     StreamAccumulator,
@@ -40,6 +44,27 @@ from flightdeck_sensor.providers.protocol import (
 _log = logging.getLogger("flightdeck_sensor.providers.litellm")
 
 _CHARS_PER_TOKEN_ESTIMATE = 4
+
+
+def _embedding_input(given: Any) -> tuple[list[str], int]:
+    """An embeddings ``input`` (a string, a list of strings, a list of
+    token ids or a list of token-id lists) for the estimator: the texts to
+    count, and the tokens known without counting. Those are its token ids
+    and, for each inline binary payload (an image as a base64 data URL),
+    the fixed allowance the OpenAI adapter gives one. Any other item is
+    counted as its text."""
+    texts: list[str] = []
+    known = 0
+    for item in given if isinstance(given, (list, tuple)) else [given]:
+        if isinstance(item, int):
+            known += 1
+        elif isinstance(item, (list, tuple)) and item and isinstance(item[0], int):
+            known += len(item)
+        elif item is not None:
+            text, payloads = _without_binary_payloads(item)
+            known += payloads * _BINARY_INPUT_TOKEN_ALLOWANCE
+            texts.append(text if isinstance(text, str) else str(text))
+    return texts, known
 
 
 def _assembled_response(stream: Any) -> dict[str, Any] | None:
@@ -206,7 +231,10 @@ class LitellmProvider:
         litellm.token_counter is model-aware across every provider it
         supports. Source is ``"tiktoken"`` for that path, ``"heuristic"``
         for the char/4 fallback, or ``"none"`` when extraction fails.
+        An embeddings call has an ``input`` and no ``messages``.
         """
+        if "input" in request_kwargs and "messages" not in request_kwargs:
+            return self._estimate_embedding(request_kwargs)
         try:
             import litellm as _litellm
 
@@ -229,6 +257,28 @@ class LitellmProvider:
             return len(text) // _CHARS_PER_TOKEN_ESTIMATE, "heuristic"
         except Exception:
             return 0, "none"
+
+    def _estimate_embedding(self, request_kwargs: dict[str, Any]) -> tuple[int, str]:
+        """:meth:`estimate_tokens` for an embeddings call: the tokens of its
+        ``input`` (:func:`_embedding_input`)."""
+        try:
+            texts, known = _embedding_input(request_kwargs["input"])
+        except Exception:
+            return 0, "none"
+        try:
+            import litellm as _litellm
+
+            count = _litellm.token_counter(model=request_kwargs.get("model", ""), text=texts)
+            return known + token_count(count), "tiktoken"
+        except Exception as exc:
+            log_fault(
+                _log,
+                "count an embeddings call's tokens with litellm; estimating them from its "
+                "characters",
+                exc,
+                level=logging.DEBUG,
+            )
+        return known + sum(map(len, texts)) // _CHARS_PER_TOKEN_ESTIMATE, "heuristic"
 
     def extract_response_metadata(self, response: Any) -> dict[str, Any] | None:
         """litellm normalises away most provider-specific headers; expose

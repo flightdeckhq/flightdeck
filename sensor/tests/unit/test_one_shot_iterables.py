@@ -881,8 +881,7 @@ def test_an_iterator_given_to_litellm_fails_as_without_the_sensor(
     estimate = provider_cls().estimate_tokens(build(_as_list))[0]
     counted = [e["tokens_input"] for e in _events(session) if e.get("tokens_input") is not None]
     assert counted[:1] == [estimate]
-    if entry != "embedding":  # the litellm embedding estimate reads no input
-        assert estimate > len(PROMPT) // 8
+    assert estimate > len(PROMPT) // 8
 
 
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])

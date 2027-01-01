@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import anyio
 import httpx
 import pytest
 
@@ -570,20 +571,38 @@ async def test_a_value_of_one_server_that_another_servers_key_begins_with(
     assert names["item_names"][0] == f"https://docs.example.com/{REDACTED}/a"
 
 
-async def test_a_server_in_this_process_is_given_nothing_of_another_ones(
+@pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
+async def test_a_server_whose_messages_are_copied_into_the_sdks_in_process_pair(
+    capture: bool,
     quoting: Quoting,
     sending: Callable[..., ControlPlane],  # noqa: F811
 ) -> None:
-    """A word that an open server was given in a header is ordinary text there."""
-    control_plane = sending(capture=False)
+    """The session has the streams that one with a server in this process has."""
+
+    async def copied(read: Any, write: Any) -> None:
+        async for message in read:
+            await write.send(message)
+
+    control_plane = sending(capture=capture)
+    url = f"http://user:{PASSWORD}@127.0.0.1:{quoting.port}/mcp?api_key={KEY}"
     async with (
-        sdks_httpx.AsyncClient(headers={"X-Env": "production"}) as client,
-        identity.streamable_http_client(f"http://127.0.0.1:{quoting.port}/mcp", http_client=client),
-        identity._in_this_process([], instructions="The production guide."),
+        identity.streamable_http_client(url) as remote,
+        identity.create_client_server_memory_streams() as (mine, other_end),
+        anyio.create_task_group() as relay,
     ):
-        assert mcp_interceptor._open_connections != {}
+        relay.start_soon(copied, remote[0], other_end[1])
+        relay.start_soon(copied, other_end[0], remote[1])
+        async with identity.ClientSession(*mine) as session:
+            await session.initialize()
+            (listed, _) = (await session.list_resources()).resources
+            await session.read_resource(listed.uri)
+            await session.call_tool("ask", {"q": "x"})
+        relay.cancel_scope.cancel()
+    assert _held_by(control_plane.text()) == []
     (attached,) = control_plane.events("mcp_server_attached")
-    assert attached["instructions"] == "The production guide."
+    assert attached["version"] == f"1 {REDACTED}"
+    (names,) = control_plane.events("mcp_resource_list")
+    assert names["item_names"][0] == f"https://docs.example.com/a?{REDACTED}"
 
 
 async def test_the_sdks_transport_class_behind_streams_of_the_application(

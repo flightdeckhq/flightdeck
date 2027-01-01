@@ -1916,9 +1916,6 @@ def _identify(client_session: Any, streams: tuple[Any, ...], in_process: bool) -
                 setattr(client_session, _INSTANCE_SERVER_URL_ATTR, opened.address)
             # None too, for a server that is started by a command.
             setattr(client_session, _INSTANCE_CONNECTION_ATTR, opened.connection)
-        elif in_process or opened is not None:
-            # A server in this process, which nothing is connected to with.
-            setattr(client_session, _INSTANCE_CONNECTION_ATTR, None)
     except Exception as exc:
         if opened is None or not opened.address:
             raise

@@ -11186,9 +11186,10 @@ the answer but the rows needs the whole roster whatever page is asked for,
 the walk up a chain of parents has no plain SQL form, and letters beyond
 ASCII then compare alike on both databases. Only the page's rows and their
 relatives are read in full. A 7-day sort adds one aggregate over the
-window's events, grouped by agent. The listing takes time in proportion to
-the number of agents, and not to their runs: both reads per agent use the
-index on `sessions(agent_id, started_at DESC)`.
+window's events, grouped by agent. Deciding the list takes time in
+proportion to the number of agents, and not to their runs: both reads per
+agent use the index on `sessions(agent_id, started_at DESC)`. The page's
+rows cost what the same agents cost on `GET /v1/fleet`.
 
 ### Cost estimation
 

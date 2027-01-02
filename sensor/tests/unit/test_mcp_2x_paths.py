@@ -120,7 +120,9 @@ def test_unpatch_restores_adopt_and_build_session() -> None:
     assert Client._build_session is original_build
 
 
-def _opened(monkeypatch: pytest.MonkeyPatch, stream: Any, transport: str, address: str) -> None:
+def _opened(
+    monkeypatch: pytest.MonkeyPatch, stream: Any, transport: str, address: str | tuple[str, ...]
+) -> None:
     """``stream`` as one that a transport of the SDK has open."""
     monkeypatch.setattr(mcp_interceptor, "_open_streams", {})
     mcp_interceptor._keep((stream,), transport, address)
@@ -136,7 +138,7 @@ async def test_client_given_a_transport_keeps_the_streams_server(
     from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
 
     send, receive = anyio.create_memory_object_stream[Any](1)
-    _opened(monkeypatch, receive, "stdio", "uvx mcp-server-git")
+    _opened(monkeypatch, receive, "stdio", ("uvx", "mcp-server-git"))
     try:
         from mcp.client.session import ClientSession
 

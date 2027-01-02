@@ -363,6 +363,47 @@ describe("useSession in two drawers on one run", () => {
     },
   );
 
+  it("reads each page size for itself, and shows the newest state in both", async () => {
+    const id = "s-two-sizes";
+    const answers = new Map<number | undefined, (v: unknown) => void>();
+    const read = (limit: number, state: string) => ({
+      ...detail(id),
+      session: { session_id: id, state },
+      events: Array.from({ length: limit }, (_, i) => ({
+        id: `e${200 - i}`,
+        session_id: id,
+        occurred_at: new Date(Date.UTC(2027, 0, 2, 0, 0, 200 - i)).toISOString(),
+      })),
+    });
+    invalidateSessionCache(id);
+    api.fetchSession.mockImplementation(
+      (_id: string, limit?: number) => new Promise((resolve) => answers.set(limit, resolve)),
+    );
+    const onHundred = renderHook(() => useSession(id, 100, 0, true));
+    const onFifty = renderHook(() => useSession(id, 50, 0, true));
+
+    // The one on 50 asked later and is answered first: the other shows the
+    // run as it read it, and goes on waiting for its own page.
+    await act(async () => answers.get(50)!(read(50, "closed")));
+    onHundred.rerender();
+    expect(onHundred.result.current.data?.session.state).toBe("closed");
+    expect(onHundred.result.current.loading).toBe(true);
+    await act(async () => answers.get(100)!(read(100, "active")));
+    onFifty.rerender();
+    for (const caller of [onHundred, onFifty]) {
+      expect(caller.result.current.data?.session.state).toBe("closed");
+      expect(caller.result.current.loading).toBe(false);
+    }
+    expect(eventsCache.get(id)).toHaveLength(100);
+
+    // A caller without a page size reads the run's own fields: any read
+    // answers it.
+    const calls = api.fetchSession.mock.calls.length;
+    const any = renderHook(() => useSession(id));
+    expect(any.result.current.data?.session.state).toBe("closed");
+    expect(api.fetchSession).toHaveBeenCalledTimes(calls);
+  });
+
   it("keeps the read that started later when both answer the same opening", async () => {
     const id = "s-two-size-slow";
     const inState = (state: string) => ({ ...detail(id), session: { session_id: id, state } });

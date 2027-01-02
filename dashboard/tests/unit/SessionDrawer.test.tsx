@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, afterAll, beforeEach, afterEach } from "vitest";
 import { useState } from "react";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { SessionDrawer, tabContentView } from "@/components/session/SessionDrawer";
+import { fullHistoryLoaded } from "@/hooks/useSessionEvents";
 import { SUCCESS_MESSAGE_DISPLAY_MS } from "@/lib/constants";
 import type { CustomDirective } from "@/lib/types";
 import { TEXT_SAFE_FLOOR, THEMES, labelRatio, readThemeTokens } from "./support/theme-contrast";
@@ -1112,6 +1113,28 @@ describe("SessionDrawer", () => {
     expect(screen.getByTestId("runtime-value-evil")).toHaveTextContent('{"toString":"x","valueOf":"y"}');
   });
 
+  it("lists an MCP server that the session gave by its name alone, and invents nothing about it", async () => {
+    mockSessionOverride = {
+      // As a sensor of version 0.11 or earlier sends a Claude Agent SDK
+      // run's servers, then one that attached later.
+      context: { mcp_servers: ["files", "tickets", "", { name: "tickets", transport: "http", protocol_version: "2025-11-25" }] },
+    };
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByTestId("mcp-servers-panel-toggle")).toHaveTextContent("(2)");
+    expect(screen.getByTestId("mcp-servers-panel-summary")).toHaveTextContent("files, tickets · http");
+    fireEvent.click(screen.getByTestId("mcp-servers-panel-toggle"));
+    expect(screen.getByTestId("mcp-server-name-files")).toHaveTextContent(/^files$/);
+    expect(await screen.findByTestId("mcp-server-decision-files-missing")).toHaveTextContent("no URL");
+    expect(screen.getByTestId("mcp-server-transport-files")).toHaveTextContent(/^—$/);
+    expect(screen.getByTestId("mcp-server-protocol-files")).toHaveTextContent(/^—$/);
+    for (const field of ["version", "capabilities", "instructions"]) {
+      expect(screen.queryByTestId(`mcp-server-${field}-files`)).toBeNull();
+    }
+    // One row for the server that another entry describes.
+    expect(screen.getAllByTestId("mcp-server-name-tickets")).toHaveLength(1);
+    expect(screen.getByTestId("mcp-server-transport-tickets")).toHaveTextContent("http");
+  });
+
   it("RUNTIME panel combines git fields into a single row", () => {
     mockSessionOverride = {
       context: {
@@ -2056,7 +2079,9 @@ describe("SessionDrawer pagination", () => {
       has_more: false,
     });
     mockInvalidateSessionCache.mockReset();
+    fullHistoryLoaded.clear();
   });
+  afterAll(() => fullHistoryLoaded.clear());
 
   it("renders the events-limit pill with 50 and 100 and 100 selected by default", () => {
     render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
@@ -2078,15 +2103,15 @@ describe("SessionDrawer pagination", () => {
   });
 
   it("show-older button is hidden when the initial fetch returns fewer than the cap", () => {
-    // baseEvents (2 events) is well under the default cap of 100, so
-    // the seed effect in SessionDrawer sets hasMoreOlder=false and
-    // the button never renders.
+    // The real useSession marks the run's history whole for a page short
+    // of its cap (data-hooks.test.tsx); the one mocked here fetches
+    // nothing. SessionDrawer-page-size.test.tsx covers the two together.
+    fullHistoryLoaded.add("s1");
     render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
     expect(screen.queryByTestId("show-older-events")).not.toBeInTheDocument();
   });
 
   it("show-older button appears when the initial fetch saturates the cap", () => {
-    // Fabricate 100 events so the seed effect treats has-more as true.
     const saturated = Array.from({ length: 100 }, (_, i) => ({
       id: `bulk-${i}`,
       session_id: "s1",

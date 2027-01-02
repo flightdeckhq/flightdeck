@@ -13369,12 +13369,17 @@ each time it opens the run or switches to it. Until that answer arrives
 it shows what it last read of the run, without the state badge, the
 Stop Agent control and the duration of a run last read as open: the run
 may have ended since. If that read fails, they stay hidden. Two drawers
-open on the same run share their reads: one read answers every opening
-and every live change asked for before it started. While a drawer
+open on the same run share the reads of a page size (50 or 100 events):
+one read answers every opening and every live change asked for before it
+started, in the drawers on that size, and a drawer on the other size reads
+its own page. While a drawer
 refetches, for a new page size too, it keeps showing the newest read of
 the run, its own or the other drawer's, and a read that arrives after
 one started later than it is not shown, so a run one of them has shown
-as closed does not go back to active. While a drawer is open, the fleet
+as closed does not go back to active. Every drawer on a run lists the same
+loaded events, so "Show older events" is there in each until the run's
+whole history is loaded: a page came back short of its size, or the button
+reached the run's first event. While a drawer is open, the fleet
 store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when the
 store's `lastSessionChange` reports the run in a `state` or with an
@@ -16162,7 +16167,10 @@ from the timeline at a glance even without reading badge text. A
 small inline error indicator (red AlertCircle) decorates rows
 whose `payload.error` is populated, and failed `tool_call` rows
 alike, so failures surface without expanding the row. The session detail drawer's MCP SERVERS panel
-lists every fingerprint from `context.mcp_servers`.
+lists every server of `context.mcp_servers`: a fingerprint with its
+fields, and a server given by its name alone with that name, a dash for its
+transport and protocol and `no URL` in the place of a policy decision. A
+name alone is not listed beside an entry of the same name that says more.
 
 ### Per-event `framework` field
 

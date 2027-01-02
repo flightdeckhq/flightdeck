@@ -86,19 +86,29 @@ const (
 )
 
 // withoutCredentials returns a command with <redacted> for each credential in
-// it, its arguments joined by spaces. ok is false when it holds none. With
-// references a credential that is given as ${NAME} stays, as it is no value.
+// it, its arguments joined by spaces and without quotes. ok is false when that
+// is the text already, or when it holds no credential. With references a
+// credential that is given as ${NAME} stays, as it is no value.
 //
 // The result read again gives itself, so a text copied from an event names the
 // server the event is about.
 func withoutCredentials(command string, references bool) (line string, ok bool) {
 	for {
-		found, again := replaceCredentials(words(command), references)
+		next, again := rewritten(command, words(command), references)
 		if !again {
 			return line, ok
 		}
-		line, command, ok = found, found, true
+		line, command, ok = next, next, true
 	}
+}
+
+// rewritten returns text, whose arguments are given, as one reading writes it.
+// ok is false when it stays or they hold no credential.
+func rewritten(text string, arguments []string, references bool) (line string, ok bool) {
+	line = replaceCredentials(arguments, references)
+	held := strings.Contains(line, redacted) ||
+		references && strings.Contains(replaceCredentials(arguments, false), redacted)
+	return line, held && line != text
 }
 
 // words returns the arguments in a text, without the quotes around them.
@@ -146,9 +156,8 @@ func closing(text, quote string, start int) int {
 	}
 }
 
-// replaceCredentials reads a command's arguments once. ok is false when it
-// finds nothing.
-func replaceCredentials(arguments []string, references bool) (line string, ok bool) {
+// replaceCredentials reads a command's arguments once.
+func replaceCredentials(arguments []string, references bool) string {
 	var out []string
 	rest := make([]string, 0, len(arguments))
 	// Reversed, so that the words in an argument can be put in its place.
@@ -183,8 +192,8 @@ func replaceCredentials(arguments []string, references bool) (line string, ok bo
 			if len(rest) > 0 && takesNext(value, what, rest[len(rest)-1]) {
 				value += " " + pop()
 			}
-			if value != "" && value != redacted && (!references || !keptRE.MatchString(value)) {
-				value, ok = redacted, true
+			if value != "" && (!references || !keptRE.MatchString(value)) {
+				value = redacted
 			}
 			out = append(out, before+value)
 			continue
@@ -201,9 +210,7 @@ func replaceCredentials(arguments []string, references bool) (line string, ok bo
 		lineFollows = commandOptionRE.MatchString(word)
 		out = append(out, word)
 	}
-	text := strings.Join(out, " ")
-	line = withoutTokens(withoutURLCredentials(text, references), references)
-	return line, ok || line != text
+	return withoutTokens(withoutURLCredentials(strings.Join(out, " "), references), references)
 }
 
 // isOption reports whether an argument is an option, and so not the value of

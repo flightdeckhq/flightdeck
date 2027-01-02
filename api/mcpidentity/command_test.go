@@ -57,8 +57,9 @@ func loadCommandVectors(t *testing.T) commandFile {
 func (v commandVector) read(references bool) *string {
 	command, found := v.Text, false
 	if v.Args != nil {
-		if command, found = replaceCredentials(v.Args, references); !found {
-			command = strings.Join(v.Args, " ")
+		command = strings.Join(v.Args, " ")
+		if line, ok := rewritten(command, v.Args, references); ok {
+			command, found = line, true
 		}
 	}
 	if line, again := withoutCredentials(command, references); again {
@@ -122,13 +123,14 @@ func TestAnEntryForACommandIsStoredWithoutItsCredentials(t *testing.T) {
 		if v.Shown == nil || strings.Contains(v.Text, ":-") {
 			continue // the text of a default stands for the reference in a client
 		}
-		if !IsForAnyCredential(stored) {
-			t.Errorf("%s: %q is not for any credential", v.ID, stored)
-		}
 		want := canonicalCommand(*v.Replaced)
+		if !IsForAnyCredential(*v.Shown) {
+			want = canonicalCommand(*v.Shown) // a reference only, without its quotes
+		}
 		if got := matchForm(stored, KindEntry, nil); show(got) != want {
 			t.Errorf("%s: %q matches as %q, want %q", v.ID, stored, show(got), want)
 		}
+		want = canonicalCommand(*v.Replaced)
 		if got, ok := ReplacedForm(ShownForm(stored, KindEntry, "")); !ok || got != want {
 			t.Errorf("%s: %q has the replaced form %q, want %q", v.ID, stored, got, want)
 		}
@@ -142,11 +144,29 @@ func TestReferencesOfAnEntryAreStoredAsTyped(t *testing.T) {
 		"npx srv --token ${TOKEN:-sk-SECRET}":                     "stdio://npx srv --token <redacted>",
 		"npx srv --token ${TOKEN} --key sk-SECRET":                "npx srv --token ${TOKEN} --key <redacted>",
 		"npx srv --token $TOKEN":                                  "stdio://npx srv --token <redacted>",
+		"npx srv --header \"Authorization: Bearer ${TOKEN}\"":     "npx srv --header Authorization: Bearer ${TOKEN}",
+		"npx srv --header \"X-Key: <redacted>\"":                  "stdio://npx srv --header X-Key: <redacted>",
 		"STDIO://srv \"my dir\" --key 'sk-SECRET and more'":       "stdio://srv my dir --key <redacted>",
 		"npx srv \"my dir\"":                                      "stdio://npx srv \"my dir\"",
 	} {
 		if got, err := StoredForm(text); err != nil || got != want {
 			t.Errorf("StoredForm(%q) = %q, %v, want %q", text, got, err, want)
+		}
+	}
+}
+
+func TestQuotesAroundACredentialKeepAnOlderEntryFromApplying(t *testing.T) {
+	for stored, want := range map[string]bool{
+		`stdio://npx srv --header "X-Key: sk-SECRET"`:          true,
+		`npx srv --dir ${DIR:-a  b} --key 'sk-SECRET'`:         true,
+		`stdio://npx srv --header X-Key: sk-SECRET`:            false,
+		`npx srv --dir ${DIR:-a  b} --key sk-SECRET`:           false,
+		`stdio://npx srv --name "a b"`:                         false,
+		`https://h.example/"a b"?token=sk-SECRET`:              false,
+		`stdio://npx srv --header "X-Key: <redacted>" --dir x`: true,
+	} {
+		if got := HasQuotedCredential(stored); got != want {
+			t.Errorf("HasQuotedCredential(%q) = %v, want %v", stored, got, want)
 		}
 	}
 }

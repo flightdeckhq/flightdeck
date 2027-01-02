@@ -36,7 +36,7 @@ describe("contracts/mcp_command_vectors.json", () => {
       const replaced = replacedForm(given(vec), {});
       const wanted = vec.replaced ?? vec.shown;
       assert.equal(replaced, wanted && matchForm(wanted, "command", {}));
-      if (vec.shown !== null) assert.equal(matchForm(shown, "entry", {}), replaced);
+      if (vec.shown?.includes("<redacted>")) assert.equal(matchForm(shown, "entry", {}), replaced);
     });
   }
 

@@ -67,7 +67,8 @@ const PORT_END_RE = /^:[0-9\0]*$/;
 
 /**
  * A command with `<redacted>` for each credential in it, its arguments joined
- * by spaces; null when it holds none.
+ * by spaces, without the quotes of a text; null when that is the text already,
+ * or when it holds no credential.
  *
  * The result read again gives itself, so a text copied from an event names the
  * server the event is about.
@@ -79,14 +80,23 @@ const PORT_END_RE = /^:[0-9\0]*$/;
  * @returns {string|null}
  */
 export function withoutCredentials(command, { references }) {
-  let line = null;
-  let text = command;
-  if (Array.isArray(command)) {
-    line = replaced(command, references);
-    text = line ?? command.join(" ");
-  }
-  for (let found; (found = replaced(words(text), references)) !== null; ) line = text = found;
-  return line;
+  let text = Array.isArray(command) ? command.join(" ") : command;
+  // The arguments are read once as they are, which says where one with a space
+  // in it ends.
+  let result = Array.isArray(command) ? rewritten(text, command, references) : null;
+  text = result ?? text;
+  for (let line; (line = rewritten(text, words(text), references)) !== null; ) result = text = line;
+  return result;
+}
+
+/**
+ * `text`, whose arguments are `read`, as one reading writes it; null when it
+ * stays or they hold no credential.
+ */
+function rewritten(text, read, references) {
+  const line = replaced(read, references);
+  const held = line.includes(REDACTED) || (references && replaced(read, false).includes(REDACTED));
+  return held && line !== text ? line : null;
 }
 
 /**
@@ -132,9 +142,8 @@ function closing(text, quote, start) {
   return -1;
 }
 
-/** One reading of a command's arguments; null when it finds nothing. */
+/** One reading of a command's arguments. */
 function replaced(command, references) {
-  let changed = false;
   const out = [];
   // Reversed, so that the words in an argument can be put in its place.
   const rest = command.toReversed();
@@ -154,10 +163,7 @@ function replaced(command, references) {
         gap = " ";
       }
       if (rest.length && takesNext(value, found.what, rest.at(-1))) value += ` ${rest.pop()}`;
-      if (value !== "" && value !== REDACTED && !(references && KEPT_RE.test(value))) {
-        value = REDACTED;
-        changed = true;
-      }
+      if (value !== "" && !(references && KEPT_RE.test(value))) value = REDACTED;
       out.push(found.before + gap + value);
       continue;
     }
@@ -174,9 +180,7 @@ function replaced(command, references) {
     lineFollows = COMMAND_OPTION_RE.test(word);
     out.push(word);
   }
-  const text = out.join(" ");
-  const line = withoutTokens(withoutUrlCredentials(text, references), references);
-  return changed || line !== text ? line : null;
+  return withoutTokens(withoutUrlCredentials(out.join(" "), references), references);
 }
 
 /**

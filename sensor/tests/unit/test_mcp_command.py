@@ -62,7 +62,7 @@ def test_the_forms_of_a_servers_address_follow_the_rule(vec: dict[str, Any]) -> 
     replaced = replaced_form(given, None)
     wanted = vec.get("replaced", vec["shown"])
     assert replaced == (None if wanted is None else match_form(wanted, "command", None))
-    if vec["shown"] is not None:
+    if "<redacted>" in (vec["shown"] or ""):
         assert match_form(shown, "entry", None) == replaced
 
 

@@ -64,7 +64,7 @@ Two things follow:
 Version 0.12.2 and earlier stored a command as it was typed, credential included. Such an entry stays as it is until you type its address again, also when you change another entry of its policy, and it keeps applying to the server that is started with that credential. The API and the dashboard show it to everyone who can read the policy. What to do, in this order:
 
 1. **Update the sensor and the plugins.** Clients of version 0.12.2 and earlier recognise only an entry as it was typed. For a command with a credential they do not recognise one that you add or type again with the new server: there a deny entry blocks nothing, and an allow entry lets nothing through. An entry with a `${NAME}` for the credential applies in old and new clients, where the variable holds it on the agent's machine.
-2. **Type the entry again:** open it in the dashboard and write `<redacted>` in the place of the credential. Saving the text unchanged keeps the credential.
+2. **Type the entry again:** open it in the dashboard and write `<redacted>` in the place of the credential. Saving the text unchanged keeps the credential. Look for entries with quotes around an argument, `--header "Authorization: Bearer abc"`, in particular: version 0.12.2 and earlier kept the quotes, and such an entry never applied to a server. Typed again, it does.
 3. **Change the credential.** Not before: the old entry does not apply to a server that is started with another one, so a server you block would be reached.
 
 An address stored with an event or a session stays too. Changing the credential is what makes it worthless.

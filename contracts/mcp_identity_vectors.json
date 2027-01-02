@@ -282,6 +282,9 @@
     {"id": "credential-by-reference-in-a-command", "entry": "npx srv --token ${TOKEN}", "kind": "command", "text": "npx srv --token ${TOKEN}", "env": {"TOKEN": "one"}, "applies": ["allow", "deny"]},
     {"id": "credential-by-reference-and-its-value-in-a-command", "entry": "npx srv --token ${TOKEN}", "kind": "command", "text": "npx srv --token one", "env": {"TOKEN": "one"}, "applies": ["allow", "deny"], "preview": []},
     {"id": "credential-by-bare-variable-in-a-command", "entry": "npx srv --token $TOKEN", "kind": "command", "text": "npx srv --token $TOKEN", "env": {"TOKEN": "one"}, "applies": ["allow", "deny"]},
+    {"id": "credential-as-typed-in-quotes", "entry": "npx srv --header \"X-Key: one\"", "kind": "command", "text": "npx srv --header X-Key: one", "applies": []},
+    {"id": "credential-replaced-in-a-header", "entry": "npx srv --header X-Key: <redacted>", "kind": "command", "text": "npx srv --header X-Key: one", "applies": ["allow", "deny"]},
+    {"id": "credential-by-reference-in-a-header", "entry": "npx srv --header Authorization: Bearer ${TOKEN}", "kind": "command", "text": "npx srv --header Authorization: Bearer one", "env": {"TOKEN": "one"}, "applies": ["allow", "deny"], "preview": []},
     {"id": "credential-replaced-beside-a-reference", "entry": "npx srv --token ${TOKEN} --key <redacted> --dir ${DIR}", "kind": "command", "text": "npx srv --token one --key two --dir /srv", "env": {"TOKEN": "other", "DIR": "/srv"}, "applies": ["allow", "deny"], "preview": []},
     {"id": "credential-replaced-beside-the-same-reference", "entry": "npx srv --key <redacted> --dir ${DIR}", "kind": "command", "text": "npx srv --key two --dir ${DIR}", "env": {"DIR": "/srv"}, "applies": ["allow", "deny"]}
   ],

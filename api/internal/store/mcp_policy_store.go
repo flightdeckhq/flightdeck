@@ -391,6 +391,7 @@ func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerp
 	server := shownAsEntry(shownForm)
 	found := decided(func(e MCPPolicyEntry) bool {
 		return !mcpidentity.IsForAnyCredential(e.ServerURLCanonical) &&
+			!mcpidentity.HasQuotedCredential(e.ServerURLCanonical) &&
 			slices.ContainsFunc(mcpidentity.EntryTexts(e.ServerURLCanonical), func(text string) bool {
 				return shownAsEntry(mcpidentity.ShownForm(text, mcpidentity.KindEntry, e.ServerName)) == server
 			})

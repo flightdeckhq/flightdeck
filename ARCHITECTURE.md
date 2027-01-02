@@ -17011,8 +17011,9 @@ A reference is never split. Replaced are:
   itself (`sh -c "srv --token x"`), and one after an option like `-c` or `/c`
   always is.
 
-When something is replaced, the command is written as its arguments with one
-space between them and no quotes, and read again until nothing more is found.
+When a credential is found, replaced or given by reference, the command is
+written as its arguments with one space between them and no quotes, which a
+client's arguments have not either, and read again until nothing more is found.
 So reading a shown or stored form once more gives the same form, and an address
 copied from the dashboard names the same server. Two commands that differ only
 in a credential have one shown form.
@@ -17042,7 +17043,8 @@ known to the agent only, and what follows it may be a password. A default is
 not looked into, because without a part of it the entry would name another
 server: `${BASE:-https://user:pw@host}/mcp` is stored and returned as it is,
 so a default must not hold a credential. A command in which a credential is
-found is stored with `<redacted>` for it, its references as typed elsewhere;
+found is stored with `<redacted>` for it and without quotes, its references as
+typed;
 another command with references is kept as typed, trimmed. Storing a stored
 form changes nothing. It answers 400, naming
 the entry, to a URL it cannot read, to a `named://` address whose authority it
@@ -17086,7 +17088,9 @@ and their sensor does not match one for an IPv6 address.
 **Entries stored with a credential in a command.** Version 0.12.2 and earlier
 stored a command's arguments as they were typed. Such an entry stays as it is,
 is returned by the API as it is, and applies as before (see A command with a
-credential), until somebody types it again.
+credential), until somebody types it again. Quotes around an argument were stored
+too. An entry with them is for no server, as a client knows the arguments without
+quotes, and `/resolve` does not find it for one either.
 
 **Servers known by a name alone.** `named://` addresses a server that has
 no URL or command to read, by a name its platform gives it:

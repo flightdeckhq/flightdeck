@@ -98,6 +98,11 @@
     {"id": "command-with-its-arguments", "args": ["srv --token sk-SECRET"], "shown": "srv --token <redacted>"},
     {"id": "quote-that-nothing-closes", "text": "srv --name it's \"here --token sk-SECRET", "shown": "srv --name it's \"here --token <redacted>"},
     {"id": "result-read-again", "text": "npx mcp-remote https://h.example/mcp?k=<redacted> --header Authorization: <redacted> --token <redacted> --key=<redacted> https://<redacted>@h.example", "shown": null},
+    {"id": "result-in-quotes", "text": "npx mcp-remote https://h.example/mcp --header \"Authorization: <redacted>\" --name \"a b\"", "shown": "npx mcp-remote https://h.example/mcp --header Authorization: <redacted> --name a b"},
+    {"id": "result-in-a-url-in-quotes", "text": "srv 'https://<redacted>@h.example/a?k=<redacted>' --name 'a b'", "shown": "srv https://<redacted>@h.example/a?k=<redacted> --name a b"},
+    {"id": "reference-in-quotes", "text": "npx mcp-remote https://h.example/mcp --header \"Authorization: Bearer ${TOKEN}\" --name \"a b\"", "shown": "npx mcp-remote https://h.example/mcp --header Authorization: Bearer ${TOKEN} --name a b", "replaced": "npx mcp-remote https://h.example/mcp --header Authorization: <redacted> --name a b"},
+    {"id": "quotes-without-a-credential", "text": "srv --name \"a b\"", "shown": null},
+    {"id": "quotes-in-an-argument-without-a-credential", "args": ["srv", "--say", "it is 'a  b'"], "shown": null},
     {"id": "no-credential", "args": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/my data"], "shown": null},
     {"id": "no-arguments", "args": ["srv"], "shown": null}
   ],

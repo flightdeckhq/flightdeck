@@ -99,7 +99,8 @@ _KEPT_RESULTS = 64
 @functools.lru_cache(maxsize=_KEPT_RESULTS)
 def without_credentials(command: str | tuple[str, ...], *, references: bool) -> str | None:
     """``command`` with :data:`REDACTED` for each credential in it, its
-    arguments joined by spaces; None when it holds none.
+    arguments joined by spaces, without the quotes of a text; None when that is
+    the text already, or when it holds no credential.
 
     ``command`` is the program and its arguments, or a text of them. With
     ``references`` a credential that is given as ``${NAME}`` stays, as it is no
@@ -108,13 +109,22 @@ def without_credentials(command: str | tuple[str, ...], *, references: bool) -> 
     The result read again gives itself, so a text copied from an event names
     the server the event is about.
     """
-    line = None
-    if not isinstance(command, str):
-        line = _replaced(command, references)
-        command = " ".join(command) if line is None else line
-    while (found := _replaced(_words(command), references)) is not None:
-        line = command = found
-    return line
+    result = None
+    text = command if isinstance(command, str) else " ".join(command)
+    if not isinstance(command, str) and (line := _rewritten(text, command, references)):
+        # Read once as they are, which says where one with a space in it ends.
+        result = text = line
+    while line := _rewritten(text, _words(text), references):
+        result = text = line
+    return result
+
+
+def _rewritten(text: str, words: Sequence[str], references: bool) -> str | None:
+    """``text``, whose arguments are ``words``, as one reading writes it; None
+    when it stays or they hold no credential."""
+    line = _replaced(words, references)
+    held = REDACTED in line or (references and REDACTED in _replaced(words, False))
+    return line if held and line != text else None
 
 
 def _mask(text: str) -> str:
@@ -168,9 +178,8 @@ class _Found(NamedTuple):
     what: _Takes
 
 
-def _replaced(words: Sequence[str], references: bool) -> str | None:
-    """One reading of a command's arguments; None when it finds nothing."""
-    changed = False
+def _replaced(words: Sequence[str], references: bool) -> str:
+    """One reading of a command's arguments."""
     out: list[str] = []
     # Reversed, so that the words in an argument can be put in its place.
     rest = list(reversed(words))
@@ -187,8 +196,8 @@ def _replaced(words: Sequence[str], references: bool) -> str | None:
                 value, gap = rest.pop(), " "
             if rest and _takes_next(value, found.what, rest[-1]):
                 value = f"{value} {rest.pop()}"
-            if value not in ("", REDACTED) and not (references and _KEPT_RE.fullmatch(value)):
-                value, changed = REDACTED, True
+            if value and not (references and _KEPT_RE.fullmatch(value)):
+                value = REDACTED
             out.append(found.before + gap + value)
             continue
         if _has_whitespace(word) and (inner := _words(word)) != [word]:
@@ -198,9 +207,8 @@ def _replaced(words: Sequence[str], references: bool) -> str | None:
             takes = _taken_by(option[1], option[2])
         line_follows = _COMMAND_OPTION_RE.fullmatch(word) is not None
         out.append(word)
-    text = " ".join(out)
-    line = _without_tokens(_without_url_credentials(text, references), references)
-    return line if changed or line != text else None
+    line = _without_url_credentials(" ".join(out), references)
+    return _without_tokens(line, references)
 
 
 def _has_whitespace(text: str) -> bool:

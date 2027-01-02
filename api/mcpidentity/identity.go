@@ -168,6 +168,19 @@ func IsForAnyCredential(storedForm string) bool {
 	return strings.Contains(storedForm, redacted)
 }
 
+// HasQuotedCredential reports whether a policy entry is for a command with a
+// credential and has quotes around an argument. Version 0.12.2 and earlier stored
+// them as they were typed. A client knows a command's arguments without quotes, so
+// such an entry applies to no server, though its shown form is a server's.
+func HasQuotedCredential(storedForm string) bool {
+	text := dropStdioPrefix(trim(storedForm))
+	if readsAsURL(text) || couldBeURL(text) {
+		return false
+	}
+	_, held := withoutCredentials(text, false)
+	return held && collapse(strings.Join(words(text), " ")) != collapse(text)
+}
+
 // ShownForm returns the form that may leave the process. It is computed
 // without an environment: a reference stays ${NAME}, its default left out.
 // A URL that cannot be read becomes named://unreadable/<serverName>, since

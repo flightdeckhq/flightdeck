@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Fleet } from "@/pages/Fleet";
 import { FEED_MAX_EVENTS, PAUSE_QUEUE_MAX_EVENTS } from "@/lib/constants";
 import { eventsCache } from "@/hooks/useSessionEvents";
+import { openLiveBatches } from "@/lib/live-batch";
 import type { AgentEvent, FeedEvent } from "@/lib/types";
 
 // What the Fleet page does with a batch of live events: one render for all
@@ -107,6 +108,18 @@ describe("the Fleet page and a batch of live events", () => {
     batch(events(0, 3));
     batch(events(1, 4));
     expect(shown()).toEqual(ids(events(0, 5)));
+  });
+
+  it("shows what arrived before a pause and was still waiting", () => {
+    const [first, waiting] = events(0, 2) as [AgentEvent, AgentEvent];
+    const live = openLiveBatches((frames) => page.onEvents(frames.map((frame) => JSON.parse(frame))));
+    act(() => live.receive(JSON.stringify(first)));
+    act(() => live.receive(JSON.stringify(waiting)));
+    expect(shown()).toEqual([first.id]);
+    fireEvent.click(screen.getByTestId("pause-btn"));
+    expect(shown()).toEqual([first.id, waiting.id]);
+    expect(screen.queryByTestId("queue-count")).toBeNull();
+    live.end();
   });
 
   it("holds the batches back while paused, up to the queue's cap", () => {

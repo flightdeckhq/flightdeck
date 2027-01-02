@@ -66,9 +66,10 @@ export function openLiveBatches(apply: (frames: string[]) => void): LiveBatches 
 }
 
 /**
- * Apply now what has arrived and is waiting for its batch. For a view
- * that takes an answer of the API which may already count an event that
- * waits, and that would count it again when its batch comes.
+ * Apply now what has arrived and is waiting for its batch. For a view that
+ * is about to take an answer of the API: the answer may already count an
+ * event that waits, which would be counted again when its batch comes. And
+ * for a pause, which parts what arrived before it from what comes after.
  */
 export function applyWaitingFrames(): void {
   flushOpen?.();

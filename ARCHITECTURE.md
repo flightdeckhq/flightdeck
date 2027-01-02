@@ -10956,7 +10956,8 @@ holds only the newest by the time it renders. A store subscriber hears of
 each `lastEvent`, `lastUpdate` and `lastSessionChange` in turn. A view
 that adds an event's figures to an answer of the API (the per-agent
 summaries) applies what is waiting before it takes the answer
-(`applyWaitingFrames`): the answer may already count such an event.
+(`applyWaitingFrames`): the answer may already count such an event. So does
+Fleet before it pauses, since what arrived earlier belongs to the feed.
 
 While the hub stays subscribed, an open stream carries every change made
 after it opened. The bus delivers a notification only to the
@@ -10994,12 +10995,13 @@ subscription. At a stop the streams end without a close code.
 nor a goroutine for long: at most 64 messages wait for it
 (`ws.clientQueueSize`), the hub drops a client whose queue is full, and the
 write that cannot finish closes the connection at its deadline, which ends
-the handler too. The queue is what comes on top of the connection's own
-buffers, SLOWCLIENT. A page that takes the stream in batches reads
-each message as it arrives and does not come near either, however long a
-burst lasts; a full queue means a client that has stopped reading, or a
-link slower than the stream. The page then reconnects and loads again what
-it missed.
+the handler too. The queue comes on top of the connection's own buffers,
+which hold far more (over a thousand messages on Linux), so a full queue
+means a client that has stopped reading, or a link slower than the stream.
+A burst, however long, does not make a dashboard one, since it reads each
+message as it arrives and renders for many at once. A page that is dropped
+reconnects and loads again what it missed, so a longer queue would only let
+it fall further behind first.
 
 Per notification the hub makes three indexed reads, none of which scans a
 session's events or an agent's run history: the session by primary key
@@ -20917,7 +20919,7 @@ event it stores on the live stream, so a run of that size posted while
 specs run sends two thousand frames to every page that has the stream
 on, and pushes what another spec waits for out of that page's live feed.
 One spec posts such a burst all the same, since how the Fleet page takes
-it is its subject (T225): it dates the events out of the one-minute window
+it is its subject: it dates the events out of the one-minute window
 in which the others read the feed, and removes them.
 
 `_fixtures.ts` provides `bringSwimlaneRowIntoView(page, agentName)`

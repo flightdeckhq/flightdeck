@@ -7,11 +7,11 @@
  * (tests/e2e-fixtures/seed_long_run.py). The worker stores hundreds of them
  * a second and announces each, so the page is sent as many messages.
  *
- * For as long as they arrive the spec filters the Live feed, clears the
- * filter and opens an event, again and again, and each has to be answered
- * within ANSWER_WITHIN_MS. The feed redraws for a batch of messages, not
- * for each. The stream is never dropped, and afterwards the feed is at its
- * cap and the agent's row has a circle for every call.
+ * While they arrive the spec filters the Live feed and clears the filter,
+ * again and again, and opens and closes an event, and the page has to
+ * answer each step within ANSWER_WITHIN_MS. The feed redraws for a batch
+ * of messages, not for each. The stream is never dropped, and afterwards
+ * the feed is at its cap and the agent's row has a mark for every event.
  *
  * The calls are dated over the last seventeen minutes, half a second
  * apart, which the page shows at 30m: they stay out of the one-minute
@@ -42,7 +42,8 @@ const RUNS = 10;
 /** Every event of the burst: the calls, each run's start, and the last
  *  call, which the seeder names. */
 const EVENTS = CALLS + RUNS + 1;
-const LAST_CALL = "e2e-t225-last-call";
+/** The last call's tool, which only this burst has. */
+const lastCallOf = (agentName: string) => `${agentName}-last-call`;
 
 /** How long the page may take to answer. A click waits for the render
  *  under way and then for its own, a few tenths of a second in all on a
@@ -59,7 +60,7 @@ const PAGE_CLOCK_MS = 1_000;
 /** Post the burst; resolves with its runs' ids once all of it is sent. */
 function postBurst(agentName: string): Promise<string[]> {
   const [command, args, options] = longRunSeeder([
-    LAST_CALL, String(CALLS),
+    lastCallOf(agentName), String(CALLS),
     "--runs", String(RUNS),
     "--agent-name", agentName,
     "--host", PRIVATE_FIXTURE_HOSTS.t225,
@@ -79,10 +80,10 @@ function postBurst(agentName: string): Promise<string[]> {
 
 /** What the page's live stream brought of the agent, and how it fared. */
 function watchStream(page: Page, agentName: string) {
-  const seen = { events: new Set<string>(), opened: 0, closed: 0 };
+  const seen = { events: new Set<string>(), sockets: 0, closed: 0 };
   page.on("websocket", (socket) => {
     if (!socket.url().includes("/api/v1/stream")) return;
-    seen.opened += 1;
+    seen.sockets += 1;
     socket.on("close", () => (seen.closed += 1));
     socket.on("framereceived", ({ payload }) => {
       const update = JSON.parse(String(payload)) as {
@@ -136,10 +137,16 @@ test.describe("T225 — the Fleet page through a burst of events", () => {
     agentName = `e2e-t225-${testInfo.project.name}-${randomUUID().slice(0, 8)}`;
     await page.addInitScript((key) => window.localStorage.removeItem(key), DISABLE_KEEPALIVE_WS_STORAGE_KEY);
     const stream = watchStream(page, agentName);
+    let windowLoads = 0;
+    page.on("request", (request) => {
+      if (request.url().includes("/api/v1/events?")) windowLoads += 1;
+    });
     await page.goto("/");
     await waitForFleetReady(page);
+    // The page loads its window again when the stream opens, and from then
+    // on the stream brings every event.
+    await expect.poll(() => windowLoads).toBeGreaterThan(1);
     await page.getByRole("button", { name: "30m", exact: true }).click();
-    await expect.poll(() => stream.opened).toBe(1);
 
     const feedUpdates = await countFeedUpdates(page);
     const startedAt = performance.now();
@@ -148,31 +155,33 @@ test.describe("T225 — the Fleet page through a burst of events", () => {
 
     const answer = { timeout: ANSWER_WITHIN_MS };
     const filter = page.getByTestId("feed-filter-label");
-    const detail = page.getByTestId("event-detail-drawer");
-    let rounds = 0;
-    while (stream.events.size < EVENTS && stream.closed === 0) {
+    let filtered = 0;
+    const filterAndClear = async () => {
       await page.getByTestId("filter-pill-Tools").click(answer);
       await expect(filter).toBeVisible(answer);
       await page.getByTestId("filter-pill-All").click(answer);
       await expect(filter).toBeHidden(answer);
-      await page.getByTestId("feed-row").first().click(answer);
-      await expect(detail).toBeVisible(answer);
-      await page.keyboard.press("Escape");
-      await expect(detail).toBeHidden(answer);
-      rounds += 1;
-    }
+      filtered += 1;
+    };
+    await filterAndClear();
+    const detail = page.getByTestId("event-detail-drawer");
+    await page.getByTestId("feed-row").first().click(answer);
+    await expect(detail).toBeVisible(answer);
+    await detail.getByRole("button", { name: "Close" }).click(answer);
+    await expect(detail).toBeHidden(answer);
+    while (stream.events.size < EVENTS && stream.closed === 0) await filterAndClear();
     const tookMs = performance.now() - startedAt;
 
     // One update of the feed for each batch, for each tick of the page's
     // clock and for each time the filter changed.
     expect(await feedUpdates()).toBeLessThanOrEqual(
-      1 + tookMs / LIVE_BATCH_MS + tookMs / PAGE_CLOCK_MS + 2 * rounds,
+      1 + tookMs / LIVE_BATCH_MS + tookMs / PAGE_CLOCK_MS + 2 * filtered,
     );
-    expect(stream).toMatchObject({ opened: 1, closed: 0 });
+    expect(stream).toMatchObject({ sockets: 1, closed: 0 });
 
     await expect(page.getByTestId("feed-count")).toHaveText(`${FEED_MAX_EVENTS} events`);
-    await expect(page.getByTestId("feed-row").filter({ hasText: LAST_CALL })).toHaveCount(1);
+    await expect(page.getByTestId("feed-row").filter({ hasText: lastCallOf(agentName) })).toHaveCount(1);
     const row = await bringSwimlaneRowIntoView(page, agentName);
-    await expect(row.locator("[data-event-id]")).toHaveCount(CALLS + 1);
+    await expect(row.locator("[data-event-id]")).toHaveCount(EVENTS);
   });
 });

@@ -51,12 +51,17 @@ var subscriptionLostFrame = websocket.FormatCloseMessage(websocket.CloseServiceR
 // as the one a subscription of the bus holds.
 const broadcastChannelBuffer = 256
 
-// clientQueueSize bounds each client's outbound queue. WritePump empties it
-// as fast as the client reads, so it fills only for a client that has
-// stopped reading or cannot keep up. Such a client is dropped at the next
-// message, and catches up by reconnecting. A message is a few kilobytes, so
-// 64 take a burst of changes and keep a stalled client to a few hundred
-// kilobytes of the hub's memory.
+// clientQueueSize bounds each client's outbound queue. It holds a message
+// per stored event or state change, hundreds a second while a run is busy.
+// WritePump empties it into the connection, whose own buffers take far more
+// (over a thousand messages on Linux), so it fills only once those are full
+// too: for a client that has stopped reading, or whose link is slower than
+// the stream. A burst, however long, does not make an open dashboard one: it
+// reads each message as it arrives and renders for many at once. A client
+// whose queue is full is dropped at the next message, and catches up by
+// reconnecting. A message is a few kilobytes, so 64 keep a stalled client to
+// a few hundred kilobytes of the hub's memory; more would only let it fall
+// further behind before it is dropped.
 const clientQueueSize = 64
 
 // Fleet update message types broadcast to dashboard WebSocket clients.

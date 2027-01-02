@@ -31,6 +31,7 @@ import {
   type TimeRange,
 } from "@/lib/constants";
 import { useLeftPanelWidth } from "@/lib/leftPanelWidth";
+import { applyWaitingFrames } from "@/lib/live-batch";
 import { useSwimlaneScroll } from "@/lib/useSwimlaneScroll";
 import { mergeFeedEvents, mergeIntoEventsCache } from "@/hooks/useSessionEvents";
 
@@ -499,6 +500,8 @@ export function Fleet() {
   }
 
   function handlePause() {
+    // What arrived before the pause belongs to the feed, not the queue.
+    applyWaitingFrames();
     // Anchor the pause to effectiveNowMs, not wall clock: pausing
     // during catch-up must freeze the virtual clock where it is,
     // otherwise the timeline would teleport forward to Date.now().

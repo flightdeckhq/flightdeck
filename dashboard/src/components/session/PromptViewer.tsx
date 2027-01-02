@@ -2845,12 +2845,12 @@ function InteractionMessageStep({ step }: { step: Record<string, unknown> }) {
 }
 
 /** A thought: its summary, set apart from an answer, when the call asked
- *  for one. */
+ *  for one, and any other field it carries. */
 function InteractionThought({ step }: { step: Record<string, unknown> }) {
   const summary = Array.isArray(step.summary) ? step.summary : [];
-  if (summary.length === 0) return <Muted>{NO_SUMMARY}</Muted>;
   return (
     <div className="space-y-2">
+      {summary.length === 0 && <Muted>{NO_SUMMARY}</Muted>}
       {summary.map((piece, i) =>
         isPlainObject(piece) && typeof piece.text === "string" ? (
           <div key={i} className="rounded-md p-2.5" style={{ ...textBoxStyle, color: "var(--text-secondary)" }}>
@@ -2860,6 +2860,7 @@ function InteractionThought({ step }: { step: Record<string, unknown> }) {
           <InteractionContentPiece key={i} piece={piece} />
         ),
       )}
+      <OtherStepFields fields={otherStepFields(step, Array.isArray(step.summary) ? ["summary"] : [])} />
     </div>
   );
 }

@@ -214,6 +214,22 @@ describe("PromptViewer: a Gemini interaction, in the API's terms", () => {
     expect(summary.style.color).toBe("var(--text-secondary)");
   });
 
+  it("a field the view has no place for follows what its step shows", async () => {
+    await open(
+      interaction("Go.", [
+        { type: "thought", effort: "high", signature: "QUJD" },
+        { type: "thought", summary: "not a list" },
+        { type: "model_output", content: [text("Done.")], a_new_field: 7 },
+        { type: "url_context_call", id: "u1", arguments: { urls: ["https://example.com/"] }, a_new_field: 8 },
+      ]),
+    );
+    const shown = steps().map((el) => el.textContent);
+    expect(shown[0]).toBe("thought(no summary)effort:highsignature · opaque bytes, in JSON");
+    expect(shown[1]).toBe("thought(no summary)summary:not a list");
+    expect(shown[2]).toBe("model_outputDone.a_new_field:7");
+    expect(shown[3]).toContain("a_new_field:8");
+  });
+
   it("a stream cut inside its arguments shows the text received", async () => {
     await open(interaction("Weather?", [{ type: "function_call", id: "f1", name: "get_weather", arguments: '{"city": "Pa' }], { status: "in_progress" }));
     expect(within(steps()[0]!).getByTestId("content-block-tool-use")).toHaveTextContent('get_weather{"city": "Pa');

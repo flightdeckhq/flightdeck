@@ -878,6 +878,27 @@ export function createPrivateAgent(label: string, runs: number): PrivateAgent {
   };
 }
 
+/** The agent the specs about what one run or one event shows put their runs
+ *  on (``createRunsOn``). */
+export const RUN_CONTENT_AGENT = "e2e-test-run-content";
+
+/**
+ * ``createPrivateAgent``, on an agent that every call with ``agentName``
+ * shares: its id follows from the name, and only the runs are the caller's.
+ * However many specs, tests and theme projects put runs on it, it is one
+ * agent of the stack. Fleet loads the 200 agents seen last, and T34 needs
+ * the one seen longest ago among them, so a spec that opens its own run or
+ * event by its address takes its runs from here.
+ */
+export function createRunsOn(agentName: string, runs: number): PrivateAgent {
+  return {
+    agentId: uuid5(`flightdeck-e2e/shared/${agentName}`, FLIGHTDECK_NAMESPACE),
+    agentName,
+    flavor: agentName.replace("e2e-test-", "e2e-"),
+    sessionIds: Array.from({ length: runs }, () => randomUUID()),
+  };
+}
+
 /**
  * A sub-agent of the private agent ``parent``, named
  * ``<parent name>/<role>``, with one run under each of ``parentSessionIds``

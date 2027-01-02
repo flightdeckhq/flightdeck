@@ -2,16 +2,16 @@
  * T227 — The run drawer's MCP SERVERS panel lists a server that the run gave
  * by its name alone.
  *
- * Fixture: an agent of this spec run's own (``createPrivateAgent``) with one
- * run whose ``context.mcp_servers`` holds two names, as a sensor of version
- * 0.11 or earlier sends a Claude Agent SDK run's, and one server described by
- * its fields.
+ * Fixture: one run of this spec run's own, on the agent such specs share
+ * (``createRunsOn``). Its ``context.mcp_servers`` holds two names, as a
+ * sensor of version 0.11 or earlier sends a Claude Agent SDK run's, and one
+ * server described by its fields.
  *
  * Theme-agnostic: test ids and text only, so it runs under both the
  * neon-dark and clean-light theme projects.
  */
 import { test, expect } from "@playwright/test";
-import { createPrivateAgent, endPrivateAgent, runDrawerOf, startPrivateAgent, type PrivateAgent } from "./_fixtures";
+import { RUN_CONTENT_AGENT, createRunsOn, endPrivateAgent, runDrawerOf, startPrivateAgent, type PrivateAgent } from "./_fixtures";
 
 test.describe("T227 — an MCP server known by its name", () => {
   let agent: PrivateAgent | undefined;
@@ -22,7 +22,7 @@ test.describe("T227 — an MCP server known by its name", () => {
   });
 
   test("is listed with its name, and with nothing made up about the rest", async ({ page }) => {
-    agent = createPrivateAgent("t227-mcp-names", 1);
+    agent = createRunsOn(RUN_CONTENT_AGENT, 1);
     const run = agent.sessionIds[0]!;
     const described = { name: "t227-docs", transport: "http", protocol_version: "2025-11-25" };
     await startPrivateAgent(page, agent, {

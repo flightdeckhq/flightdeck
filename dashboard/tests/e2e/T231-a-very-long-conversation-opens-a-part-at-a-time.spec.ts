@@ -3,16 +3,17 @@
  * messages are drawn, a button draws the next ones, and the tab answers
  * meanwhile.
  *
- * Fixture: an agent of this spec run's own (``createPrivateAgent``) with one
- * run and one ``post_call`` posted through ingestion, whose content is a
- * conversation of 12,000 short messages, over half the megabyte ingestion takes.
- * Drawn whole, it keeps the page from answering for seconds.
+ * Fixture: one run of this spec run's own, on the agent such specs share
+ * (``createRunsOn``), and one ``post_call`` posted through ingestion, whose
+ * content is a conversation of 12,000 short messages, over half the megabyte
+ * ingestion takes. Drawn whole, it keeps the page from answering for
+ * seconds.
  *
  * Theme-agnostic: test ids and text only, so it runs under both the
  * neon-dark and clean-light theme projects.
  */
 import { test, expect } from "@playwright/test";
-import { createPrivateAgent, endPrivateAgent, postPrivatePostCall, startPrivateAgent, type PrivateAgent } from "./_fixtures";
+import { RUN_CONTENT_AGENT, createRunsOn, endPrivateAgent, postPrivatePostCall, startPrivateAgent, type PrivateAgent } from "./_fixtures";
 
 const MESSAGES = 12_000;
 /** PromptViewer's ENTRIES_DRAWN. */
@@ -27,7 +28,7 @@ test.describe("T231 — a very long conversation", () => {
   });
 
   test("draws its first messages and the next at each press, and the keyboard goes on from there", async ({ page }) => {
-    agent = createPrivateAgent("t231-long", 1);
+    agent = createRunsOn(RUN_CONTENT_AGENT, 1);
     const run = agent.sessionIds[0]!;
     await startPrivateAgent(page, agent);
     const event = await postPrivatePostCall(

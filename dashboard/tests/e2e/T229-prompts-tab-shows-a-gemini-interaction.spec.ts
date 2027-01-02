@@ -1,19 +1,20 @@
 /**
  * T229 — The Prompts tab shows a Gemini Interactions call in the API's terms.
  *
- * Fixture: an agent of this spec run's own (``createPrivateAgent``) with two
- * runs, and on each one google-genai ``post_call`` posted through ingestion
- * with the content the sensor stores for ``client.interactions.create``: the
- * request body's ``input``, ``system_instruction`` and ``tools`` as sent, and
- * the interaction as received. The first asks for the weather and the model
- * answers with a function call; the second sends its result and the model
- * answers in text after a Google Search of its own.
+ * Fixture: two runs of this spec run's own, on the agent such specs share
+ * (``createRunsOn``), and on each one google-genai ``post_call`` posted
+ * through ingestion with the content the sensor stores for
+ * ``client.interactions.create``: the request body's ``input``,
+ * ``system_instruction`` and ``tools`` as sent, and the interaction as
+ * received. The first asks for the weather and the model answers with a
+ * function call; the second sends its result and the model answers in text
+ * after a Google Search of its own.
  *
  * Theme-agnostic: test ids and text only, so it runs under both the
  * neon-dark and clean-light theme projects.
  */
 import { test, expect, type Page } from "@playwright/test";
-import { createPrivateAgent, endPrivateAgent, postPrivatePostCall, startPrivateAgent, type PrivateAgent } from "./_fixtures";
+import { RUN_CONTENT_AGENT, createRunsOn, endPrivateAgent, postPrivatePostCall, startPrivateAgent, type PrivateAgent } from "./_fixtures";
 
 const MODEL = "gemini-3.1-flash-lite";
 const FUNCTION = "get_weather_t229";
@@ -66,7 +67,7 @@ test.describe("T229 — the Prompts tab shows a Gemini interaction", () => {
   }
 
   test("its input, its tools by name and the steps of its answer", async ({ page }) => {
-    agent = createPrivateAgent("t229-interaction", 2);
+    agent = createRunsOn(RUN_CONTENT_AGENT, 2);
     await startPrivateAgent(page, agent);
     const [asking, answering] = agent.sessionIds as [string, string];
     const call = { type: "function_call", id: "call_t229", name: FUNCTION, arguments: { city: "Paris T229" } };

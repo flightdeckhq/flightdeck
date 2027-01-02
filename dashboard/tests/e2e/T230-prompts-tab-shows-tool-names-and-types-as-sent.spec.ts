@@ -2,16 +2,17 @@
  * T230 — The Prompts tab shows the name of a tool call that gives it as an
  * object, and sets the types of a parameter that has several apart.
  *
- * Fixture: an agent of this spec run's own (``createPrivateAgent``) with two
- * runs, and on each one ``post_call`` posted through ingestion with its
- * content captured: an OpenAI chat whose assistant message calls two tools
- * that name themselves with an object, and a Responses call that does.
+ * Fixture: two runs of this spec run's own, on the agent such specs share
+ * (``createRunsOn``), and on each one ``post_call`` posted through ingestion
+ * with its content captured: an OpenAI chat whose assistant message calls
+ * two tools that name themselves with an object, and a Responses call that
+ * does.
  *
  * Theme-agnostic: test ids and text only, so it runs under both the
  * neon-dark and clean-light theme projects.
  */
 import { test, expect, type Page } from "@playwright/test";
-import { createPrivateAgent, endPrivateAgent, postPrivatePostCall, startPrivateAgent, type PrivateAgent } from "./_fixtures";
+import { RUN_CONTENT_AGENT, createRunsOn, endPrivateAgent, postPrivatePostCall, startPrivateAgent, type PrivateAgent } from "./_fixtures";
 
 const MODEL = "gpt-5-mini";
 const OPENAI_CALL = { client_type: "flightdeck_sensor", framework: null, model: MODEL, provider: "openai" };
@@ -37,7 +38,7 @@ test.describe("T230 — tool names and types as sent", () => {
   }
 
   test("a call's box and its result carry the name the object holds", async ({ page }) => {
-    agent = createPrivateAgent("t230-names", 2);
+    agent = createRunsOn(RUN_CONTENT_AGENT, 2);
     await startPrivateAgent(page, agent);
     const [chatRun, responsesRun] = agent.sessionIds as [string, string];
     const fn = (name: unknown) => ({ name, arguments: '{"city":"Paris"}' });

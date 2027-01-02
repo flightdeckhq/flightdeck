@@ -2,16 +2,16 @@
  * T232 — The Prompts tab's JSON view draws every character of a value, and
  * every key in the key colour.
  *
- * Fixture: an agent of this spec run's own (``createPrivateAgent``) with one
- * run and one tool call's ``post_call`` posted through ingestion, whose
- * arguments hold keys with ``&``, ``<``, ``>`` and an apostrophe and texts
- * that start with a space and a colon or hold JSON.
+ * Fixture: one run of this spec run's own, on the agent such specs share
+ * (``createRunsOn``), and one tool call's ``post_call`` posted through
+ * ingestion, whose arguments hold keys with ``&``, ``<``, ``>`` and an
+ * apostrophe and texts that start with a space and a colon or hold JSON.
  *
  * Theme-agnostic: the colours are compared with each other, never with a
  * value, so it runs under both the neon-dark and clean-light theme projects.
  */
 import { test, expect } from "@playwright/test";
-import { createPrivateAgent, endPrivateAgent, postPrivatePostCall, startPrivateAgent, type PrivateAgent } from "./_fixtures";
+import { RUN_CONTENT_AGENT, createRunsOn, endPrivateAgent, postPrivatePostCall, startPrivateAgent, type PrivateAgent } from "./_fixtures";
 
 const INPUT = {
   plain: 1,
@@ -31,7 +31,7 @@ test.describe("T232 — the JSON view", () => {
   });
 
   test("is the value to the character, its keys in one colour", async ({ page }) => {
-    agent = createPrivateAgent("t232-json", 1);
+    agent = createRunsOn(RUN_CONTENT_AGENT, 1);
     const run = agent.sessionIds[0]!;
     await startPrivateAgent(page, agent);
     const message = { role: "assistant", content: [{ type: "tool_use", id: "t", name: "note", input: INPUT }] };

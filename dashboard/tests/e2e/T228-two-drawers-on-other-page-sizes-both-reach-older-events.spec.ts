@@ -4,20 +4,21 @@
  * both: there while the run has events that neither lists, gone once both
  * list its first.
  *
- * Fixture: an agent of this spec run's own (``createPrivateAgent``) with two
- * live runs, so its Fleet row has the runs chip, and 130 tool calls on the
- * first, dated twenty minutes back: more than the larger page, few enough
- * that one press from it lists them all, and outside the minute of events
- * Fleet loads itself. The modal reads each of its runs whole; the first test
- * holds that read, as a long run's takes a while.
+ * Fixture: two live runs of this spec run's own, so that their Fleet row has
+ * the runs chip, on an agent that only this spec puts runs on
+ * (``createRunsOn``), and 130 tool calls on the first, dated twenty minutes
+ * back: more than the larger page, few enough that one press from it lists
+ * them all, and outside the minute of events Fleet loads itself. The modal
+ * reads each of its runs whole; the spec holds that read, as a long run's
+ * takes a while.
  *
  * Theme-agnostic: test ids only, so it runs under both the neon-dark and
  * clean-light theme projects.
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import {
   bringSwimlaneRowIntoView,
-  createPrivateAgent,
+  createRunsOn,
   endPrivateAgent,
   postPrivateToolCalls,
   runDrawerOf,
@@ -42,12 +43,21 @@ test.describe("T228 — two drawers on one run, on other page sizes", () => {
     agent = undefined;
   });
 
-  /** The run in Fleet's drawer, on 100 events, and in the modal's, put on
-   *  50; each drawer's list of events. */
-  async function openOnOtherPageSizes(page: Page, run: string, agentName: string) {
+  test("both offer the older events, and one press in either lists them in both", async ({ page }) => {
+    agent = createRunsOn("e2e-test-page-sizes", 2);
+    const run = agent.sessionIds[0]!;
+    await startPrivateAgent(page, agent);
+    await postPrivateToolCalls(page, agent, run, CALLS, CALLS_AGO_MS);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(new RegExp(`/v1/sessions/${run}$`), async (route) => {
+      await held;
+      await route.continue();
+    });
+
     await page.goto("/");
     await waitForFleetReady(page);
-    const row = await bringSwimlaneRowIntoView(page, agentName);
+    const row = await bringSwimlaneRowIntoView(page, agent.agentName);
     const start = `button[data-bracket-kind="start"][data-session-id="${run}"]`;
     await row.locator(start).first().click();
     const drawers = runDrawerOf(page, run);
@@ -76,26 +86,6 @@ test.describe("T228 — two drawers on one run, on other page sizes", () => {
     await inModal.getByTestId("events-limit-pill-50").click();
     await expect.poll(() => [...pages].sort()).toEqual(["100", "50"]);
     await expect(inFleet.getByTestId("events-limit-pill-100")).toHaveAttribute("aria-pressed", "true");
-    return { inFleet, inModal };
-  }
-
-  async function runWithCalls(page: Page): Promise<[string, string]> {
-    agent = createPrivateAgent("t228-page-sizes", 2);
-    const run = agent.sessionIds[0]!;
-    await startPrivateAgent(page, agent);
-    await postPrivateToolCalls(page, agent, run, CALLS, CALLS_AGO_MS);
-    return [run, agent.agentName];
-  }
-
-  test("both offer the older events, and one press in either lists them in both", async ({ page }) => {
-    const [run, agentName] = await runWithCalls(page);
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    await page.route(new RegExp(`/v1/sessions/${run}$`), async (route) => {
-      await held;
-      await route.continue();
-    });
-    const { inFleet, inModal } = await openOnOtherPageSizes(page, run, agentName);
     for (const feed of [inFleet, inModal]) {
       await expect(feed.getByTestId("event-row-detail")).toHaveCount(PAGE);
       await expect(feed.getByTestId("show-older-events")).toHaveCount(1);
@@ -107,14 +97,5 @@ test.describe("T228 — two drawers on one run, on other page sizes", () => {
       await expect(feed.getByTestId("show-older-events")).toHaveCount(0);
     }
     release();
-  });
-
-  test("neither offers older events of a run that both list whole", async ({ page }) => {
-    const [run, agentName] = await runWithCalls(page);
-    const { inFleet, inModal } = await openOnOtherPageSizes(page, run, agentName);
-    for (const feed of [inFleet, inModal]) {
-      await expect(feed.getByTestId("event-row-detail")).toHaveCount(EVENTS);
-      await expect(feed.getByTestId("show-older-events")).toHaveCount(0);
-    }
   });
 });

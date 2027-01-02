@@ -697,11 +697,11 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
     [drawerEvents]
   );
 
-  // Older events may exist until the run's whole history is loaded: a
-  // page came back short of its size, or "Show older events" reached the
-  // run's start. Every drawer on the run shows the same cached events, so
-  // this is the run's and not a drawer's own, whichever page size each is
-  // on. Read on every render: each fetch that can change it causes one.
+  // Older events may exist until the run's whole history is loaded (see
+  // ``fullHistoryLoaded``). Every drawer on the run shows the same cached
+  // events, so this is the run's and not a drawer's own, whichever page
+  // size each is on. Read on every render: each fetch that can change it
+  // causes one.
   const fullHistory = sessionId !== null && fullHistoryLoaded.has(sessionId);
   const hasMoreOlder = !fullHistory;
 

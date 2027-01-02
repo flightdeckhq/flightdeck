@@ -13383,8 +13383,9 @@ the run, its own or the other drawer's, and a read that arrives after
 one started later than it is not shown, so a run one of them has shown
 as closed does not go back to active. Every drawer on a run lists the same
 loaded events, so "Show older events" is there in each until the run's
-whole history is loaded: a page came back short of its size, or the button
-reached the run's first event. While a drawer is open, the fleet
+whole history is loaded: a page came back short of its size, the button
+reached the run's first event, or the per-agent modal read the run whole.
+While a drawer is open, the fleet
 store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when the
 store's `lastSessionChange` reports the run in a `state` or with an

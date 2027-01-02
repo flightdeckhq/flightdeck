@@ -3282,19 +3282,30 @@ go through them), and the `run` method of `InputGuardrail`,
   used as a tool. It does not cover a tool of an agent's MCP server,
   whose `mcp_tool_call` has both already, a hand-off, or a tool the
   provider hosts. The time runs from the SDK's `on_tool_start` hook, once
-  the application's own has returned, to its `on_tool_end` hook, so the
-  tool's output guardrails are in it, or to the moment the tool raised. A
+  the application's own run hooks have returned, to its `on_tool_end`
+  hook, so the tool's output guardrails are in it, or to the moment the
+  tool raised. The time the agent's own hooks (`Agent.hooks`) take in
+  `on_tool_start` is in it too: the SDK runs them beside the run's hooks
+  and starts the tool when both are done. A
   failure is read where the SDK
   puts it on the tool's trace span (`attach_error_to_current_span`, called
   while the exception is being handled, whether tracing is on or off),
   since a tool's `failure_error_function` turns the exception into a
   string for the model before any hook sees it; a tool that ran into its
   own `timeout` has failed with `ToolTimeoutError`. A guardrail that
-  refuses a tool's output is not a failure of the tool. In the oldest
+  refuses a tool's output is not a failure of the tool. An exception that
+  the agent's own `on_tool_start` or an output guardrail itself raises is
+  put on the same span and ends the run, so the call is marked as failed
+  with it, though the tool did not run or did not raise. So is the call of
+  a function tool that calls another `FunctionTool` and recovers from its
+  failure: the SDK puts the inner tool's exception on the outer one's
+  span. In the oldest
   releases (0.6) a tool whose `failure_error_function` is a coroutine
   function is reported with its time but not as failed: the SDK tells
-  nobody. A call that waits for an approval is sent when the run stops
-  for it, so it has no outcome even if a later run executes it.
+  nobody. In 0.6.0 a sync tool runs on the event loop, so the times of
+  sync tools that run in parallel include each other: two of 300 ms each
+  read about 600 ms. A call that waits for an approval is sent when the
+  run stops for it, so it has no outcome even if a later run executes it.
 - **Enforcement** is per session. A model call's `pre_call` raises
   `DirectiveError` or `BudgetExceededError` out of `Runner.run` (or out
   of a streamed result's `stream_events()`). Once a shutdown directive
@@ -10331,7 +10342,7 @@ would serve it or remove it.
 | `response` | model response | `{}` | `{}` | `{}` | `{}` | resource body (overflow) |
 | `input` | Responses `input`, a legacy completion's `prompt`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
 | `tool_input` | NULL | NULL | tool args | prompt args | tool input | NULL |
-| `tool_output` | NULL | NULL | tool result | rendered messages | NULL (the result is in the next call's messages) | NULL |
+| `tool_output` | NULL | NULL | tool result | rendered messages | what the framework gave the model, for a tool a framework wrap follows; else NULL (the result is in the next call's messages) | NULL |
 | `embedding_output` | NULL | output vectors, or the marker string that replaced them to fit the event size limit | NULL | NULL | NULL | NULL |
 
 The JSON type of the content's `system` picks its column: a string is
@@ -15133,7 +15144,9 @@ answered it without the tool. A kept call appears in the live feed when
 its tool ends, not when the model asks for it, and a process that is
 killed outright loses the call it keeps, as it loses whatever else it has
 not sent. A tool a model's response asks for that no wrap follows is
-reported as soon as the response is read, without these fields.
+reported as soon as the response is read, without these fields; so is a
+call the provider gives no id (a Gemini response can come without one),
+which cannot be matched to the tool that runs.
 
 For a chat completion the invocations are `choices[0].message.tool_calls`
 (`tool_name` is the function name). For the Responses API

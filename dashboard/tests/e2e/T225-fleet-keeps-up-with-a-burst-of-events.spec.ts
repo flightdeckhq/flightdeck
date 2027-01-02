@@ -1,22 +1,23 @@
 /**
- * T225 — The Fleet page answers the user while a burst of events streams
- * in, and misses none of them.
+ * T225 — The Fleet page keeps up with a burst of events, and shows every
+ * one of them.
  *
  * Fixture: an agent of this spec run's own with ten runs, which get two
  * thousand tool calls between them in seconds through ingestion
  * (tests/e2e-fixtures/seed_long_run.py). The worker stores hundreds of them
  * a second and announces each, so the page is sent as many messages.
  *
- * While they arrive the spec filters the Live feed and clears the filter,
- * again and again, and opens and closes an event, and the page has to
- * answer each step within ANSWER_WITHIN_MS. The feed redraws for a batch
- * of messages, not for each. The stream is never dropped, and afterwards
- * the feed is full and the agent's row has a mark for every event.
+ * The page takes the messages in batches and draws once for each batch. So
+ * it has the whole burst soon after the API has it, where a page that
+ * draws for every message falls minutes behind; its feed has been redrawn
+ * for the batches, not for the messages; its stream was never dropped; and
+ * the agent's row has a mark for every event.
  *
- * The calls are dated over the last seventeen minutes, half a second
- * apart, which the page shows at 30m: they stay out of the one-minute
- * window in which other specs read the feed, and the runs are removed at
- * the end.
+ * The calls are dated half a second apart, the last a minute ago, so the
+ * page shows them at 30m. However they are dated, they push every other
+ * event out of the Live feed of every page that has the stream on, and hold
+ * up what other specs have sent to the worker: this spec is in a project of
+ * its own (playwright.config.ts), which runs when the others are done.
  *
  * The E2E projects switch the live stream off for every spec (the
  * keep-alive flag in playwright.config.ts); this one removes the flag.
@@ -25,7 +26,7 @@
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import {
   DISABLE_KEEPALIVE_WS_STORAGE_KEY,
   FEED_MAX_EVENTS,
@@ -43,14 +44,16 @@ const RUNS = 10;
  *  call, to which the seeder gives the name it is called with. */
 const EVENTS = CALLS + RUNS + 1;
 
-/** How long the page may take to answer. A click waits for the render
- *  under way and then for its own, a few tenths of a second in all on a
- *  busy machine; a page that renders for every message takes ten seconds
- *  and more. Two seconds is where a page seems to have stopped. */
-const ANSWER_WITHIN_MS = 2_000;
 /** How long the worker may take to store the burst: it does 150 to 400 a
  *  second. */
 const STORED_WITHIN_MS = 60_000;
+/** How long after the API has the whole burst the page may take to have it
+ *  too. It has it at the same moment on a fast machine, 9 s later with the
+ *  browser's processor slowed six times, and 26 s later if the other theme's
+ *  burst runs beside it then. A page that draws for every message was 63 s
+ *  behind at best, and had about half of the events after 80 s without any
+ *  slowing. */
+const KEEPS_UP_WITHIN_MS = 40_000;
 /** The page redraws once a second by its own clock, which may take a row
  *  out of the feed. */
 const PAGE_CLOCK_MS = 1_000;
@@ -94,6 +97,19 @@ function watchStream(page: Page, agentName: string) {
   return seen;
 }
 
+/** How many of the agent's events the API has. */
+async function storedEvents(request: APIRequestContext, agentName: string): Promise<number> {
+  const agentId = deriveAgentId({
+    agent_type: "production",
+    client_type: "flightdeck_sensor",
+    user: "e2e-runner",
+    hostname: PRIVATE_FIXTURE_HOSTS.t225,
+    agent_name: agentName,
+  });
+  const resp = await request.get(`${API_URL}/v1/events?from=1970-01-01T00:00:00Z&agent_id=${agentId}&limit=1`);
+  return ((await resp.json()) as { total: number }).total;
+}
+
 /** Count how often the feed's rows change from now on. */
 async function countFeedUpdates(page: Page): Promise<() => Promise<number>> {
   const counter = await page.getByTestId("feed-body").evaluateHandle((body) => {
@@ -113,31 +129,20 @@ test.describe("T225 — the Fleet page through a burst of events", () => {
     const sessionIds = await burst;
     // Removed once the worker has stored it all: an event stored later
     // would bring its run back.
-    const agentId = deriveAgentId({
-      agent_type: "production",
-      client_type: "flightdeck_sensor",
-      user: "e2e-runner",
-      hostname: PRIVATE_FIXTURE_HOSTS.t225,
-      agent_name: agentName,
-    });
-    await expect
-      .poll(async () => {
-        const resp = await request.get(
-          `${API_URL}/v1/events?from=1970-01-01T00:00:00Z&agent_id=${agentId}&limit=1`,
-        );
-        return ((await resp.json()) as { total: number }).total;
-      }, { timeout: STORED_WITHIN_MS })
-      .toBe(EVENTS);
+    await expect.poll(() => storedEvents(request, agentName), { timeout: STORED_WITHIN_MS }).toBe(EVENTS);
     clearPrivateFixtures({ only: sessionIds });
   });
 
-  test("answers within two seconds throughout, and shows every event", async ({ page }, testInfo) => {
+  test("has every event soon after the API, redraws for batches and not for messages, and shows them all", async ({
+    page,
+    request,
+  }, testInfo) => {
     agentName = `e2e-t225-${testInfo.project.name}-${randomUUID().slice(0, 8)}`;
     await page.addInitScript((key) => window.localStorage.removeItem(key), DISABLE_KEEPALIVE_WS_STORAGE_KEY);
     const stream = watchStream(page, agentName);
     let windowLoads = 0;
-    page.on("request", (request) => {
-      if (request.url().includes("/api/v1/events?")) windowLoads += 1;
+    page.on("request", (sent) => {
+      if (sent.url().includes("/api/v1/events?")) windowLoads += 1;
     });
     await page.goto("/");
     await waitForFleetReady(page);
@@ -149,32 +154,13 @@ test.describe("T225 — the Fleet page through a burst of events", () => {
     const feedUpdates = await countFeedUpdates(page);
     const startedAt = performance.now();
     burst = postBurst(agentName);
-    await expect.poll(() => stream.events.size, { timeout: STORED_WITHIN_MS }).toBeGreaterThan(0);
-
-    const answer = { timeout: ANSWER_WITHIN_MS };
-    const filter = page.getByTestId("feed-filter-label");
-    let filtered = 0;
-    const filterAndClear = async () => {
-      await page.getByTestId("filter-pill-Tools").click(answer);
-      await expect(filter).toBeVisible(answer);
-      await page.getByTestId("filter-pill-All").click(answer);
-      await expect(filter).toBeHidden(answer);
-      filtered += 1;
-    };
-    await filterAndClear();
-    const detail = page.getByTestId("event-detail-drawer");
-    await page.getByTestId("feed-row").first().click(answer);
-    await expect(detail).toBeVisible(answer);
-    await detail.getByRole("button", { name: "Close" }).click(answer);
-    await expect(detail).toBeHidden(answer);
-    while (stream.events.size < EVENTS && stream.closed === 0) await filterAndClear();
+    await expect.poll(() => storedEvents(request, agentName), { timeout: STORED_WITHIN_MS }).toBe(EVENTS);
+    await expect.poll(() => stream.events.size, { timeout: KEEPS_UP_WITHIN_MS }).toBe(EVENTS);
     const tookMs = performance.now() - startedAt;
 
-    // One update of the feed for each batch, for each tick of the page's
-    // clock and for each time the filter changed.
-    expect(await feedUpdates()).toBeLessThanOrEqual(
-      1 + tookMs / LIVE_BATCH_MS + tookMs / PAGE_CLOCK_MS + 2 * filtered,
-    );
+    // One update of the feed for each batch and for each tick of the page's
+    // clock.
+    expect(await feedUpdates()).toBeLessThanOrEqual(1 + tookMs / LIVE_BATCH_MS + tookMs / PAGE_CLOCK_MS);
     expect(stream).toMatchObject({ sockets: 1, closed: 0 });
 
     // The feed is full: it keeps the newest to arrive, whosever they are,

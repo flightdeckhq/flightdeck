@@ -133,7 +133,7 @@ the swimlane↔table parity assertion). The current journeys:
 | `T215-large-fleet-a-family-is-whole.spec.ts` | On a large fleet, a sub-agent seen longer ago than any other agent is listed under its parent; found alone, the parent still counts it and its drawer links it, and it names its parent |
 | `T216-large-fleet-the-page-keeps-its-place.spec.ts` | On the second page of a large fleet, an agent of its own that starts and sorts first leaves the rows, their order and the scroll position as they are; the count goes up, and **Update** moves the page by one |
 | `T217-agents-page-shows-agents-as-they-start.spec.ts` | On agents of its own that fit one page: an agent that starts joins the list at its sorted place, a sub-agent under its parent, without a reload, and one that ends changes its status where it stands |
-| `T225-fleet-answers-through-a-burst-of-events.spec.ts` | On an agent of its own, with the live stream on: while the worker stores and announces two thousand calls of ten runs, the page opens and closes an event and filters the Live feed again and again, answering each step within two seconds; the feed redraws at most once per batch of messages, the stream is not dropped, and afterwards the feed is full and the agent's row has a mark for every event |
+| `T225-fleet-keeps-up-with-a-burst-of-events.spec.ts` | On an agent of its own, with the live stream on, after all other specs: two thousand calls of ten runs are posted at once, and the Fleet page has all of them at most forty seconds after the API, where a page that draws for every message needs more than a minute; its feed was redrawn at most once per batch of messages and tick of the page's clock, the stream was not dropped, the feed is full and the agent's row has a mark for every event |
 
 The `_fixtures.ts` helper exports shared fixture metadata (agent
 names, flavors, role timeline offsets) and locator helpers:
@@ -371,8 +371,11 @@ must not post a burst like it: the worker announces every event it
 stores on the live stream, one frame each, and two thousand of them push
 what another spec waits for out of the live feed of its page. Seed
 anything of that size in `globalSetup`. T225, whose subject is such a
-burst, dates it out of the one-minute window in which the other specs
-read the feed, and removes it when it ends.
+burst, has a project of its own per theme (`burst-neon-dark`,
+`burst-clean-light`), which runs when the other specs of the run or of
+the shard are done. That holds for a run of a few named specs too:
+`npx playwright test T194 --no-deps` leaves T225 out, and
+`npx playwright test T225` runs it alone.
 
 ### Selectors
 

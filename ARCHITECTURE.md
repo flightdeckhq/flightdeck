@@ -21045,8 +21045,10 @@ event it stores on the live stream, so a run of that size posted while
 specs run sends two thousand frames to every page that has the stream
 on, and pushes what another spec waits for out of that page's live feed.
 One spec posts such a burst all the same, since how the Fleet page takes
-it is its subject: it dates the events out of the one-minute window
-in which the others read the feed, and removes them.
+it is its subject. It has a project of its own, which runs when the other
+specs are done: as the theme projects' `teardown` and not through
+`dependencies`, because Playwright does not split a project that another
+one depends on between CI's shards.
 
 `_fixtures.ts` provides `bringSwimlaneRowIntoView(page, agentName)`
 for the virtualized swimlane — under realistic data volume the

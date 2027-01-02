@@ -907,7 +907,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
               loading=false on a successful empty-events fetch (the
               session itself loaded, the Timeline is just empty). */}
           {loading && !activeDetailEvent && !data && (
-            <div className="flex flex-1 items-center justify-center text-xs text-text-muted">
+            <div className="flex flex-1 items-center justify-center text-xs text-(--muted-text)">
               Loading...
             </div>
           )}
@@ -974,7 +974,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
                       return v ? (
                         <span
                           className="font-mono text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
+                          style={{ color: "var(--muted-text)" }}
                         >
                           v{v}
                         </span>
@@ -990,7 +990,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
                         isOtlpSession(data.session) ? TELEMETRY_OTLP : "plugin"
                       }
                       className="text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
+                      style={{ color: "var(--muted-text)" }}
                       title={
                         isOtlpSession(data.session)
                           ? OTLP_SOURCE_DESCRIPTION
@@ -1140,7 +1140,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
                     className="pb-2 text-xs font-medium capitalize transition-colors"
                     style={activeTab === tab
                       ? { color: "var(--text)", borderBottom: "2px solid var(--accent)" }
-                      : { color: "var(--text-muted)" }}
+                      : { color: "var(--muted-text)" }}
                     onClick={() => setActiveTab(tab)}
                   >
                     {tab === "timeline"
@@ -1338,7 +1338,7 @@ function RuntimePanel({ context, expanded, onToggle }: RuntimePanelProps) {
             display: "inline-block",
             transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
             transition: "transform 150ms ease",
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
           }}
         >
           ▶
@@ -1346,7 +1346,7 @@ function RuntimePanel({ context, expanded, onToggle }: RuntimePanelProps) {
         <span>Runtime</span>
         <span
           style={{
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
             fontWeight: 400,
             textTransform: "none",
             letterSpacing: 0,
@@ -1371,7 +1371,7 @@ function RuntimePanel({ context, expanded, onToggle }: RuntimePanelProps) {
                 data-testid={`runtime-key-${row.key}`}
                 style={{
                   fontSize: 11,
-                  color: "var(--text-muted)",
+                  color: "var(--muted-text)",
                 }}
               >
                 {row.key}
@@ -1568,7 +1568,7 @@ function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPane
             display: "inline-block",
             transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
             transition: "transform 150ms ease",
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
           }}
         >
           ▶
@@ -1576,7 +1576,7 @@ function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPane
         <span>MCP servers</span>
         <span
           style={{
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
             fontWeight: 400,
             textTransform: "none",
             letterSpacing: 0,
@@ -1593,7 +1593,7 @@ function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPane
               fontWeight: 400,
               letterSpacing: 0,
               textTransform: "none",
-              color: "var(--text-muted)",
+              color: "var(--muted-text)",
             }}
           >
             {servers
@@ -1712,7 +1712,7 @@ function MCPServerRow({
 
 function DetailLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{children}</div>
+    <div style={{ fontSize: 11, color: "var(--muted-text)" }}>{children}</div>
   );
 }
 
@@ -1743,7 +1743,7 @@ function DetailValue({
 
 const META_LABEL_STYLE: React.CSSProperties = {
   fontSize: 10,
-  color: "var(--text-muted)",
+  color: "var(--muted-text)",
   textTransform: "uppercase",
   letterSpacing: "0.06em",
   marginBottom: 2,
@@ -1864,7 +1864,7 @@ function OtelSessionBadge({
         {name ?? OTLP_SOURCE_LABEL}
       </span>
       {version && (
-        <span className="font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
+        <span className="font-mono text-[11px]" style={{ color: "var(--muted-text)" }}>
           v{version}
         </span>
       )}
@@ -1872,7 +1872,7 @@ function OtelSessionBadge({
         data-testid="session-source-label"
         data-telemetry={TELEMETRY_OTLP}
         className="text-[11px]"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
         title={otlpFrameworkSourceDescription(entry)}
       >
         {`via ${OTLP_SOURCE_LABEL}`}
@@ -1885,7 +1885,7 @@ function OtelSessionBadge({
           style={{
             padding: "0 4px",
             lineHeight: "14px",
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
             border: "1px solid var(--border)",
             letterSpacing: "0.04em",
           }}
@@ -1898,7 +1898,7 @@ function OtelSessionBadge({
         <span
           data-testid="otel-session-trace-id"
           className="font-mono text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
           title={`OpenTelemetry trace ${traceId}`}
         >
           trace {traceId.slice(0, TRACE_ID_DISPLAY_CHARS)}
@@ -2154,7 +2154,7 @@ function EventFeed({
     <div className="flex flex-col" data-testid="session-event-feed">
       <EventsLimitPills value={eventsLimit} onChange={onLimitChange} />
       {events.length === 0 ? (
-        <div className="py-8 text-center text-xs text-text-muted">
+        <div className="py-8 text-center text-xs text-(--muted-text)">
           No events recorded for this session.
         </div>
       ) : (
@@ -2245,7 +2245,7 @@ function EventsLimitPills({
           fontSize: 10,
           fontWeight: 600,
           letterSpacing: "0.06em",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
         }}
       >
         Events
@@ -2267,7 +2267,7 @@ function EventsLimitPills({
                   }
                 : {
                     background: "transparent",
-                    color: "var(--text-muted)",
+                    color: "var(--muted-text)",
                     border: "1px solid transparent",
                   }
             }
@@ -2334,13 +2334,13 @@ function EventDetailView({ event: initialEvent, session, onBack }: { event: Agen
           {badge.label}
         </span>
         <span className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>{session?.flavor ?? event.flavor}</span>
-        <span style={{ color: "var(--text-muted)" }}>·</span>
-        <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>{truncateSessionId(session?.session_id ?? event.session_id)}</span>
+        <span style={{ color: "var(--muted-text)" }}>·</span>
+        <span className="font-mono text-xs" style={{ color: "var(--muted-text)" }}>{truncateSessionId(session?.session_id ?? event.session_id)}</span>
       </div>
       <div className="flex h-9 shrink-0 items-end gap-4 px-4" style={{ borderBottom: "1px solid var(--border)" }}>
         {(["details", "prompts", "neighbors"] as const).map((tab) => (
           <button key={tab} className="pb-2 text-xs font-medium capitalize transition-colors"
-            style={activeTab === tab ? { color: "var(--text)", borderBottom: "2px solid var(--accent)" } : { color: "var(--text-muted)" }}
+            style={activeTab === tab ? { color: "var(--text)", borderBottom: "2px solid var(--accent)" } : { color: "var(--muted-text)" }}
             onClick={() => setActiveTab(tab)}
             data-testid={`detail-tab-${tab}`}>
             {tab}

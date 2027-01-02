@@ -135,7 +135,7 @@ export function MCPPolicyAuditPanel({
         </h2>
         <span
           className="text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           every change to this policy
         </span>
@@ -194,7 +194,7 @@ export function MCPPolicyAuditPanel({
                 className="border-b text-left"
                 style={{
                   borderColor: "var(--border)",
-                  color: "var(--text-muted)",
+                  color: "var(--muted-text)",
                 }}
               >
                 <th className="w-8 px-3 py-2"></th>
@@ -276,7 +276,7 @@ function Filters({
       <div className="min-w-40">
         <label
           className="mb-1 block text-[10px] font-medium uppercase tracking-wide"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           Event type
         </label>
@@ -345,7 +345,7 @@ function DateField({
       <label
         htmlFor={testid}
         className="mb-1 block text-[10px] font-medium uppercase tracking-wide"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         {label}
       </label>
@@ -527,7 +527,7 @@ function Pager({
   return (
     <footer
       className="flex items-center justify-between gap-3 border-t px-4 py-3 text-[11px]"
-      style={{ borderColor: "var(--border)", color: "var(--text-muted)" }}
+      style={{ borderColor: "var(--border)", color: "var(--muted-text)" }}
     >
       <span data-testid={`mcp-policy-audit-pager-range-${scopeKey}`}>
         {rowsOnPage > 0
@@ -562,7 +562,7 @@ function EmptyState({ hasFilter }: { hasFilter: boolean }) {
   return (
     <div
       className="px-4 py-6 text-center text-sm"
-      style={{ color: "var(--text-muted)" }}
+      style={{ color: "var(--muted-text)" }}
       data-testid="mcp-policy-audit-empty"
     >
       {hasFilter ? (

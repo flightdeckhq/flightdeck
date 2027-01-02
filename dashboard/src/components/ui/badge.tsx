@@ -14,7 +14,7 @@ const badgeVariants = cva(
         active: "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-success",
         idle: "bg-[color-mix(in_srgb,var(--primary)_20%,transparent)] text-primary",
         stale: "bg-[color-mix(in_srgb,var(--warning)_20%,transparent)] text-warning",
-        closed: "bg-[color-mix(in_srgb,var(--text-muted)_20%,transparent)] text-text-muted",
+        closed: "bg-[color-mix(in_srgb,var(--text-muted)_20%,transparent)] text-(--muted-text)",
         lost: "bg-[color-mix(in_srgb,var(--danger)_20%,transparent)] text-danger",
       },
     },

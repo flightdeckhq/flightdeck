@@ -245,7 +245,7 @@ export function LiveFeed({ events, onEventClick, activeFilter, onFilterChange, i
       {/* Feed header */}
       <div className="flex h-9 items-center gap-2 px-3" style={{ background: "var(--surface)", borderBottom: "1px solid var(--border-subtle)" }}>
         {!isPaused && filtered.length > 0 && <div className="pulse-dot" />}
-        <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em]" style={{ color: "var(--text-muted)" }}>Live Feed</span>
+        <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em]" style={{ color: "var(--muted-text)" }}>Live Feed</span>
         {catchingUp ? (
           <span className="font-mono text-[11px]" style={{ color: "var(--status-idle)" }} data-testid="feed-catching-up">Catching up...</span>
         ) : isPaused ? (
@@ -300,7 +300,7 @@ export function LiveFeed({ events, onEventClick, activeFilter, onFilterChange, i
         {sortCol !== "time" && (
           <div
             className="absolute left-0 right-0 z-10 font-mono text-[11px] px-3 py-1"
-            style={{ top: 24, background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)", color: "var(--text-muted)" }}
+            style={{ top: 24, background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)", color: "var(--muted-text)" }}
             data-testid="sort-pause-banner"
           >
             Feed paused while sorted by {sortCol}.{" "}
@@ -320,7 +320,7 @@ export function LiveFeed({ events, onEventClick, activeFilter, onFilterChange, i
           tabIndex={runLink ? -1 : undefined}
         >
           {displayEvents.length === 0 && (
-            <div className="flex items-center justify-center text-xs" style={{ color: "var(--text-muted)", padding: 16, height: "100%" }} data-testid="feed-empty">
+            <div className="flex items-center justify-center text-xs" style={{ color: "var(--muted-text)", padding: 16, height: "100%" }} data-testid="feed-empty">
               {emptyText ?? "Waiting for events..."}
             </div>
           )}
@@ -399,7 +399,7 @@ function FeedRow({
       </span>
       <span
         className="shrink-0 font-mono text-xs"
-        style={{ width: colWidths.session, color: "var(--text-muted)", overflow: "hidden" }}
+        style={{ width: colWidths.session, color: "var(--muted-text)", overflow: "hidden" }}
         data-testid="feed-session-id"
       >
         <TruncatedText text={truncateSessionId(event.session_id)} />
@@ -437,7 +437,7 @@ function FeedRow({
         )}
         <span className="truncate" data-testid="feed-detail">{detail}</span>
       </span>
-      <span className="shrink-0 text-right font-mono text-[11px]" style={{ width: colWidths.time, color: "var(--text-muted)" }} data-testid="feed-timestamp">
+      <span className="shrink-0 text-right font-mono text-[11px]" style={{ width: colWidths.time, color: "var(--muted-text)" }} data-testid="feed-timestamp">
         {new Date(fe.arrivedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
       </span>
     </div>

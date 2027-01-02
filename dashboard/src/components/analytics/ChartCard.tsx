@@ -81,7 +81,7 @@ export function ChartCard({
         {!loading && !error && empty && (
           <div
             style={{ height: contentHeight }}
-            className="flex items-center justify-center text-sm text-text-muted"
+            className="flex items-center justify-center text-sm text-(--muted-text)"
           >
             {emptyMessage}
           </div>

@@ -371,7 +371,7 @@ function StoredToolContentBlock({ event }: { event: AgentEvent }) {
       <div
         data-testid={`mcp-event-detail-content-loading-${event.id}`}
         className="text-xs"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         Loading the captured arguments and result...
       </div>
@@ -439,7 +439,7 @@ function CaptureUnknownNotice({ eventId, error }: { eventId: string; error: stri
       data-testid={`mcp-event-detail-capture-unknown-${eventId}`}
       className="text-xs"
       style={{
-        color: "var(--text-muted)",
+        color: "var(--muted-text)",
         padding: "8px 10px",
         background: "var(--bg-elevated)",
         borderRadius: 4,
@@ -457,7 +457,7 @@ function NoBodyRecorded({ eventId }: { eventId: string }) {
       data-testid={`mcp-event-detail-no-content-${eventId}`}
       className="text-xs"
       style={{
-        color: "var(--text-muted)",
+        color: "var(--muted-text)",
         padding: "8px 10px",
         background: "var(--bg-elevated)",
         borderRadius: 4,
@@ -561,8 +561,8 @@ function TruncatedFieldBlock({
       }}
     >
       <div className="text-xs">
-        <span style={{ color: "var(--text-muted)" }}>{label}</span>
-        <span className="ml-2" style={{ color: "var(--text-muted)" }}>
+        <span style={{ color: "var(--muted-text)" }}>{label}</span>
+        <span className="ml-2" style={{ color: "var(--muted-text)" }}>
           ·
         </span>
         <span className="ml-2" style={{ color: "var(--text)" }}>
@@ -582,7 +582,7 @@ function TruncatedFieldBlock({
         disabled={loading}
         className="text-xs"
         style={{
-          color: loading ? "var(--text-muted)" : "var(--accent)",
+          color: loading ? "var(--muted-text)" : "var(--accent)",
           cursor: loading ? "default" : "pointer",
         }}
         onClick={(e) => {
@@ -619,8 +619,8 @@ function CappedNotice({
         color: "var(--text)",
       }}
     >
-      <span style={{ color: "var(--text-muted)" }}>{label}</span>
-      <span className="ml-2" style={{ color: "var(--text-muted)" }}>
+      <span style={{ color: "var(--muted-text)" }}>{label}</span>
+      <span className="ml-2" style={{ color: "var(--muted-text)" }}>
         ·
       </span>
       <span className="ml-2">
@@ -642,7 +642,7 @@ function CaptureDisabledNotice({ eventId }: { eventId: string }) {
       data-testid={`mcp-event-detail-capture-disabled-${eventId}`}
       className="text-xs"
       style={{
-        color: "var(--text-muted)",
+        color: "var(--muted-text)",
         fontStyle: "italic",
         padding: "8px 10px",
         background: "var(--bg-elevated)",
@@ -668,7 +668,7 @@ function ListNotice({
       data-testid={`mcp-event-detail-list-notice-${eventId}`}
       className="text-xs"
       style={{
-        color: "var(--text-muted)",
+        color: "var(--muted-text)",
         padding: "8px 10px",
         background: "var(--bg-elevated)",
         borderRadius: 4,
@@ -710,7 +710,7 @@ function CodeBlock({
       <div className="mb-1 flex items-center justify-between">
         <span
           className="text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           {label}
         </span>
@@ -764,7 +764,7 @@ function DetailRow({
     <>
       <span
         className="text-[11px]"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         {label}
       </span>

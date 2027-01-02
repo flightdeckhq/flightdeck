@@ -261,7 +261,7 @@ export function AgentTable({
               <TableCell
                 colSpan={COLUMNS.length + 1}
                 align="center"
-                className="py-8 text-text-muted text-[13px]"
+                className="py-8 text-(--muted-text) text-[13px]"
               >
                 No agents match the active filters.
               </TableCell>
@@ -272,7 +272,7 @@ export function AgentTable({
       {pageCount > 1 && (
         <div
           data-testid="agent-table-pagination"
-          className="flex items-center justify-between px-3 py-2 border-t border-border-subtle text-[11px] text-text-muted font-mono"
+          className="flex items-center justify-between px-3 py-2 border-t border-border-subtle text-[11px] text-(--muted-text) font-mono"
         >
           {/* Family-respecting pagination produces variable-size
               pages, so the displayed range is computed from the
@@ -294,7 +294,7 @@ export function AgentTable({
               data-testid="agent-table-page-prev"
               disabled={safePage === 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
-              className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-text-muted disabled:cursor-not-allowed cursor-pointer"
+              className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-(--muted-text) disabled:cursor-not-allowed cursor-pointer"
             >
               ← Prev
             </button>
@@ -303,7 +303,7 @@ export function AgentTable({
               data-testid="agent-table-page-next"
               disabled={safePage >= pageCount - 1}
               onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
-              className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-text-muted disabled:cursor-not-allowed cursor-pointer"
+              className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-(--muted-text) disabled:cursor-not-allowed cursor-pointer"
             >
               Next →
             </button>

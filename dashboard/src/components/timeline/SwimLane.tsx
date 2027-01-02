@@ -544,7 +544,7 @@ export function AgentLabelStrip({
 			{agentType && (
 				<span
 					className="shrink-0 font-mono text-[10px] uppercase tracking-wide"
-					style={{ color: "var(--text-muted)" }}
+					style={{ color: "var(--muted-text)" }}
 					data-testid="swimlane-agent-type-badge"
 				>
 					{agentType}
@@ -1053,7 +1053,7 @@ function AllSwimLaneComponent({
 					onClick={onToggle}
 					className="flex h-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)"
 					style={{
-						color: "var(--text-muted)",
+						color: "var(--muted-text)",
 						fontFamily: "var(--font-ui)",
 					}}
 				>

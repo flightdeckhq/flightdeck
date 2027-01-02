@@ -130,7 +130,7 @@ function AgentTableRowImpl({
             testId={`agent-row-telemetry-source-${agent.agent_id}`}
           />
           <span
-            className="font-mono text-[10px] text-text-muted uppercase tracking-[0.06em]"
+            className="font-mono text-[10px] text-(--muted-text) uppercase tracking-[0.06em]"
             data-testid={`agent-row-agent-type-${agent.agent_id}`}
           >
             {agent.agent_type}
@@ -223,7 +223,7 @@ function AgentTableRowImpl({
             className={
               totals && totals.errors > 0
                 ? "min-w-[30px] text-danger"
-                : "min-w-[30px] text-text-muted"
+                : "min-w-[30px] text-(--muted-text)"
             }
           >
             {totals ? totals.errors : "—"}
@@ -294,7 +294,7 @@ function AgentTableRowImpl({
         title={new Date(agent.last_seen_at).toLocaleString()}
         data-testid={`agent-row-last-seen-${agent.agent_id}`}
       >
-        <span className="text-[11px] text-text-muted">
+        <span className="text-[11px] text-(--muted-text)">
           {relativeTime(agent.last_seen_at)}
         </span>
       </TableCell>

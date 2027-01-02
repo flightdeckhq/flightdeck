@@ -85,7 +85,7 @@ function CustomTooltip({ active, payload, label }: CustomTooltipProps) {
     >
       <div
         style={{
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
           fontSize: 11,
           marginBottom: 4,
         }}
@@ -172,7 +172,7 @@ export function TimeSeriesChart({ series }: TimeSeriesChartProps) {
         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
         <XAxis
           dataKey="date"
-          tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+          tick={{ fill: "var(--muted-text)", fontSize: 10 }}
           tickLine={false}
           axisLine={{ stroke: "var(--border)" }}
           tickFormatter={(v: string) => {
@@ -181,7 +181,7 @@ export function TimeSeriesChart({ series }: TimeSeriesChartProps) {
           }}
         />
         <YAxis
-          tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+          tick={{ fill: "var(--muted-text)", fontSize: 10 }}
           tickLine={false}
           axisLine={false}
           width={50}

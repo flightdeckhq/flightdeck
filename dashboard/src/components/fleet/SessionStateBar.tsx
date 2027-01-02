@@ -41,7 +41,7 @@ export function SessionStateBar({ flavors, counts: countsProp }: SessionStateBar
           >
             {counts[s.key]}
           </span>
-          <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+          <span className="text-[11px]" style={{ color: "var(--muted-text)" }}>
             {s.label}
           </span>
         </div>

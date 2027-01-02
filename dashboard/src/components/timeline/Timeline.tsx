@@ -861,7 +861,7 @@ export function Timeline({
 
   if (flavors.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-text-muted">
+      <div className="flex h-64 items-center justify-center text-(--muted-text)">
         No agents connected. Start an agent with flightdeck_sensor.init() to
         see it here.
       </div>
@@ -1123,7 +1123,7 @@ export function Timeline({
                 fontSize: 10,
                 fontWeight: 700,
                 letterSpacing: "0.08em",
-                color: "var(--text-muted)",
+                color: "var(--muted-text)",
                 textTransform: "uppercase",
                 fontFamily: "var(--font-ui)",
               }}

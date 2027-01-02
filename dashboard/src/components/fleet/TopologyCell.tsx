@@ -70,7 +70,7 @@ export function TopologyCell({
       <span
         className={PILL_BASE_CLASS}
         style={{
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
           background: "color-mix(in srgb, var(--text) 6%, transparent)",
           border: "1px solid var(--border-subtle)",
         }}

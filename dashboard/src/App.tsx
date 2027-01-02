@@ -97,7 +97,7 @@ export function Nav({ onSearchClick }: { onSearchClick: () => void }) {
       <div className="ml-auto flex items-center gap-2">
         <button
           onClick={onSearchClick}
-          className="flex items-center gap-1.5 rounded-sm border border-border px-2 py-1 text-xs text-text-muted transition-colors hover:border-primary hover:text-text"
+          className="flex items-center gap-1.5 rounded-sm border border-border px-2 py-1 text-xs text-(--muted-text) transition-colors hover:border-primary hover:text-text"
           aria-label="Search"
           data-testid="nav-search-trigger"
         >
@@ -304,13 +304,13 @@ export function EventDetailDrawerHost() {
         }}
       >
         <div className="text-sm font-semibold">Event not found</div>
-        <div className="mt-2 text-xs text-text-muted">
+        <div className="mt-2 text-xs text-(--muted-text)">
           This event could not be found in its run. Open the run
           drawer to look through the run&apos;s history.
         </div>
         <button
           type="button"
-          className="mt-4 self-start rounded-sm border border-border px-2 py-1 text-xs text-text-muted hover:text-text"
+          className="mt-4 self-start rounded-sm border border-border px-2 py-1 text-xs text-(--muted-text) hover:text-text"
           onClick={close}
         >
           Close

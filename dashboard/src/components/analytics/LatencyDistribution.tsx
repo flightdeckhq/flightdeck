@@ -63,7 +63,7 @@ const ModelXTick = ({
         y={0}
         dy={4}
         textAnchor="end"
-        fill="var(--text-muted)"
+        fill="var(--muted-text)"
         fontSize={10}
       >
         {value}
@@ -153,7 +153,7 @@ export function LatencyDistribution({
             interval={0}
           />
           <YAxis
-            tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+            tick={{ fill: "var(--muted-text)", fontSize: 10 }}
             tickLine={false}
             axisLine={false}
             width={60}

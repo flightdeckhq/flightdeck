@@ -45,7 +45,7 @@ export function TokenUsageBar({
 }: TokenUsageBarProps) {
   if (tokenLimit == null || tokenLimit <= 0) {
     return (
-      <div className="text-xs text-text-muted">
+      <div className="text-xs text-(--muted-text)">
         {tokensUsed.toLocaleString()} tokens (no limit)
       </div>
     );
@@ -70,7 +70,7 @@ export function TokenUsageBar({
     <div className="space-y-1">
       <div className="flex justify-between text-xs">
         <span>{tokensUsed.toLocaleString()} / {tokenLimit.toLocaleString()}</span>
-        <span className="text-text-muted">{pct.toFixed(0)}%</span>
+        <span className="text-(--muted-text)">{pct.toFixed(0)}%</span>
       </div>
       <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-border">
         <div

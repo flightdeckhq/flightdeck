@@ -231,16 +231,16 @@ describe("MCPPolicyAuditPanel's elevated surfaces, in both themes", () => {
   });
 
   // A known gap: the payload's JSON uses SyntaxJson's default palette, whose
-  // keys and true / false / null read under the floor on the elevated
-  // surface in both themes, and its strings and numbers too in the light
-  // one; the punctuation passes. The panel keeps that palette here (only the
+  // keys read under the floor on the elevated surface in both themes, and
+  // its strings and numbers too in the light one; true / false / null and
+  // the punctuation pass. The panel keeps that palette here (only the
   // Prompts tab takes the text-safe one). This pins the gap as it is, so a
   // change to it, either way, shows up here.
   it("the expanded payload's JSON: the punctuation reads at the floor, the default palette's colours as known", async () => {
     const { "expanded payload": payload } = await elevatedSurfaces();
     const paints = textPaints(payload!);
     expect(paints.map((p) => p.color)).toEqual(
-      expect.arrayContaining(["var(--event-llm)", "var(--status-active)", "var(--event-warn)", "var(--text-muted)", "var(--text-secondary)"]),
+      expect.arrayContaining(["var(--event-llm)", "var(--status-active)", "var(--event-warn)", "var(--muted-text)", "var(--text-secondary)"]),
     );
     const under = new Set<string>();
     for (const theme of THEMES) {
@@ -250,11 +250,9 @@ describe("MCPPolicyAuditPanel's elevated surfaces, in both themes", () => {
     }
     expect([...under].sort()).toEqual([
       "dark var(--event-llm)",
-      "dark var(--text-muted)",
       "light var(--event-llm)",
       "light var(--event-warn)",
       "light var(--status-active)",
-      "light var(--text-muted)",
     ]);
   });
 });

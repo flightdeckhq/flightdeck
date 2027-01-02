@@ -51,7 +51,7 @@ export function AgentDrawerEventsTab({
         {!error && loading && events.length === 0 && (
           <div
             data-testid="agent-drawer-events-loading"
-            style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}
+            style={{ padding: 16, fontSize: 12, color: "var(--muted-text)" }}
           >
             Loading events…
           </div>
@@ -59,7 +59,7 @@ export function AgentDrawerEventsTab({
         {!error && !loading && events.length === 0 && (
           <div
             data-testid="agent-drawer-events-empty"
-            style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}
+            style={{ padding: 16, fontSize: 12, color: "var(--muted-text)" }}
           >
             No events recorded for this agent.
           </div>
@@ -89,7 +89,7 @@ export function AgentDrawerEventsTab({
             borderTop: "1px solid var(--border-subtle)",
             fontSize: 11,
             fontFamily: "var(--font-mono)",
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
           }}
         >
           <span data-testid="agent-drawer-events-pagination-counts">
@@ -168,7 +168,7 @@ function EventRow({
           style={{
             fontFamily: "var(--font-mono)",
             fontSize: 10,
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
           }}
         >
           {event.model ?? ""}
@@ -200,7 +200,7 @@ function EventRow({
         style={{
           fontFamily: "var(--font-mono)",
           fontSize: 10,
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
           minWidth: 56,
           textAlign: "right",
         }}
@@ -219,7 +219,7 @@ function paginationButtonStyle(disabled: boolean): React.CSSProperties {
     borderRadius: 3,
     border: "1px solid var(--border)",
     background: "transparent",
-    color: disabled ? "var(--text-muted)" : "var(--text)",
+    color: disabled ? "var(--muted-text)" : "var(--text)",
     cursor: disabled ? "not-allowed" : "pointer",
   };
 }

@@ -97,7 +97,7 @@ const DEFAULT_SYNTAX_COLORS: SyntaxColors = {
   key: "var(--event-llm)",
   string: "var(--status-active)",
   number: "var(--event-warn)",
-  literal: "var(--text-muted)",
+  literal: "var(--muted-text)",
 };
 
 /** The same hues in their text-safe shades (themes.css), each 4.5:1 or

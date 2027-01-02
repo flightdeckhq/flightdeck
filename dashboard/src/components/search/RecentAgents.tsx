@@ -38,21 +38,21 @@ export function RecentAgents({ onSelect }: RecentAgentsProps) {
 
   if (error) {
     return (
-      <div className="px-3 py-6 text-center text-xs text-text-muted">
+      <div className="px-3 py-6 text-center text-xs text-(--muted-text)">
         Type to search agents, runs, and events.
       </div>
     );
   }
   if (agents === null) {
     return (
-      <div className="px-3 py-6 text-center text-xs text-text-muted">
+      <div className="px-3 py-6 text-center text-xs text-(--muted-text)">
         Loading recent agents…
       </div>
     );
   }
   if (agents.length === 0) {
     return (
-      <div className="px-3 py-6 text-center text-xs text-text-muted">
+      <div className="px-3 py-6 text-center text-xs text-(--muted-text)">
         Type to search agents, runs, and events.
       </div>
     );
@@ -60,7 +60,7 @@ export function RecentAgents({ onSelect }: RecentAgentsProps) {
 
   return (
     <div className="max-h-80 overflow-y-auto" data-testid="recent-agents">
-      <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+      <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-(--muted-text)">
         Recent agents
       </div>
       {agents.map((agent) => {
@@ -71,7 +71,7 @@ export function RecentAgents({ onSelect }: RecentAgentsProps) {
           <PaletteRowBoundary key={agent.agent_id} recordId={agent.agent_id}>
             <button
               type="button"
-              className="flex w-full items-center gap-3 px-3 py-2 text-left text-xs text-text-muted transition-colors hover:bg-surface-hover"
+              className="flex w-full items-center gap-3 px-3 py-2 text-left text-xs text-(--muted-text) transition-colors hover:bg-surface-hover"
               onClick={() => onSelect(agent)}
             >
               {typedClient === ClientType.ClaudeCode && <ClaudeCodeLogo size={12} />}

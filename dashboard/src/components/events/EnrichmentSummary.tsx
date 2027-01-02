@@ -130,7 +130,7 @@ export function EnrichmentSummary({
           {p.last_event_id && (
             <span
               className="ml-2 font-mono text-[11px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               · last event {p.last_event_id.slice(0, 8)}
             </span>
@@ -230,7 +230,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     <div>
       <div
         className="mb-1 font-mono text-[10px] uppercase tracking-wide"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         {title}
       </div>
@@ -262,7 +262,7 @@ function Pair({
 }) {
   return (
     <>
-      <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+      <span className="text-[11px]" style={{ color: "var(--muted-text)" }}>
         {label}
       </span>
       <span

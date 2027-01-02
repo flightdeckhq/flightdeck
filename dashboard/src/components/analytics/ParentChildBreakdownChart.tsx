@@ -150,7 +150,7 @@ export function ParentChildBreakdownChart({
     if (!data || pivoted.bars.length === 0) {
       return (
         <div
-          className="flex h-[260px] items-center justify-center text-sm text-text-muted"
+          className="flex h-[260px] items-center justify-center text-sm text-(--muted-text)"
           data-testid="parent-child-breakdown-empty"
         >
           No sub-agent activity in this period.
@@ -167,13 +167,14 @@ export function ParentChildBreakdownChart({
           <XAxis
             dataKey="parentLabel"
             stroke="var(--text-muted)"
+            tick={{ fill: "var(--muted-text)" }}
             fontSize={10}
             interval={0}
             angle={-30}
             textAnchor="end"
             height={50}
           />
-          <YAxis stroke="var(--text-muted)" fontSize={10} />
+          <YAxis stroke="var(--text-muted)" tick={{ fill: "var(--muted-text)" }} fontSize={10} />
           <Tooltip
             contentStyle={{
               background: "var(--surface)",

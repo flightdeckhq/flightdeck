@@ -205,7 +205,7 @@ export function ParameterField({
   onChange: (value: unknown) => void;
 }) {
   const label = (
-    <label className="text-[11px] text-text-muted block mb-0.5">
+    <label className="text-[11px] text-(--muted-text) block mb-0.5">
       {param.name}
       {param.required && (
         <span className="text-(--danger)"> *</span>
@@ -223,7 +223,7 @@ export function ParameterField({
           className="accent-(--primary)"
           aria-label={param.name}
         />
-        <span className="text-[11px] text-text-muted">{param.name}</span>
+        <span className="text-[11px] text-(--muted-text)">{param.name}</span>
       </div>
     );
   }

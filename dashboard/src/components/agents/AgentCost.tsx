@@ -26,7 +26,7 @@ export function AgentCost({
       <span
         data-testid={testId}
         data-cost-state="subscription"
-        className="text-text-muted"
+        className="text-(--muted-text)"
         title="Every call in this window ran on a subscription plan, so there is no per-call cost."
       >
         Subscription

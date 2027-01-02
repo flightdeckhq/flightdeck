@@ -52,7 +52,7 @@ export function Analytics() {
       <div className="mx-auto flex max-w-7xl flex-col gap-6">
         {/* Time range picker */}
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-medium text-text-muted">Time range:</span>
+          <span className="text-xs font-medium text-(--muted-text)">Time range:</span>
           {(["today", "7d", "30d", "90d"] as const).map((preset) => (
             <Button
               key={preset}
@@ -79,7 +79,7 @@ export function Analytics() {
                 onChange={(e) => setCustomFrom(e.target.value)}
                 className="h-7 rounded-md border border-border bg-surface px-2 text-xs text-text"
               />
-              <span className="text-xs text-text-muted">to</span>
+              <span className="text-xs text-(--muted-text)">to</span>
               <input
                 type="date"
                 aria-label="To date"
@@ -91,7 +91,7 @@ export function Analytics() {
           )}
           {filterProvider && (
             <div
-              className="ml-auto flex items-center gap-2 text-xs text-text-muted"
+              className="ml-auto flex items-center gap-2 text-xs text-(--muted-text)"
               data-testid="analytics-provider-filter"
             >
               <span>
@@ -118,7 +118,7 @@ export function Analytics() {
           className="flex items-center gap-3 text-xs"
           data-testid="analytics-sub-agent-activity-facet"
         >
-          <span className="font-medium text-text-muted">
+          <span className="font-medium text-(--muted-text)">
             Sub-agent activity:
           </span>
           <label

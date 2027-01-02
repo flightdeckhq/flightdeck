@@ -157,7 +157,7 @@ export function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search agents, runs, events..."
-            className="flex-1 bg-transparent text-sm text-text placeholder:text-text-muted focus:outline-hidden"
+            className="flex-1 bg-transparent text-sm text-text placeholder:text-(--muted-text) focus:outline-hidden"
             aria-label="Search"
           />
           {loading && (
@@ -180,7 +180,7 @@ export function CommandPalette({
 
         {/* No results */}
         {showNoResults && (
-          <div className="px-3 py-8 text-center text-xs text-text-muted">
+          <div className="px-3 py-8 text-center text-xs text-(--muted-text)">
             No results found for &quot;{query}&quot;
           </div>
         )}

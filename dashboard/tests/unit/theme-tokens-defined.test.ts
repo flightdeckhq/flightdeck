@@ -108,7 +108,7 @@ describe("the CSS custom properties the dashboard reads", () => {
     const at = (file: string) => REFS.filter((r) => r.file === file).map((r) => r.name);
     // A var() in an inline style, and a Tailwind shorthand class.
     expect(at("src/components/policy/MCPPolicyAuditPanel.tsx")).toEqual(expect.arrayContaining(["--border", "--accent"]));
-    expect(at("src/components/ui/tabs.tsx")).toContain("--text-muted");
+    expect(at("src/components/ui/tabs.tsx")).toContain("--muted-text");
     // Names as string literals, built into a var() or read at runtime.
     expect(at("src/components/analytics/StackedSeriesChart.tsx")).toContain("--chart-1");
     expect(at("src/components/session/TokenUsageBar.tsx")).toContain("--color-warn");

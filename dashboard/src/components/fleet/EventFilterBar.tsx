@@ -44,7 +44,7 @@ export function EventFilterBar({ activeFilter, onFilterChange }: EventFilterBarP
                     }
                 : {
                     background: "transparent",
-                    color: "var(--text-muted)",
+                    color: "var(--muted-text)",
                     border: "1px solid var(--border-subtle)",
                   }),
             }}
@@ -103,7 +103,7 @@ export function EventFilterBar({ activeFilter, onFilterChange }: EventFilterBarP
               }
             : {
                 background: "transparent",
-                color: "var(--text-muted)",
+                color: "var(--muted-text)",
                 border: "1px solid var(--border-subtle)",
               }),
         }}

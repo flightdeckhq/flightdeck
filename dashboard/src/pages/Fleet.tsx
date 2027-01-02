@@ -479,7 +479,7 @@ export function Fleet() {
 
   if (loading && flavors.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center text-text-muted">
+      <div className="flex h-full items-center justify-center text-(--muted-text)">
         Loading fleet...
       </div>
     );
@@ -592,7 +592,7 @@ export function Fleet() {
                       }
                     : {
                         background: "transparent",
-                        color: "var(--text-muted)",
+                        color: "var(--muted-text)",
                         border: "1px solid transparent",
                       }
                 }
@@ -660,7 +660,7 @@ export function Fleet() {
               className="rounded-sm px-2.5 py-[3px] text-xs transition-colors"
               style={{
                 background: "transparent",
-                color: "var(--text-muted)",
+                color: "var(--muted-text)",
                 border: "1px solid var(--border)",
                 borderRadius: 4,
                 cursor: "pointer",
@@ -690,7 +690,7 @@ export function Fleet() {
                 {pauseQueue.length > 0 && (
                   <span
                     className="font-mono text-[11px]"
-                    style={{ color: pauseQueue.length >= PAUSE_QUEUE_MAX_EVENTS ? "var(--status-stale)" : "var(--text-muted)" }}
+                    style={{ color: pauseQueue.length >= PAUSE_QUEUE_MAX_EVENTS ? "var(--status-stale)" : "var(--muted-text)" }}
                     data-testid="queue-count"
                   >
                     · {pauseQueue.length >= PAUSE_QUEUE_MAX_EVENTS
@@ -769,7 +769,7 @@ export function Fleet() {
               data-testid="context-filter-status-clear"
               style={{
                 cursor: "pointer",
-                color: "var(--text-muted)",
+                color: "var(--muted-text)",
                 background: "transparent",
                 border: "none",
                 padding: "0 4px",

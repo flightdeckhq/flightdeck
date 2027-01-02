@@ -147,7 +147,7 @@ function SummaryCard({
       <CardContent className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2">
           {icon}
-          <span className="text-[13px] text-text-muted">{label}</span>
+          <span className="text-[13px] text-(--muted-text)">{label}</span>
         </div>
         <div className="flex items-baseline gap-2">
           <span className="text-2xl font-bold text-text">{value}</span>
@@ -163,7 +163,7 @@ function SummaryCard({
             </span>
           )}
         </div>
-        {sub && <span className="text-[11px] text-text-muted">{sub}</span>}
+        {sub && <span className="text-[11px] text-(--muted-text)">{sub}</span>}
       </CardContent>
     </Card>
   );

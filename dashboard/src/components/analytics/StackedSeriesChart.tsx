@@ -191,13 +191,13 @@ export function StackedSeriesChart({
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis
             dataKey="date"
-            tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+            tick={{ fill: "var(--muted-text)", fontSize: 10 }}
             tickLine={false}
             axisLine={{ stroke: "var(--border)" }}
             tickFormatter={tickFormatter}
           />
           <YAxis
-            tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+            tick={{ fill: "var(--muted-text)", fontSize: 10 }}
             tickLine={false}
             axisLine={false}
             width={60}
@@ -242,13 +242,13 @@ export function StackedSeriesChart({
         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
         <XAxis
           dataKey="date"
-          tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+          tick={{ fill: "var(--muted-text)", fontSize: 10 }}
           tickLine={false}
           axisLine={{ stroke: "var(--border)" }}
           tickFormatter={tickFormatter}
         />
         <YAxis
-          tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+          tick={{ fill: "var(--muted-text)", fontSize: 10 }}
           tickLine={false}
           axisLine={false}
           width={70}

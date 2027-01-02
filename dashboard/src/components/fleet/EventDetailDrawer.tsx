@@ -41,7 +41,7 @@ export function EventDetailDrawer(props: EventDetailDrawerProps) {
 export function EventSummaryRows({ event }: { event: AgentEvent }) {
   return getSummaryRows(event).map(([key, val]) => (
     <div key={key} className="contents">
-      <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+      <span className="text-[11px]" style={{ color: "var(--muted-text)" }}>
         {key}
       </span>
       <span className="font-mono text-xs" style={{ color: "var(--text)" }}>
@@ -145,8 +145,8 @@ function EventDetailPanel({ event, onClose, onSwapEvent, onViewRun }: EventDetai
           <span className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
             {displayed.flavor}
           </span>
-          <span style={{ color: "var(--text-muted)" }}>·</span>
-          <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+          <span style={{ color: "var(--muted-text)" }}>·</span>
+          <span className="font-mono text-xs" style={{ color: "var(--muted-text)" }}>
             {truncateSessionId(displayed.session_id)}
           </span>
 
@@ -173,20 +173,20 @@ function EventDetailPanel({ event, onClose, onSwapEvent, onViewRun }: EventDetai
           <span>{new Date(displayed.occurred_at).toLocaleString()}</span>
           {displayed.latency_ms != null && displayed.latency_ms > 0 && (
             <>
-              <span className="mx-1.5" style={{ color: "var(--text-muted)" }}>·</span>
+              <span className="mx-1.5" style={{ color: "var(--muted-text)" }}>·</span>
               <span>{displayed.latency_ms}ms</span>
             </>
           )}
           {displayed.model && (
             <>
-              <span className="mx-1.5" style={{ color: "var(--text-muted)" }}>·</span>
+              <span className="mx-1.5" style={{ color: "var(--muted-text)" }}>·</span>
               <ProviderLogo provider={getProvider(displayed.model)} size={12} />
               <span className="ml-1">{displayed.model}</span>
             </>
           )}
           {displayed.tokens_total != null && (
             <>
-              <span className="mx-1.5" style={{ color: "var(--text-muted)" }}>·</span>
+              <span className="mx-1.5" style={{ color: "var(--muted-text)" }}>·</span>
               <span>{displayed.tokens_total.toLocaleString()} tok</span>
             </>
           )}
@@ -204,7 +204,7 @@ function EventDetailPanel({ event, onClose, onSwapEvent, onViewRun }: EventDetai
               style={
                 activeTab === tab
                   ? { color: "var(--text)", borderBottom: "2px solid var(--accent)" }
-                  : { color: "var(--text-muted)" }
+                  : { color: "var(--muted-text)" }
               }
               onClick={() => setActiveTab(tab)}
               data-testid={`detail-tab-${tab}`}

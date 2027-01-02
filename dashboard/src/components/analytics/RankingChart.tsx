@@ -64,7 +64,7 @@ const DimensionTick = ({
         y={cy}
         dy={4}
         textAnchor="start"
-        fill="var(--text-muted)"
+        fill="var(--muted-text)"
         fontSize={10}
       >
         {value}
@@ -88,7 +88,7 @@ export function RankingChart({ series }: RankingChartProps) {
         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
         <XAxis
           type="number"
-          tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+          tick={{ fill: "var(--muted-text)", fontSize: 10 }}
           tickLine={false}
           axisLine={{ stroke: "var(--border)" }}
         />

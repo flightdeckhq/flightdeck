@@ -149,7 +149,7 @@ export function MCPQuickStartTemplates({
           {loading ? (
             <div
               className="px-3 py-4 text-center text-[12px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
               data-testid={`mcp-quickstart-templates-loading-${scopeKey}`}
             >
               Loading templates…
@@ -231,7 +231,7 @@ export function MCPQuickStartTemplates({
           ) : (
             <div
               className="px-3 py-4 text-center text-[12px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               No templates available.
             </div>

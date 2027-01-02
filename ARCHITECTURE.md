@@ -12509,7 +12509,7 @@ lanes (see SwimLane).
   leaves the window while its later one stays is then ordered by the
   later one. There is no overflow lane. An agent with no run in the
   window shows its heading and one line, "No runs in this window", in
-  `--text-muted` as the dashboard's other empty states (the Live
+  `--muted-text` as the dashboard's other empty states (the Live
   feed's "Waiting for events…", the swimlane's "No agents connected").
 - **Sizing.** The lanes share the height of the modal's scroll
   viewport that the rest of the Timeline (time axis, ALL row, AGENTS
@@ -14251,6 +14251,16 @@ own hue), or an alias of the
 hue where the hue already does, so both themes define the same set. The
 hue tokens (`--text-muted`, `--accent`, `--event-llm`, ...) stay as they
 are for badges' tints and borders, charts, swimlanes and icons.
+
+Secondary text (labels, counts, notes, help text, timestamps, empty
+states, a chart's axis labels) takes `--muted-text` on every page.
+`--text-muted`, which reads at 2.6:1 on the light theme's white, colours
+icons and icon-only buttons, tints, chart series and the marks of a
+closed or unknown state, never text:
+`dashboard/tests/unit/secondary-text-colour.test.tsx` reads `src/` for
+each use of it and fails on one that is not on its list. The search
+palette's chip of an active run has the run drawer's state badge's tint
+and label colour.
 
 An event-type badge (`getBadge` in `lib/events.ts`: the type's hue as a
 15% tint and a 30% border) draws its label in the type's badge text

@@ -157,7 +157,7 @@ export function EventRow({
         </span>
         <span
           className="w-[72px] shrink-0 text-right font-mono text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           {new Date(event.occurred_at).toLocaleTimeString()}
         </span>
@@ -337,7 +337,7 @@ export function ExpandedEvent({
           <div key={key} className="contents">
             <span
               className="text-[11px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               {key}
             </span>

@@ -79,7 +79,7 @@ export function Pagination({
       </div>
 
       <div className="flex items-center gap-2">
-        <span className="text-text-muted">Per page:</span>
+        <span className="text-(--muted-text)">Per page:</span>
         <Select
           value={String(limit)}
           onValueChange={(v) => onLimitChange(Number(v))}

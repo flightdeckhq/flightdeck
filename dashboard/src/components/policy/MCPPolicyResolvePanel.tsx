@@ -125,7 +125,7 @@ export function MCPPolicyResolvePanel({
         </div>
         <span
           className="text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           Verify what this policy says about a specific server.
         </span>
@@ -152,7 +152,7 @@ export function MCPPolicyResolvePanel({
 
           <p
             className="mt-3 text-[11px]"
-            style={{ color: "var(--text-muted)" }}
+            style={{ color: "var(--muted-text)" }}
             data-testid={`mcp-policy-resolve-panel-note-${scopeKey}`}
           >
             Compares the address only: the sensor also applies a deny entry for
@@ -164,7 +164,7 @@ export function MCPPolicyResolvePanel({
           <div className="mt-3 flex items-center justify-between gap-3">
             <span
               className="text-[11px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               {loading ? "resolving…" : "live preview · 300ms debounce"}
             </span>
@@ -270,7 +270,7 @@ function ResolveResultBlock({
     return (
       <p
         className="mt-3 text-[11px]"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         Fill both fields to see the live decision.
       </p>
@@ -306,7 +306,7 @@ function ResolveResultBlock({
         </span>
         <span
           className="text-[10px] uppercase tracking-wide"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           {labelPath(result.decision_path)}
         </span>
@@ -339,7 +339,7 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
     <div className="flex items-center gap-2">
       <dt
         className="min-w-20 text-[10px] uppercase tracking-wide"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         {label}
       </dt>

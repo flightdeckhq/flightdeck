@@ -115,7 +115,7 @@ function DetailRow({
     <>
       <span
         className="text-[11px]"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         {label}
       </span>

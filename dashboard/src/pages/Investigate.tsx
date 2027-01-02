@@ -680,7 +680,7 @@ export function Investigate() {
             style={{
               fontSize: 12,
               borderColor: "var(--border)",
-              color: "var(--text-muted)",
+              color: "var(--muted-text)",
             }}
             aria-label="Refresh"
           >
@@ -696,7 +696,7 @@ export function Investigate() {
           <div className="flex items-center gap-1.5">
             <span
               className="whitespace-nowrap"
-              style={{ fontSize: 12, color: "var(--text-muted)" }}
+              style={{ fontSize: 12, color: "var(--muted-text)" }}
             >
               Auto-refresh:
             </span>
@@ -745,7 +745,7 @@ export function Investigate() {
                     fontSize: 10,
                     fontWeight: 600,
                     letterSpacing: "0.08em",
-                    color: "var(--text-muted)",
+                    color: "var(--muted-text)",
                     padding:
                       gi === 0 ? "12px 12px 6px 12px" : "16px 12px 6px 12px",
                   }}
@@ -852,7 +852,7 @@ export function Investigate() {
                         style={{
                           fontSize: 11,
                           fontWeight: 500,
-                          color: "var(--text-muted)",
+                          color: "var(--muted-text)",
                           marginLeft: "auto",
                           fontVariantNumeric: "tabular-nums",
                         }}
@@ -868,7 +868,7 @@ export function Investigate() {
               <div
                 style={{
                   fontSize: 12,
-                  color: "var(--text-muted)",
+                  color: "var(--muted-text)",
                   padding: "16px 12px",
                   textAlign: "center",
                 }}
@@ -963,7 +963,7 @@ export function Investigate() {
                       <TableCell
                         colSpan={7}
                         align="center"
-                        className="py-8 text-text-muted"
+                        className="py-8 text-(--muted-text)"
                       >
                         No events match the active filters.
                       </TableCell>
@@ -974,7 +974,7 @@ export function Investigate() {
                       <TableCell
                         colSpan={7}
                         align="center"
-                        className="py-8 text-text-muted"
+                        className="py-8 text-(--muted-text)"
                       >
                         Loading events…
                       </TableCell>
@@ -1064,7 +1064,7 @@ function EventRow({
       {/* TIME — relative timestamp, mono. */}
       <TableCell
         mono
-        className="text-[11px] text-text-muted whitespace-nowrap"
+        className="text-[11px] text-(--muted-text) whitespace-nowrap"
         title={new Date(event.occurred_at).toLocaleString()}
       >
         {relativeTime(event.occurred_at)}
@@ -1122,7 +1122,7 @@ function EventRow({
           no model, so the cell renders a bare em-dash. */}
       <TableCell
         mono
-        className="text-[11px] text-text-muted whitespace-nowrap"
+        className="text-[11px] text-(--muted-text) whitespace-nowrap"
       >
         {event.model ? (
           <span className="flex items-center gap-1.5">

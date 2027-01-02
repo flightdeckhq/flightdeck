@@ -104,7 +104,7 @@ export function DimensionChart({
           </div>
         )}
         {!loading && !error && data && data.series.length === 0 && (
-          <div className="flex h-[260px] items-center justify-center text-sm text-text-muted">
+          <div className="flex h-[260px] items-center justify-center text-sm text-(--muted-text)">
             No data for this period
           </div>
         )}

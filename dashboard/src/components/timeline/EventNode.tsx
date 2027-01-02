@@ -330,7 +330,7 @@ function EventNodeComponent({
           }}
         >
           <div style={{ color: "var(--text-secondary)" }}>{tooltipLabel}</div>
-          <div className="font-mono" style={{ color: "var(--text-muted)" }}>
+          <div className="font-mono" style={{ color: "var(--muted-text)" }}>
             {flavor} / {truncateSessionId(sessionId)}
           </div>
           {directiveName && (
@@ -344,9 +344,9 @@ function EventNodeComponent({
             <div style={{ color: "var(--text)" }}>{tokensTotal.toLocaleString()} tokens</div>
           )}
           {latencyMs != null && (
-            <div style={{ color: "var(--text-muted)" }}>{latencyMs}ms</div>
+            <div style={{ color: "var(--muted-text)" }}>{latencyMs}ms</div>
           )}
-          <div className="font-mono" style={{ color: "var(--text-muted)" }}>
+          <div className="font-mono" style={{ color: "var(--muted-text)" }}>
             {new Date(occurredAt).toLocaleTimeString()}
           </div>
         </div>,

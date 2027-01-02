@@ -210,7 +210,7 @@ function RunLanesComponent({
 						className="flex h-full items-center font-mono text-[11px]"
 						style={{
 							...laneLabelBox(leftPanelWidth, topology, indent),
-							color: "var(--text-muted)",
+							color: "var(--muted-text)",
 						}}
 					>
 						No runs in this window
@@ -446,7 +446,7 @@ function RunLaneRow({
 				>
 					{model ?? "—"}
 				</span>
-				<span aria-hidden="true" className="shrink-0" style={{ color: "var(--text-muted)" }}>
+				<span aria-hidden="true" className="shrink-0" style={{ color: "var(--muted-text)" }}>
 					·
 				</span>
 				<span data-testid="swimlane-run-lane-tokens" className="shrink-0 whitespace-nowrap">

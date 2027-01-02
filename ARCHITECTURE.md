@@ -17047,9 +17047,10 @@ takes it for the server's. So:
   next argument with it cannot be read either. A text does not say where an argument
   ends, and there the next word belongs to the credential.
 
-Two things can still be replaced that say what runs: a word behind a flag whose name
-says credential (`--auth main.js`), and a command in a line that reaches a shell in
-another way (`ssh host "srv --token x;evil"`).
+Three things can still be replaced that say it: a word behind a flag whose name says
+credential (`--auth main.js`), a value of a header or a query that the program takes
+for an address (`?upstream=evil.example`), and a command in a line that reaches a
+shell in another way (`ssh host "srv --token x;evil"`).
 
 **A command that cannot be read.** No argument may make the rule fail or take long:
 a request waits for it, a hook has ten seconds, and a client that fails lets the

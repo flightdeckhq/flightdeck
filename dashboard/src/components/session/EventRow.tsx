@@ -74,6 +74,9 @@ export function EventRow({
         type="button"
         className={cn(
           "flex w-full cursor-pointer items-center gap-2 px-3 text-left transition-colors hover:bg-surface-hover",
+          // A browser does not let the mouse select a button's text by
+          // itself; a row's line is worth copying.
+          "select-text",
           "focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent)",
           // A signal's line may take more than one (see detailLineClass).
           event.event_type === "session_signal" ? "min-h-8 py-1" : "h-8",

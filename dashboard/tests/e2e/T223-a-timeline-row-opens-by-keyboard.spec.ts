@@ -1,12 +1,13 @@
 /**
  * T223 — A row of the run drawer's Timeline can be reached and expanded
- * with the keyboard alone, and says so to assistive technology.
+ * with the keyboard alone, and says so to assistive technology. Its text
+ * can still be selected with the mouse.
  *
  * Fixture: the seed's closed Claude Code run, which no keep-alive posts
  * to, so its newest event stays its first row.
  *
- * Theme-agnostic: roles and focus only, so it runs under both the
- * neon-dark and clean-light theme projects.
+ * Theme-agnostic: roles, focus and selected text only, so it runs under
+ * both the neon-dark and clean-light theme projects.
  */
 import { test, expect } from "@playwright/test";
 import { CODING_AGENT, fixtureSessionId, runDrawerOf } from "./_fixtures";
@@ -39,5 +40,20 @@ test.describe("T223 — a Timeline row", () => {
     await expect(newest).toHaveAttribute("aria-expanded", "false");
     await expect(openDetail).toHaveCount(0);
     await expect(newest).toBeFocused();
+  });
+
+  test("has text that the mouse can select", async ({ page }) => {
+    await page.goto(`/events?run=${RUN}`);
+    const feed = runDrawerOf(page, RUN).getByTestId("session-event-feed");
+    const line = feed.getByTestId("event-row-detail").first();
+    const text = (await line.textContent())!;
+    const time = feed.getByRole("button", { expanded: false }).first().locator(":scope > span").last();
+
+    // From the line's first letter to the row's time.
+    await line.hover({ position: { x: 1, y: 8 } });
+    await page.mouse.down();
+    await time.hover();
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection()!.toString())).toContain(text);
   });
 });

@@ -48,11 +48,11 @@ const EVENTS = CALLS + RUNS + 1;
  *  second. */
 const STORED_WITHIN_MS = 60_000;
 /** How long after the API has the whole burst the page may take to have it
- *  too. It has it at the same moment on a fast machine, 9 s later with the
- *  browser's processor slowed six times, and 26 s later if the other theme's
- *  burst runs beside it then. A page that draws for every message was 63 s
- *  behind at best, and had about half of the events after 80 s without any
- *  slowing. */
+ *  too. It has it at the same moment on a fast machine, up to 13 s later with
+ *  the browser's processor slowed six times, and 26 s later if the other
+ *  theme's burst runs beside it then. A page that draws for every message was
+ *  63 s behind at best, and had about half of the events after 80 s without
+ *  any slowing. */
 const KEEPS_UP_WITHIN_MS = 40_000;
 /** The page redraws once a second by its own clock, which may take a row
  *  out of the feed. */

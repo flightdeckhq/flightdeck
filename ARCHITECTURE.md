@@ -16983,7 +16983,7 @@ A reference is never split. Replaced are:
 | A header's value | An option or a variable whose name ends in the word `header` or `headers`, and `-H`, take a value `<name>:<value>`: what follows the colon and the whitespace after it. After `-H`, up to five digits alone are a port (`-H localhost:8080`) and stay |
 | An option's value | The argument after an option whose name says credential (`--token x`), or what follows its `=` (`--token=x`) |
 | A variable's value | What follows the `=` of a `NAME=value` whose name says credential, also behind another option's `=` (`--env=API_KEY=x`) |
-| An HTTP scheme's token | Anywhere in the text: the word after `Bearer`, and the one after `Basic` when it is the Base64 of a text with a colon, as of a name and a password, for `basic` is an ordinary word too |
+| An HTTP scheme's token | Anywhere in the text: the word after `Bearer`, up to a `@` or another sign that no token holds, and the one after `Basic` when it is the Base64 of a text with a colon, as of a name and a password, for `basic` is an ordinary word too |
 | Parts of a URL | Anywhere in the text, after any `<scheme>://` (`postgres://` too): the user-info, the value of each setting of the query, and the fragment. A setting without a `=` is replaced whole |
 
 - **A name says credential** by its last word, digits at its end aside: `key`,
@@ -16997,19 +16997,89 @@ A reference is never split. Replaced are:
   does a name whose first word is `no` (`--no-auth`).
 - **An option** is `-` or `--` and a name. The argument after one is not its
   value when it is an option too: `--` and a letter, `-`, `--`, `-` and one
-  character, or a name after one `-` that takes a credential itself. After an
-  option whose name says credential a URL is not the value either: it may be a
-  flag, and the URL loses its own credentials.
+  character or small letters only (`-skip-verify`), `-name=value`, or a name
+  after one `-` that takes a credential itself. Anything else can be a key that
+  starts with a `-`. After an option whose name says credential a URL is not the
+  value either: it may be a flag, and the URL loses its own credentials.
 - A value that is the word of a scheme alone (`Bearer`, `Basic`; for a header
   also `Token` and `ApiKey`) takes the next word with it, as in a text without
-  quotes, and a header without a value the next word.
+  quotes, and a header without a value the next word. Neither takes a URL or a
+  word that starts with a `-`, and an argument with whitespace in it is whole and
+  takes none. An empty argument after an option that takes a credential is a value
+  too, and `<redacted>` is written for it.
 - **A reference is kept**, for it is no value: a value, or a user-info, that is
   nothing but `${NAME}`, after a scheme's word or not. A reference with a
   default holds a value and is replaced (in a shown form the default is left out
-  first), and so is a bare `$NAME`: a password can start with a `$`.
+  first), and so is a bare `$NAME`: a password can start with a `$`. A value that
+  starts with a command for a shell, `$(cat key.txt)`, is kept always: it says
+  what runs.
 - An argument with whitespace in it that is none of these is read as words
   itself (`sh -c "srv --token x"`), and one after an option like `-c` or `/c`
   always is.
+
+**What is replaced does not say where a command connects or what it runs**, for an
+entry applies to every command with the same address, and who reads an address
+takes it for the server's. So:
+
+- Every host stays that a parser of URLs can find in an argument. Parsers differ.
+  `https://evil.example\@h.example/mcp` is evil.example to Node and h.example to
+  Python, and `http://evil.example:8_0/x@h.example` is evil.example, port 80, to
+  Python's `http.client`. The authority ends at the first `/`, `\`, `?` or `#`, and
+  the user-info stands in it. Behind a `\`, and behind an authority that ends in no
+  port, a password may go on up to a later `@`. Then the host before it stays, and
+  only the rest up to the `@` is replaced: `http://CORP\<redacted>@proxy.example`,
+  `postgres://user:<redacted>/<redacted>@db.example`. Every `@` in a user-info
+  stays too, because a few programs (libpq) take the first one for its end.
+- A URL is what such a parser takes for one: `<scheme>://`, and `https:h.example`,
+  `file:\\h.example` and `//h.example` too, without the tabs and line breaks in it.
+  Only two slashes followed by nothing but Base64 characters are a credential.
+- In a line for a shell a value can start another command:
+  `sh -c "API_KEY=x;evil srv"`. Such a line is the argument after an option like
+  `-c`, and every argument after `/c` or `/k`. A value in one that holds `;`, `&`,
+  `|`, a backquote or a `(` (after `/c`: `&` or `|`), in quotes or not, makes the
+  command one that cannot be read, and so does a setting of a query that is a word
+  alone after a `&`.
+
+- A client knows where an argument ends, and there a credential ends too, but for
+  an option's value: the next argument can be what runs, as in
+  `uvx --key Bearer evil srv`. So a command in which a header without a value, a
+  scheme's word, or an argument read as words that ends in an option would take the
+  next argument with it cannot be read either. A text does not say where an argument
+  ends, and there the next word belongs to the credential.
+
+Two things can still be replaced that say what runs: a word behind a flag whose name
+says credential (`--auth main.js`), and a command in a line that reaches a shell in
+another way (`ssh host "srv --token x;evil"`).
+
+**A command that cannot be read.** No argument may make the rule fail or take long:
+a request waits for it, a hook has ten seconds, and a client that fails lets the
+call through. So there are limits:
+
+| Limit | Value | Why |
+|---|---|---|
+| Length, in bytes of UTF-8, of the command as given and as written with `<redacted>` | 8,192 | The longest line `cmd.exe` takes, and far more than a server needs |
+| Command lines nested in an argument | 4 | Each level has to escape the quotes of the one inside it, so nobody writes more than two or three |
+| How often a command is read | 4 | The last time shows that nothing is left; more than one before it only take off quotes within quotes |
+
+Within them the slowest command takes less than 20 ms. Past one of them, in the two
+cases above, and when the rule fails in any way, all three implementations do the
+same. The address that is sent, shown or compared by
+`/resolve` is the program with `<redacted>` for all its arguments
+(`stdio://npx <redacted>`), or `<redacted>` alone when the program's name holds a
+quote or one of `=@?#&;|`, as a text with a credential does. No entry is compared
+with that form. A client decides by the address as it was given, in memory, and then
+by the mode, so an allowlist refuses the server:
+
+| Mode | Entry | Decision of a client | `/resolve` |
+|---|---|---|---|
+| allowlist | none, or any in the replaced form | block (the Claude Code plugin asks) | block |
+| allowlist | allow, stored by version 0.12.2 or earlier with this very text | allow | block |
+| blocklist | none, or any in the replaced form | allow | allow |
+| blocklist | deny, stored by version 0.12.2 or earlier with this very text | warn or block, as the entry says | allow |
+
+The API refuses to save an entry for such a command, or with `<redacted>` for all
+arguments. To allow or deny one, give the credential by reference (`${NAME}`) or
+shorten the command.
 
 When a credential is found, replaced or given by reference, the command is
 written as its arguments with one space between them and no quotes, which a
@@ -17046,10 +17116,13 @@ so a default must not hold a credential. A command in which a credential is
 found is stored with `<redacted>` for it and without quotes, its references as
 typed;
 another command with references is kept as typed, trimmed. Storing a stored
-form changes nothing. It answers 400, naming
-the entry, to a URL it cannot read, to a `named://` address whose authority it
-does not know or that has no name, to `named://unreadable/...`, and to an
-entry that repeats another's server and name.
+form changes nothing, with one exception. A URL typed in quotes is read as a
+command: `"https://h.example/mcp?k=x"` is stored as
+`stdio://https://h.example/mcp?k=<redacted>`, and that text, typed again, is read as
+a URL and stored as `https://h.example/mcp`. The API answers 400, naming
+the entry, to a URL or a command it cannot read, to a `named://` address whose
+authority it does not know or that has no name, to `named://unreadable/...`, and to
+an entry that repeats another's server and name.
 
 A PUT replaces the whole policy, and a client changes one entry by sending
 all of them. So an entry whose text is exactly that of one the policy holds
@@ -17155,8 +17228,9 @@ So an entry applies to these servers, credentials aside the same command:
 | Later client | the server started with that credential | the server with any credential |
 
 An update of a client changes no decision that the entries stored before give:
-a replaced form holds `<redacted>`, which no such entry has. And no form with
-the credential leaves the process.
+a replaced form holds `<redacted>`, which no such entry has, and a command that
+cannot be read is decided by the address as it was given, as before. And no form
+with the credential leaves the process.
 
 **Matching.** `/resolve` compares the shown form of the query with the
 shown form of each entry, so an entry with a reference matches a query with
@@ -17174,7 +17248,8 @@ is a credential and not which, so an entry stored with one is found for a server
 with any other in its place: the preview says what a client decides about the
 server that has the entry's credential. Such an entry does not say where a
 credential with a space in it ends either. The preview does not find one of
-those, and the client, which compares the whole text, does.
+those, nor one for a command that cannot be read, which it answers with the mode
+default. The client, which compares the whole text, finds both.
 
 `/resolve` compares addresses only. For a server with a URL or a command it does
 not find a deny entry for the name the server reports, which applies in the
@@ -17846,10 +17921,12 @@ deep-links and browser back/forward survive.
 #### MCP server policy decision rendering (SessionDrawer)
 
 The `MCPServersPanel` in `SessionDrawer.tsx` lists each declared
-MCP server with its address in the shown form (`server_url`, which the Claude
-Code plugin sends as `endpoint`) and the policy decision rendered as inline coloured
+MCP server with the policy decision rendered as inline coloured
 text next to the server name, NOT a pill (a pill design failed the
-1-second-glance bar):
+1-second-glance bar). It asks for the decision with the server's address
+(`server_url`, which the Claude Code plugin sends as `endpoint`) and does not show
+the address: a session that version 0.12.2 or earlier recorded holds the command
+as it was given, credentials included.
 
 ```
 [server-name] · ALLOW

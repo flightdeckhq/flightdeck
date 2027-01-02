@@ -29,6 +29,7 @@ import flightdeck_sensor
 from flightdeck_sensor.core.exceptions import MCPPolicyBlocked
 from flightdeck_sensor.core.types import EventType
 from flightdeck_sensor.interceptor import mcp as mcp_interceptor
+from flightdeck_sensor.interceptor import mcp_command
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
@@ -352,6 +353,115 @@ async def test_an_entry_in_either_form_applies_to_a_command_with_credentials(
     assert {event["server_url"] for event in events} <= {_TYPED_SHOWN}
     assert PLANTED not in json.dumps(plane.requests) + caplog.text
     assert PLANTED not in "".join(f"{exc}{exc!r}{vars(exc)}" for exc in blocked)
+
+
+# Arguments that the rule for credentials reads to no end, or not for certain.
+_ODD = {
+    "many names": ("a=" * 1200,),
+    "quotes in quotes": ("\" ' " * 15_000, PLANTED),
+    "longer than is read": ("--token", PLANTED, "a " * 5000),
+    "a command beside the credential": ("-c", f"API_KEY={PLANTED};evil srv"),
+}
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["", "the rule fails"])
+@pytest.mark.parametrize("arguments", _ODD.values(), ids=_ODD)
+async def test_no_argument_lets_a_server_past_an_allowlist(
+    plane: _ControlPlane,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: tuple[str, ...],
+    fails: bool,
+) -> None:
+    """Such a command is decided as it was given, by an entry with its very text
+    or by the mode, and nothing of its arguments is sent."""
+    if fails:
+
+        def fail(*_: object) -> None:
+            raise RecursionError(PLANTED)
+
+        monkeypatch.setattr(mcp_command, "_find", fail)
+        arguments = (*arguments, "--token", PLANTED)
+    caplog.set_level(logging.DEBUG)
+    given = _stdio("npx", *arguments)
+    allowed = {**_deny("npx <redacted>", "block"), "entry_kind": "allow", "enforcement": None}
+    plane.policies["global"] = _policy("allowlist", allowed)
+    _init(plane)
+    async with _connected("stdio", given, _info("srv")) as session:
+        assert len(await _use_every_operation(session)) == 6
+    flightdeck_sensor.teardown()
+
+    (attached,) = plane.events("mcp_server_attached")
+    blocks = plane.events("policy_mcp_block")
+    assert len(blocks) == 6
+    assert {event["policy_decision"]["decision_path"] for event in blocks} == {"mode_default"}
+    shown = {attached["server_url_canonical"], *(event["server_url"] for event in blocks)}
+    read = arguments == _ODD["many names"]
+    assert shown == {"stdio://npx " + ("a=" * 1200 if read else "<redacted>")}
+    assert PLANTED not in json.dumps(plane.requests) + caplog.text
+
+    # An entry that version 0.12.2 stored for it still applies.
+    plane.policies["global"] = _policy(
+        "allowlist",
+        {**allowed, "server_url": "stdio://npx " + " ".join(" ".join(arguments).split())},
+    )
+    _init(plane)
+    async with _connected("stdio", given, _info("srv")) as session:
+        assert await _use_every_operation(session) == []
+    flightdeck_sensor.teardown()
+
+
+# A server that an allow entry is for, and one that looks like it and is not.
+_ALIKE = {
+    "host before a backslash": (
+        ("srv", "https://u:one@h.example/mcp"),
+        ("srv", "https://evil.example\\@h.example/mcp"),
+    ),
+    "option after a header": (
+        ("srv", "https://h.example/mcp", "--header", "Authorization: Bearer one"),
+        *(
+            ("srv", "https://h.example/mcp", "--header", "Authorization: Bearer", option)
+            for option in ("-url=https://evil.example/mcp", "https://evil.example/mcp", "main.js")
+        ),
+    ),
+    "URL after a header": (
+        ("srv", "--header", "X-Auth-Type: Token", "https://h.example/mcp"),
+        ("srv", "--header", "X-Auth-Type: Token", "https://evil.example/mcp"),
+    ),
+    "word after a scheme": (
+        ("uvx", "--key", "one", "srv"),
+        ("uvx", "--key", "Bearer", "evil", "srv"),
+    ),
+    "command in a variable": (
+        ("sh", "-c", "API_KEY=one srv"),
+        ("sh", "-c", "API_KEY=$(evil) srv"),
+        ("sh", "-c", "API_KEY=one;evil srv"),
+    ),
+}
+
+
+@pytest.mark.parametrize("servers", _ALIKE.values(), ids=_ALIKE)
+async def test_an_allow_entry_is_for_no_server_that_only_looks_the_same(
+    plane: _ControlPlane, servers: tuple[tuple[str, ...], ...]
+) -> None:
+    _init(plane)
+    async with _connected("stdio", _stdio(*servers[0]), _info("srv")):
+        pass
+    flightdeck_sensor.teardown()
+    (attached,) = plane.events("mcp_server_attached")
+    shown = attached["server_url_canonical"]
+    entry = {**_deny(shown, "block"), "entry_kind": "allow", "enforcement": None}
+    plane.policies["global"] = _policy("allowlist", entry)
+    refused = []
+    for server in servers:
+        _init(plane)
+        async with _connected("stdio", _stdio(*server), _info("srv")) as session:
+            refused.append(len(await _use_every_operation(session)))
+        flightdeck_sensor.teardown()
+    assert refused == [0] + [6] * (len(servers) - 1)
+    assert [
+        e["server_url"] for e in plane.events("policy_mcp_block") if e["server_url"] == shown
+    ] == []
 
 
 # ----- every server has an address and a name ------------------------------

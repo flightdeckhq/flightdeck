@@ -26,6 +26,7 @@ import {
 import {
   canonicalizeUrl,
   fingerprintShort,
+  shownForm,
 } from "../hooks/scripts/mcp_identity.mjs";
 
 // ----- Fixtures ----------------------------------------------------
@@ -326,7 +327,8 @@ describe("evaluateServer — which entries decide about a server", () => {
       assert.deepEqual([made.decision, made.decisionPath], [one.decision, one.path]);
       const scope = one.path.replace("_entry", "");
       assert.equal(made.matchedEntryId, one.decides === null ? undefined : `${scope} ${one.decides}`);
-      assert.equal(made.serverUrl, "stdio://npx srv --token <redacted>");
+      assert.equal(made.serverUrl, shownForm(one.text, "command", "srv"));
+      assert.ok(!/one|evil;/.test(made.serverUrl));
       assert.equal(made.fingerprint, fingerprintShort(made.serverUrl, "srv"));
       // Without an entry an allowlist asks the user.
       const asks = one.mode === "allowlist" && one.decides === null;

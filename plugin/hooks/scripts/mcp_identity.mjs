@@ -20,7 +20,7 @@
 
 import { createHash } from "node:crypto";
 
-import { REDACTED, REF, withoutCredentials } from "./mcp_command.mjs";
+import { readCommand, REDACTED, REF } from "./mcp_command.mjs";
 
 const NAMED_PREFIX = "named://";
 const STDIO_PREFIX = "stdio://";
@@ -112,25 +112,27 @@ export function matchForm(text, kind, env) {
 
 /**
  * The match form of a command with `<redacted>` for each credential in it, also
- * for one that a reference stands for. Null for a command that holds none.
+ * for one that a reference stands for. Null for a command that holds none, and
+ * for one that cannot be read, which is known by its match form alone.
  *
  * @param {string|string[]} command - see {@link matchForm}
  * @param {Record<string, string|undefined>} env
  * @returns {string|null}
  */
 export function replacedForm(command, env) {
-  const read = Array.isArray(command)
+  const expanded = Array.isArray(command)
     ? command.map((argument) => expand(COMMAND_VAR_RE, argument, env))
     : dropStdioPrefix(trim(expand(COMMAND_VAR_RE, command, env)));
-  const line = withoutCredentials(read, { references: false });
-  return line === null ? null : canonicalCommand(line);
+  const { line, read } = readCommand(expanded, { references: false });
+  return line !== null && read ? canonicalCommand(line) : null;
 }
 
 /**
  * The form that may leave the process. A reference stays `${NAME}`, its
  * default left out. A URL that cannot be read becomes
  * `named://unreadable/<serverName>`, since its text may hold a password. In a
- * command `<redacted>` stands for each credential.
+ * command `<redacted>` stands for each credential, and for all arguments of one
+ * that cannot be read.
  *
  * @param {string|string[]} text - see {@link matchForm}
  * @param {"url"|"command"|"entry"} kind - see {@link matchForm}
@@ -333,7 +335,7 @@ function canonicalCommand(text) {
 }
 
 function shownCommand(command) {
-  const line = withoutCredentials(command, { references: true });
+  const { line } = readCommand(command, { references: true });
   return canonicalCommand(line ?? (Array.isArray(command) ? command.join(" ") : command));
 }
 

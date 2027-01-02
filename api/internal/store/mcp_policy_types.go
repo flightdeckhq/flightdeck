@@ -63,7 +63,8 @@ type MCPPolicyResolveResult struct {
 	Fingerprint  string `json:"fingerprint"`
 	// ServerURL is the address that was asked about in its shown form, as an
 	// event of a server with it has it: with <redacted> for a credential in a
-	// command, and without one in a URL.
+	// command, or for all arguments of one that cannot be read, and without a
+	// credential in a URL.
 	ServerURL string `json:"server_url"`
 }
 

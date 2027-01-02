@@ -388,6 +388,11 @@ func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerp
 		})
 		return strictestResult(append(found, modeDefault), shownForm), nil
 	}
+	if mcpidentity.IsUnreadableCommand(shownForm) {
+		// No entry is for it. A client, which has the command, still applies
+		// one that version 0.12.2 or earlier stored with the same text.
+		return strictestResult([]*MCPPolicyResolveResult{modeDefault}, shownForm), nil
+	}
 	server := shownAsEntry(shownForm)
 	found := decided(func(e MCPPolicyEntry) bool {
 		return !mcpidentity.IsForAnyCredential(e.ServerURLCanonical) &&

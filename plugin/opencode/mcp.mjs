@@ -1,7 +1,7 @@
 // The MCP servers of a folder's OpenCode, and which one a tool belongs to
 // (ARCHITECTURE.md, Plugin (OpenCode) > MCP servers).
 
-import { withoutCredentials } from "../hooks/scripts/mcp_command.mjs";
+import { readCommand } from "../hooks/scripts/mcp_command.mjs";
 import { shownForm } from "../hooks/scripts/mcp_identity.mjs";
 
 // OpenCode's kinds of server, as Flightdeck names their transport.
@@ -139,7 +139,7 @@ function shownAddress({ url, command }, variables) {
   try {
     if (!command) return shownUrl(url, variables);
     const shown = command.map((argument) => hide(argument, placesOf(variables, argument)));
-    return withoutCredentials(shown, { references: true }) ?? shown.join(" ");
+    return readCommand(shown, { references: true }).line ?? shown.join(" ");
   } catch {
     return undefined;
   }

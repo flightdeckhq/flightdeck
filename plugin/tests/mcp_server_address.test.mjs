@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 
-import { fingerprintShort } from "../hooks/scripts/mcp_identity.mjs";
+import { fingerprintShort, shownForm } from "../hooks/scripts/mcp_identity.mjs";
 import { UNREADABLE_URL_FIX } from "../hooks/scripts/mcp_policy.mjs";
 import { rememberedFilePath } from "../hooks/scripts/remembered_decisions.mjs";
 import { assertIngestionContract, hookEnv, isIngestPost, pollUntil, runScript } from "./contract_harness.mjs";
@@ -666,6 +666,72 @@ describe("a URL whose shown form would name another server", () => {
     assert.equal(blocked.server_url, "named://unreadable/slash");
     assertNothingLeft(session);
   });
+});
+
+describe("a command's arguments on an allowlist", () => {
+  // Arguments that the rule for credentials reads to no end, or not for certain.
+  const odd = {
+    names: ["a=".repeat(6000), "--token", PLANTED],
+    quotes: ["\" ' ".repeat(15_000), PLANTED],
+    shell: ["-c", `API_KEY=${PLANTED};evil srv`],
+  };
+
+  it("cannot make the hook fail or send them: the user is asked", async () => {
+    policy = policyDoc("allowlist", [allow("npx <redacted>")]);
+    declare(Object.fromEntries(Object.entries(odd).map(([name, args]) => [name, { command: "npx", args }])));
+    const session = claudeCodeSession();
+    await session.start();
+    for (const name of Object.keys(odd)) {
+      const started = performance.now();
+      assert.equal((await session.ask(name)).permissionDecision, "ask", name);
+      // hooks.json gives the hook ten seconds.
+      assert.ok(performance.now() - started < 5000, name);
+    }
+    const [{ context }] = events("session_start");
+    assert.deepEqual(
+      Object.fromEntries(context.mcp_servers.map((s) => [s.name, s.endpoint])),
+      Object.fromEntries(Object.keys(odd).map((name) => [name, "stdio://npx <redacted>"])),
+    );
+    assert.ok(!JSON.stringify([requests, session.outputs]).includes(PLANTED));
+  });
+
+  it("are for a server that has its own entry as version 0.12.2 stored it", async () => {
+    policy = policyDoc("allowlist", [allow(`stdio://npx ${odd.shell.join(" ")}`)]);
+    declare({ shell: { command: "npx", args: odd.shell } });
+    const session = claudeCodeSession();
+    await session.start();
+    assert.equal(await session.ask("shell"), undefined);
+  });
+
+  // The first server of each is allowed, and the others only look like it.
+  const alike = [
+    [["https://u:one@h.example/mcp"], ["https://evil.example\\@h.example/mcp"]],
+    [
+      ["https://h.example/mcp", "--header", "Authorization: Bearer one"],
+      ["https://h.example/mcp", "--header", "Authorization: Bearer", "-url=https://evil.example/mcp"],
+      ["https://h.example/mcp", "--header", "Authorization: Bearer", "https://evil.example/mcp"],
+    ],
+    [
+      ["--header", "X-Auth-Type: Token", "https://h.example/mcp"],
+      ["--header", "X-Auth-Type: Token", "https://evil.example/mcp"],
+    ],
+    [["--key", "one", "main"], ["--key", "Bearer", "evil", "main"]],
+    [["-c", "API_KEY=one srv"], ["-c", "API_KEY=$(evil) srv"], ["-c", "API_KEY=one;evil srv"]],
+  ];
+  for (const servers of alike) {
+    it(`name no other server than ${servers[0].join(" ")}`, async () => {
+      const shown = shownForm(["srv", ...servers[0]], "command", "srv0");
+      assert.ok(shown.includes("<redacted>"));
+      policy = policyDoc("allowlist", [allow(shown)]);
+      declare(Object.fromEntries(servers.map((args, n) => [`srv${n}`, { command: "srv", args }])));
+      const session = claudeCodeSession();
+      await session.start();
+      assert.equal(await session.ask("srv0"), undefined);
+      for (let n = 1; n < servers.length; n++) {
+        assert.equal((await session.ask(`srv${n}`)).permissionDecision, "ask", servers[n].join(" "));
+      }
+    });
+  }
 });
 
 describe("a definition is read as Claude Code expands it", () => {

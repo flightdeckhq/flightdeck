@@ -262,5 +262,21 @@ func TestAnEntryForACommandIsStoredWithoutTheCredentialInItsArguments(t *testing
 		if r := resolve(strings.ReplaceAll(stored, "h.example", "other.example")); r.Decision != "allow" {
 			t.Errorf("another server: %+v", r)
 		}
+
+		// No entry can be for a command that cannot be read, however it is typed.
+		for address, shown := range map[string]string{
+			"npx srv --token " + secret + strings.Repeat(` " '`, 15_000): "stdio://npx <redacted>",
+			"sh -c API_KEY=" + secret + ";evil srv":                      "stdio://sh <redacted>",
+			"npx <redacted>":                                             "stdio://npx <redacted>",
+		} {
+			code, body := c.put(add(address, "unread"))
+			if code != http.StatusBadRequest || !strings.Contains(body, "the command in server_url cannot be read") ||
+				strings.Contains(body, secret) {
+				t.Errorf("an entry for %.40q: %d %.300s", address, code, body)
+			}
+			if r := resolve(address); r.ServerURL != shown || r.DecisionPath != "mode_default" {
+				t.Errorf("resolve %.40q: %+v", address, r)
+			}
+		}
 	})
 }

@@ -886,7 +886,8 @@ definitions:
         description: |-
           ServerURL is the address that was asked about in its shown form, as an
           event of a server with it has it: with <redacted> for a credential in a
-          command, and without one in a URL.
+          command, or for all arguments of one that cannot be read, and without a
+          credential in a URL.
         type: string
     type: object
   store.Policy:
@@ -3276,9 +3277,13 @@ paths:
         among the arguments, in the query as in the entries; an entry that was stored
         with its credential by version 0.12.2 or earlier is found for a command with
         any other in its place, where a client finds it for that credential only.
-        server_url in the answer is the address as events show it. A URL that cannot
-        be read for certain matches no entry: it gets the strictest of the mode default
-        and what the policies'' URL entries decide, allow entries counting for nothing.'
+        A command that cannot be read (more than 8,192 bytes, quotes nested too deep,
+        or in a line for a shell a credential with a character that can start another
+        command) has <redacted> for all its arguments and gets the mode default; no
+        entry can be for it. server_url in the answer is the address as events show
+        it. A URL that cannot be read for certain matches no entry: it gets the strictest
+        of the mode default and what the policies'' URL entries decide, allow entries
+        counting for nothing.'
       parameters:
       - description: Agent flavor; omit to resolve against global only
         in: query

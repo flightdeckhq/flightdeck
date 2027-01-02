@@ -31,7 +31,7 @@ from flightdeck_sensor.interceptor.mcp_command import (
     REDACTED,
     REF,
     WHITESPACE,
-    without_credentials,
+    read_command,
 )
 
 if TYPE_CHECKING:
@@ -142,13 +142,14 @@ def match_form(address: Address, kind: Kind, env: Mapping[str, str] | None) -> s
 def replaced_form(command: Address, env: Mapping[str, str] | None) -> str | None:
     """The match form of a command with ``<redacted>`` for each credential in
     it, also for one that a reference stands for. ``None`` for a command that
-    holds none."""
+    holds none, and for one that cannot be read, which is known by its match form
+    alone."""
     if isinstance(command, str):
         command = _drop_stdio_prefix(_expand(_COMMAND_VAR_RE, command, env).strip(WHITESPACE))
     else:
         command = tuple(_expand(_COMMAND_VAR_RE, argument, env) for argument in command)
-    line = without_credentials(command, references=False)
-    return None if line is None else _canonical_command(line)
+    line, read = read_command(command, references=False)
+    return _canonical_command(line) if line is not None and read else None
 
 
 def shown_form(
@@ -158,7 +159,8 @@ def shown_form(
 
     A reference stays ``${NAME}``, its default left out. A URL that cannot
     be read becomes ``named://unreadable/<server_name>``, since its text may
-    hold a password. In a command ``<redacted>`` stands for each credential.
+    hold a password. In a command ``<redacted>`` stands for each credential, and
+    for all arguments of one that cannot be read.
 
     *env* is what the references stand for, where they are expanded. Its
     values are never in the result: they only tell whether the result, its
@@ -322,7 +324,7 @@ def _canonical_command(text: str) -> str:
 
 
 def _shown_command(command: Address) -> str:
-    line = without_credentials(command, references=True)
+    line, _ = read_command(command, references=True)
     if line is None:
         line = command if isinstance(command, str) else " ".join(command)
     return _canonical_command(line)

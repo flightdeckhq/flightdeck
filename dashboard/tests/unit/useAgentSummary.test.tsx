@@ -50,7 +50,6 @@ vi.mock("@/lib/api", async (orig) => {
 
 import {
   AGENT_PAUSE_MS,
-  useAgentSummaries,
   useAgentSummary,
   __resetAgentSummaryCacheForTests,
 } from "@/hooks/useAgentSummary";
@@ -251,24 +250,24 @@ describe("useAgentSummary", () => {
     renderHook(() => useAgentSummary("", opts));
     // An Agents page visited earlier.
     const visited = ["agent-20", "agent-21", "agent-22"];
-    const earlier = renderHook(() => useAgentSummaries(visited, opts));
-    await waitFor(() => expect(earlier.result.current.size).toBe(3));
-    earlier.unmount();
+    const earlier = visited.map((id) => renderHook(() => useAgentSummary(id, opts)));
+    await waitFor(() => expect(earlier.every((row) => row.result.current.summary)).toBe(true));
+    for (const row of earlier) row.unmount();
 
     // Nothing on screen: nothing is asked for.
     fetchAgentSummaryMock.mockClear();
     act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
     expect(fetchAgentSummaryMock).not.toHaveBeenCalled();
 
-    // The table and one of its rows show an agent together. The table drops
-    // agent-22, which it no longer lists.
+    // The table's rows, and the per-agent modal open on the first of them.
     // They show what they showed before, and are fetched, each once.
-    const table = renderHook(({ ids }) => useAgentSummaries(ids, opts), { initialProps: { ids: visited } });
+    const rows = visited.map((id) => renderHook(() => useAgentSummary(id, opts)));
     renderHook(() => useAgentSummary("agent-20", opts));
-    expect(table.result.current.size).toBe(3);
+    expect(rows.every((row) => row.result.current.summary)).toBe(true);
     await act(async () => {});
     expect(fetchAgentSummaryMock).toHaveBeenCalledTimes(3);
-    table.rerender({ ids: visited.slice(0, 2) });
+    // The table no longer lists agent-22.
+    rows[2]!.unmount();
     fetchAgentSummaryMock.mockClear();
     await act(async () => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
     expect(fetchAgentSummaryMock.mock.calls.map(([agentId]) => agentId).sort()).toEqual(["agent-20", "agent-21"]);
@@ -513,17 +512,15 @@ describe("a summary an event overtook on its way", () => {
 });
 
 describe("the summaries and the page's live stream", () => {
-  /** What the Agents page mounts: the table's hook over every agent, and
-   *  a row's hook for the first ones. */
-  const mountPage = (ids: string[], rows: string[]) => {
-    const table = renderHook(() => useAgentSummaries(ids, OPTS));
-    const rowHooks = rows.map((id) => renderHook(() => useAgentSummary(id, OPTS)));
+  /** What the Agents page mounts: a hook per row of the table. */
+  const mountPage = (ids: string[]) => {
+    const rows = ids.map((id) => renderHook(() => useAgentSummary(id, OPTS)));
     return {
-      tokens: () => ids.map((id) => table.result.current.get(id)?.totals.tokens),
+      tokens: () => rows.map((row) => row.result.current.summary?.totals.tokens),
       leave: () => {
         // The page's stream goes first, while its rows still count as shown.
         stream("none");
-        for (const hook of [table, ...rowHooks]) hook.unmount();
+        for (const row of rows) row.unmount();
       },
     };
   };
@@ -532,7 +529,7 @@ describe("the summaries and the page's live stream", () => {
     const held = holdAnswers();
     const ids = ["agent-40", "agent-41"];
     stream("opening");
-    const page = mountPage(ids, ids);
+    const page = mountPage(ids);
     expect(held.asked).toEqual([]);
     stream("open");
     expect(held.asked).toEqual(ids);
@@ -544,7 +541,7 @@ describe("the summaries and the page's live stream", () => {
   it("asks without the stream when it is late, and again once it opens after all", async () => {
     const held = holdAnswers();
     stream("opening");
-    const page = mountPage(["agent-42"], ["agent-42"]);
+    const page = mountPage(["agent-42"]);
     stream("late");
     expect(held.asked).toEqual(["agent-42"]);
     await held.answer(0, 10);
@@ -557,57 +554,54 @@ describe("the summaries and the page's live stream", () => {
 
   it("fetches a page's summaries again on every return, each once, showing the old figures meanwhile", async () => {
     const held = holdAnswers();
-    // As many agents as a roster page holds, and one a filter now hides.
-    const ids = Array.from({ length: 200 }, (_, i) => `agent-r${i}`);
-    const rows = ids.slice(0, 50);
+    // As many agents as a page of the table holds, and one a filter now hides.
+    const ids = Array.from({ length: 50 }, (_, i) => `agent-r${i}`);
     stream("opening");
-    const first = mountPage([...ids, "agent-hidden"], rows);
+    const first = mountPage([...ids, "agent-hidden"]);
     stream("open");
-    for (let n = 0; n < 201; n++) await held.answer(n, 100);
+    for (let n = 0; n < 51; n++) await held.answer(n, 100);
     first.leave();
     // Leaving asks for nothing.
-    expect(held.asked).toHaveLength(201);
+    expect(held.asked).toHaveLength(51);
 
     stream("opening");
-    const second = mountPage(ids, rows);
+    const second = mountPage(ids);
     expect(second.tokens()).toEqual(ids.map(() => 100));
-    expect(held.asked).toHaveLength(201);
+    expect(held.asked).toHaveLength(51);
     stream("open");
-    const again = held.asked.slice(201);
+    const again = held.asked.slice(51);
     expect([...again].sort()).toEqual([...ids].sort());
     expect(second.tokens()).toEqual(ids.map(() => 100));
-    for (let n = 201; n < 401; n++) await held.answer(n, 640);
+    for (let n = 51; n < 101; n++) await held.answer(n, 640);
     expect(second.tokens()).toEqual(ids.map(() => 640));
-    expect(held.asked).toHaveLength(401);
+    expect(held.asked).toHaveLength(101);
   });
 
   it("does not ask a failing server again until the stream opens or reconnects", async () => {
     const held = holdAnswers();
     stream("open");
-    const { result, rerender } = renderHook(({ ids }) => useAgentSummaries(ids, OPTS), {
-      initialProps: { ids: ["agent-43"] },
-    });
+    const first = mountPage(["agent-43"]);
     await held.answer(0, 100);
     act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
     await held.fail(1);
-    // A live event gives the table a new list of the same agents.
-    rerender({ ids: ["agent-43"] });
-    rerender({ ids: ["agent-43"] });
+    // The user turns the table's page and comes back, twice.
+    mountPage(["agent-43"]);
+    const back = mountPage(["agent-43"]);
     expect(held.asked).toHaveLength(2);
-    expect(result.current.get("agent-43")!.totals.tokens).toBe(100);
+    expect(back.tokens()).toEqual([100]);
     act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
     await held.answer(2, 120);
-    expect(result.current.get("agent-43")!.totals.tokens).toBe(120);
+    expect(first.tokens()).toEqual([120]);
   });
 
   it("shows on return what a fetch answered after its page was left", async () => {
     const held = holdAnswers();
     stream("open");
-    const first = mountPage(["agent-44"], []);
+    const first = mountPage(["agent-44"]);
     first.leave();
     await held.answer(0, 100);
     stream("opening");
-    const second = mountPage(["agent-44"], []);
+    const second = mountPage(["agent-44"]);
     expect(second.tokens()).toEqual([100]);
     stream("open");
     expect(held.asked).toHaveLength(2);

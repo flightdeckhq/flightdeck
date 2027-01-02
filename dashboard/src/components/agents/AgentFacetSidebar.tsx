@@ -1,12 +1,7 @@
 import type { ReactNode } from "react";
-import type { AgentSummary, SessionState } from "@/lib/types";
+import type { AgentFacet, SessionState } from "@/lib/types";
 import { type AgentType, CLIENT_TYPE_VALUES } from "@/lib/agent-identity";
-import {
-  type AgentFilterState,
-  agentFrameworks,
-  deriveFrameworkOptions,
-  toggleFilterValue,
-} from "@/lib/agents-filter";
+import { type AgentFilterState, toggleFilterValue } from "@/lib/agents-filter";
 import { FacetIcon } from "@/components/facets/FacetIcon";
 import { AgentTypeBadge } from "@/components/facets/AgentTypeBadge";
 import { ClientTypePill } from "@/components/facets/ClientTypePill";
@@ -32,7 +27,9 @@ const STATE_OPTIONS: SessionState[] = [
 const AGENT_TYPE_OPTIONS: AgentType[] = ["coding", "production"];
 
 interface AgentFacetSidebarProps {
-  agents: AgentSummary[];
+  /** Each facet of the listing, by its name as a query parameter; empty
+   *  until the first answer. */
+  facets: Record<string, AgentFacet>;
   filter: AgentFilterState;
   onChange: (next: AgentFilterState) => void;
 }
@@ -45,73 +42,33 @@ interface AgentFacetSidebarProps {
  * OS, ARCH, GIT BRANCH, GIT REPO, ORCHESTRATION, PYTHON,
  * PROCESS). Each group composes AND across groups and OR within.
  * Clicking an entry toggles its value in the active filter set;
- * the parent owns the `AgentFilterState` and re-runs
- * `filterAgents()` on each change.
+ * the parent owns the `AgentFilterState` and asks the API again
+ * on each change.
  *
  * Each entry shows its dimension icon, the value label, and an
- * absolute client-side count — the number of `agents` carrying
- * that value across the full (unfiltered) roster.
+ * absolute count — the number of agents carrying that value across
+ * the whole fleet, whatever the filters.
  *
  * All dynamic groups (FRAMEWORK + the nine runtime-context dims)
  * hide entirely when no agent carries a value in that dimension —
- * no empty placeholder. `HOST` and `USER` derive from the
- * single-valued agent columns; the other seven derive from the
- * agent's most-recent session context (`AgentSummary.os`, etc.),
- * which the backend projects via a LATERAL JOIN over the latest
- * session per agent.
+ * no empty placeholder. The API sends each group's most common values
+ * and how many more there are; a group says so below its entries.
  */
 export function AgentFacetSidebar({
-  agents,
+  facets,
   filter,
   onChange,
 }: AgentFacetSidebarProps) {
-  const frameworkOptions = deriveFrameworkOptions(agents);
-
-  // Absolute per-value counts across the full roster. Each map is
-  // keyed by the dimension value; FRAMEWORK counts an agent once
-  // per distinct framework on its recent sessions. The runtime-
-  // context dims each project a single value per agent (null when
-  // missing); the null is filtered out so chip rows only render
-  // real values.
-  const stateCounts = countBy(agents, (a) => [a.state]);
-  const agentTypeCounts = countBy(agents, (a) => [a.agent_type]);
-  const clientTypeCounts = countBy(agents, (a) => (a.client_type ? [a.client_type] : []));
+  const countOf = (facet: string, value: string) =>
+    facets[facet]?.values.find((v) => v.value === value)?.count ?? 0;
   // The client facet offers the registry's values that some agent
   // carries, in registry order, plus any value the filter already
   // holds so it can still be cleared. A reserved client type with no
   // agents yet does not appear.
   const clientTypeOptions = CLIENT_TYPE_VALUES.filter(
-    (c) => (clientTypeCounts.get(c) ?? 0) > 0 || filter.clientTypes.has(c),
+    (c) => countOf("client_type", c) > 0 || filter.clientTypes.has(c),
   );
-  const frameworkCounts = countBy(agents, (a) => agentFrameworks(a));
-  const hostnameCounts = countBy(agents, (a) => valueOrEmpty(a.hostname));
-  const userCounts = countBy(agents, (a) => valueOrEmpty(a.user));
-  const osCounts = countBy(agents, (a) => valueOrEmpty(a.os));
-  const archCounts = countBy(agents, (a) => valueOrEmpty(a.arch));
-  const gitBranchCounts = countBy(agents, (a) => valueOrEmpty(a.git_branch));
-  const gitRepoCounts = countBy(agents, (a) => valueOrEmpty(a.git_repo));
-  const orchestrationCounts = countBy(agents, (a) =>
-    valueOrEmpty(a.orchestration),
-  );
-  const pythonVersionCounts = countBy(agents, (a) =>
-    valueOrEmpty(a.python_version),
-  );
-  const processNameCounts = countBy(agents, (a) =>
-    valueOrEmpty(a.process_name),
-  );
-
-  // Dynamic options for each runtime-context group, sorted by
-  // descending count (most-common-first) then by value for
-  // deterministic ordering.
-  const hostnameOptions = sortedOptions(hostnameCounts);
-  const userOptions = sortedOptions(userCounts);
-  const osOptions = sortedOptions(osCounts);
-  const archOptions = sortedOptions(archCounts);
-  const gitBranchOptions = sortedOptions(gitBranchCounts);
-  const gitRepoOptions = sortedOptions(gitRepoCounts);
-  const orchestrationOptions = sortedOptions(orchestrationCounts);
-  const pythonVersionOptions = sortedOptions(pythonVersionCounts);
-  const processNameOptions = sortedOptions(processNameCounts);
+  const frameworks = facets.framework;
 
   return (
     <div
@@ -129,7 +86,7 @@ export function AgentFacetSidebar({
             key={s}
             testId={`agent-filter-state-${s}`}
             active={filter.states.has(s)}
-            count={stateCounts.get(s) ?? 0}
+            count={countOf("state", s)}
             label={
               <FacetIcon
                 groupKey="state"
@@ -154,7 +111,7 @@ export function AgentFacetSidebar({
             key={t}
             testId={`agent-filter-agent-type-${t}`}
             active={filter.agentTypes.has(t)}
-            count={agentTypeCounts.get(t) ?? 0}
+            count={countOf("agent_type", t)}
             label={
               <AgentTypeBadge
                 agentType={t}
@@ -177,7 +134,7 @@ export function AgentFacetSidebar({
             key={c}
             testId={`agent-filter-client-type-${c}`}
             active={filter.clientTypes.has(c)}
-            count={clientTypeCounts.get(c) ?? 0}
+            count={countOf("client_type", c)}
             label={
               <ClientTypePill
                 clientType={c}
@@ -195,14 +152,14 @@ export function AgentFacetSidebar({
         ))}
       </FacetGroup>
 
-      {frameworkOptions.length > 0 && (
+      {frameworks && frameworks.values.length > 0 && (
         <FacetGroup label="FRAMEWORK" testId="agent-filter-framework-group">
-          {frameworkOptions.map((fw) => (
+          {frameworks.values.map(({ value: fw, count }) => (
             <FacetEntry
               key={fw}
               testId={`agent-filter-framework-${fw}`}
               active={filter.frameworks.has(fw)}
-              count={frameworkCounts.get(fw) ?? 0}
+              count={count}
               label={
                 <FrameworkPill
                   framework={fw}
@@ -217,15 +174,14 @@ export function AgentFacetSidebar({
               }
             />
           ))}
+          <MoreValues facet={frameworks} testIdSuffix="framework" />
         </FacetGroup>
       )}
 
       <ContextFacetGroup
         label="HOST"
         groupKey="hostname"
-        testIdSuffix="hostname"
-        options={hostnameOptions}
-        counts={hostnameCounts}
+        facet={facets.hostname}
         active={filter.hostnames}
         onToggle={(v) =>
           onChange({
@@ -237,9 +193,7 @@ export function AgentFacetSidebar({
       <ContextFacetGroup
         label="USER"
         groupKey="user"
-        testIdSuffix="user"
-        options={userOptions}
-        counts={userCounts}
+        facet={facets.user}
         active={filter.users}
         onToggle={(v) =>
           onChange({
@@ -251,9 +205,7 @@ export function AgentFacetSidebar({
       <ContextFacetGroup
         label="OS"
         groupKey="os"
-        testIdSuffix="os"
-        options={osOptions}
-        counts={osCounts}
+        facet={facets.os}
         active={filter.oss}
         onToggle={(v) =>
           onChange({
@@ -265,9 +217,7 @@ export function AgentFacetSidebar({
       <ContextFacetGroup
         label="ARCH"
         groupKey="arch"
-        testIdSuffix="arch"
-        options={archOptions}
-        counts={archCounts}
+        facet={facets.arch}
         active={filter.archs}
         onToggle={(v) =>
           onChange({
@@ -279,9 +229,7 @@ export function AgentFacetSidebar({
       <ContextFacetGroup
         label="GIT BRANCH"
         groupKey="git_branch"
-        testIdSuffix="git_branch"
-        options={gitBranchOptions}
-        counts={gitBranchCounts}
+        facet={facets.git_branch}
         active={filter.gitBranches}
         onToggle={(v) =>
           onChange({
@@ -293,9 +241,7 @@ export function AgentFacetSidebar({
       <ContextFacetGroup
         label="GIT REPO"
         groupKey="git_repo"
-        testIdSuffix="git_repo"
-        options={gitRepoOptions}
-        counts={gitRepoCounts}
+        facet={facets.git_repo}
         active={filter.gitRepos}
         onToggle={(v) =>
           onChange({
@@ -307,9 +253,7 @@ export function AgentFacetSidebar({
       <ContextFacetGroup
         label="ORCHESTRATION"
         groupKey="orchestration"
-        testIdSuffix="orchestration"
-        options={orchestrationOptions}
-        counts={orchestrationCounts}
+        facet={facets.orchestration}
         active={filter.orchestrations}
         onToggle={(v) =>
           onChange({
@@ -321,9 +265,7 @@ export function AgentFacetSidebar({
       <ContextFacetGroup
         label="PYTHON"
         groupKey="python_version"
-        testIdSuffix="python_version"
-        options={pythonVersionOptions}
-        counts={pythonVersionCounts}
+        facet={facets.python_version}
         active={filter.pythonVersions}
         onToggle={(v) =>
           onChange({
@@ -335,9 +277,7 @@ export function AgentFacetSidebar({
       <ContextFacetGroup
         label="PROCESS"
         groupKey="process_name"
-        testIdSuffix="process_name"
-        options={processNameOptions}
-        counts={processNameCounts}
+        facet={facets.process_name}
         active={filter.processNames}
         onToggle={(v) =>
           onChange({
@@ -351,31 +291,6 @@ export function AgentFacetSidebar({
 }
 
 /**
- * Project a single runtime-context value to the `countBy` shape:
- * empty when null/empty (excluded from chip rows), one-element
- * array otherwise. Nulls deliberately drop out so the sidebar
- * shows only agents that actually carry the dimension.
- */
-function valueOrEmpty(v: string | null | undefined): string[] {
-  if (v == null || v === "") return [];
-  return [v];
-}
-
-/**
- * Sort a count map descending by count, then ascending by value
- * for ties. Mirrors the `/events` facet ordering so operators see
- * the same most-common-first layout across pages.
- */
-function sortedOptions(counts: Map<string, number>): string[] {
-  return [...counts.keys()].sort((a, b) => {
-    const ca = counts.get(a) ?? 0;
-    const cb = counts.get(b) ?? 0;
-    if (ca !== cb) return cb - ca;
-    return a.localeCompare(b);
-  });
-}
-
-/**
  * Render a runtime-context facet group — collapses entirely
  * when no agent carries a value in the dimension (parity with the
  * FRAMEWORK group's empty behaviour). The icon resolves via the
@@ -384,64 +299,54 @@ function sortedOptions(counts: Map<string, number>): string[] {
 function ContextFacetGroup({
   label,
   groupKey,
-  testIdSuffix,
-  options,
-  counts,
+  facet,
   active,
   onToggle,
 }: {
   label: string;
   groupKey: string;
-  testIdSuffix: string;
-  options: string[];
-  counts: Map<string, number>;
+  facet: AgentFacet | undefined;
   active: Set<string>;
   onToggle: (value: string) => void;
 }) {
-  if (options.length === 0) return null;
+  if (!facet || facet.values.length === 0) return null;
   return (
-    <FacetGroup
-      label={label}
-      testId={`agent-filter-${testIdSuffix}-group`}
-    >
-      {options.map((v) => (
+    <FacetGroup label={label} testId={`agent-filter-${groupKey}-group`}>
+      {facet.values.map(({ value: v, count }) => (
         <FacetEntry
           key={v}
-          testId={`agent-filter-${testIdSuffix}-${v}`}
+          testId={`agent-filter-${groupKey}-${v}`}
           active={active.has(v)}
-          count={counts.get(v) ?? 0}
+          count={count}
           label={
             <FacetIcon
               groupKey={groupKey}
               value={v}
-              testId={`agent-facet-icon-${testIdSuffix}-${v}`}
+              testId={`agent-facet-icon-${groupKey}-${v}`}
             />
           }
           text={v}
           onClick={() => onToggle(v)}
         />
       ))}
+      <MoreValues facet={facet} testIdSuffix={groupKey} />
     </FacetGroup>
   );
 }
 
-/**
- * Tally how many agents carry each value. `valuesOf` returns the
- * value(s) an agent contributes (one for single-value dimensions,
- * zero-or-more for FRAMEWORK). An agent is counted at most once
- * per distinct value it carries.
- */
-function countBy(
-  agents: AgentSummary[],
-  valuesOf: (a: AgentSummary) => string[],
-): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const a of agents) {
-    for (const v of new Set(valuesOf(a))) {
-      counts.set(v, (counts.get(v) ?? 0) + 1);
-    }
-  }
-  return counts;
+/** Says that a group does not list all of its values, and how to reach
+ *  the others: the search reads every one of these dimensions. */
+function MoreValues({ facet, testIdSuffix }: { facet: AgentFacet; testIdSuffix: string }) {
+  if (facet.more === 0) return null;
+  return (
+    <div
+      data-testid={`agent-filter-${testIdSuffix}-more`}
+      className="text-text-muted"
+      style={{ fontSize: 12, padding: "4px 12px" }}
+    >
+      {facet.more} more, use the search
+    </div>
+  );
 }
 
 function FacetGroup({

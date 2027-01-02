@@ -284,6 +284,8 @@ file. `FD_GENAI_PYTHON` and `FD_GENAI_ADK_PYTHON` name venvs elsewhere.
 | `tool-no-content-protobuf` | the tool run with content capture off by the framework's switch (Pydantic AI `include_content=False`; `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=false` for OpenAI Agents; for Google ADK that and ADK's own `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false` together, so its recording does not isolate the OTel switch) |
 | `tool-redacted-protobuf` | Strands, which has no off switch, with every content attribute redacted (`gen_ai_unredacted_attributes=`) |
 | `tool-error-protobuf` | a tool that raises `ValueError` (it ends the run in Pydantic AI and Google ADK; Strands and the OpenAI Agents SDK hand the error to the model) |
+| `two-tools-protobuf` | Google ADK: two tools in one turn, `get_weather` and `find_order`, which answers with an error; ADK reports the failure and hands the answer to the model, so the run goes on |
+| `two-tools-span-content-protobuf` | the same with `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_AND_EVENT`, which puts a tool's arguments and result on its own span too |
 | `subagent-protobuf` | an agent whose tool runs a second agent (agent as a tool), which calls `get_weather` |
 | `handoff-protobuf` | a triage agent that hands the conversation to a second agent (OpenAI Agents `handoffs`, Google ADK `transfer_to_agent`) |
 | `cache-protobuf`, `cache-no-content-protobuf` | two calls with the same long instructions, the second reading their prefix from the provider's prompt cache: Pydantic AI with `anthropic_cache_instructions`, the OpenAI-backed frameworks by OpenAI's automatic caching (the OpenAI Agents SDK with a `prompt_cache_key`); content off except in Strands, which has no off switch |

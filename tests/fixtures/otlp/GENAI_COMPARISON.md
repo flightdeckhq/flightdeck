@@ -107,7 +107,7 @@ recordings was a 5-minute one.
 | Other | | `gen_ai.tool.description`, `gen_ai.tool.json_schema`, `gen_ai.tool.status` (`success`, `error`) | `gen_ai.tool.type=function` | `gen_ai.tool.type` (`FunctionTool`, `AgentTool`, `TransferToAgentTool`), `gen_ai.tool.description` |
 | Agent on the span | `gen_ai.agent.name` | none | `OpenAI Agent` placeholder | `gen_ai.agent.name` |
 | Conversation | `gen_ai.conversation.id` | none | none | none (on none of ADK's 7 tool spans) |
-| Arguments and result (capture on) | `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` attributes | default conventions: span events `gen_ai.tool.message`, `gen_ai.choice`; latest: `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` attributes | `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` attributes | not recorded with `=true` (event-only mode); the call and its result appear only inside the next model call's messages in the log record |
+| Arguments and result (capture on) | `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` attributes | default conventions: span events `gen_ai.tool.message`, `gen_ai.choice`; latest: `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` attributes | `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` attributes | not recorded with `=true` (event-only mode): the call and its result appear only inside the next model call's messages in the log record. With `=SPAN_AND_EVENT`, `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` attributes too |
 
 ## Agent spans
 

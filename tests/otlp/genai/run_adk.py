@@ -1,10 +1,13 @@
 """One Google ADK run with ADK's OpenTelemetry tracing on.
 
-    run_adk.py tool|stream|gemini|tool-error|subagent|handoff|cache|model-error
+    run_adk.py tool|stream|gemini|tool-error|two-tools|subagent|handoff|cache|model-error
 
 ``stream`` is the ``tool`` run with its answers streamed (ADK's SSE mode),
 ``gemini`` the same run on Google's model, called by ADK itself, told to
 think.
+``two-tools`` asks for two tools in one turn, one of which fails: it
+answers with an error, which ADK reports and hands to the model, where the
+tool of ``tool-error`` raises and ends the run.
 ``cache`` runs one agent in two sessions with a long instruction, whose
 prefix OpenAI caches by itself; ``model-error`` asks for a model that
 does not exist.
@@ -50,6 +53,11 @@ def get_weather(city: str) -> str:
 def lookup_order(order_id: str) -> str:
     """Look up an order by its id."""
     raise ValueError(f"order {order_id} not found")
+
+
+def find_order(order_id: str) -> dict[str, str]:
+    """Look up an order by its id."""
+    return {"error": f"order {order_id} not found"}
 
 
 async def run(agent: LlmAgent, prompt: str, streaming: StreamingMode) -> str:
@@ -120,6 +128,14 @@ def main(kind: str) -> None:
             tools=[lookup_order],
         )
         prompt = "Look up order 42 with the tool and report the result in one sentence."
+    elif kind == "two-tools":
+        agent = LlmAgent(
+            name="desk_agent",
+            model=model,
+            instruction="Answer questions with the tools.",
+            tools=[get_weather, find_order],
+        )
+        prompt = "Look up the weather in Paris and order 42, both at once, then answer in one short sentence."
     elif kind == "subagent":
         agent = LlmAgent(
             name="assistant",

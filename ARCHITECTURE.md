@@ -13692,7 +13692,10 @@ Every box has a toggle between two views, named for what they show:
 **Rendered** (the default) shows the content for reading: text as
 written, content blocks, tool cards, parts, and JSON held in a string
 pretty-printed; **JSON** shows the value exactly as stored, as indented,
-highlighted JSON that wraps at the box's width. Each box keeps its own
+highlighted JSON that wraps at the box's width. Every key has a colour, and
+so has the string, number or literal that is a key's value; what is inside a
+string is never read as JSON, and the text of the view, which a copy of it
+takes, is the value's JSON to the character. Each box keeps its own
 choice, and a newly opened event starts every box on Rendered.
 
 A client can send any JSON inside a call, and no type or depth of a value

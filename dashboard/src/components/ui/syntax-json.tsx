@@ -4,9 +4,8 @@ import { indentedJson } from "@/lib/json-text";
  * SyntaxJson renders a JSON value with key/string/number/boolean
  * coloring. The input data may originate from event payloads which
  * are not under our control, so the JSON-stringified output MUST be
- * HTML-escaped before any regex span-wrapping is applied. Otherwise
- * a string like `<script>` inside an event field would be rendered
- * as raw HTML.
+ * HTML-escaped as it is written. Otherwise a string like `<script>`
+ * inside an event field would be rendered as raw HTML.
  */
 function escapeHtml(str: string): string {
   return str
@@ -17,71 +16,6 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/** A quotation mark as escapeHtml writes it. */
-const QUOTE = "&quot;";
-
-const BACKSLASH_CODE = 0x5c;
-const AMPERSAND_CODE = 0x26;
-
-/** Whitespace and the colon that make the string before them a key. */
-const COLON_AFTER = /\s*:/y;
-
-/** A key in escaped JSON text: from its opening quotation mark to after its
- *  closing one, and where the text goes on after the key's colon. */
-interface JsonKey {
-  start: number;
-  end: number;
-  next: number;
-}
-
-/**
- * The keys of HTML-escaped JSON text: what
- * ``/(&quot;(?:\\.|[^&\\])*?&quot;)\s*:/g`` matches, in one pass. The pattern
- * tries every quotation mark as the start of a key and reads on from each to
- * the next entity that no backslash precedes, so a text that holds JSON, all
- * of its marks inside one long string, is read once per mark: minutes for a
- * megabyte. But every start before that entity ends at that same entity: when
- * the first is no key, none of them is, and the search goes on from there.
- *
- * ``read`` counts the characters gone over, at most the text's length: the
- * tests hold the search to that.
- */
-export function findJsonKeys(escaped: string): { keys: JsonKey[]; read: number } {
-  const keys: JsonKey[] = [];
-  let read = 0;
-  let start = escaped.indexOf(QUOTE);
-  while (start !== -1) {
-    const from = start + QUOTE.length;
-    let at = from;
-    while (at < escaped.length) {
-      const code = escaped.charCodeAt(at);
-      if (code === AMPERSAND_CODE) break;
-      at += code === BACKSLASH_CODE ? 2 : 1;
-    }
-    read += at - from;
-    const end = at + QUOTE.length;
-    COLON_AFTER.lastIndex = end;
-    if (escaped.startsWith(QUOTE, at) && COLON_AFTER.test(escaped)) {
-      keys.push({ start, end, next: COLON_AFTER.lastIndex });
-      start = escaped.indexOf(QUOTE, COLON_AFTER.lastIndex);
-    } else {
-      start = escaped.indexOf(QUOTE, at);
-    }
-  }
-  return { keys, read };
-}
-
-function colorKeys(escaped: string, color: string): string {
-  const parts: string[] = [];
-  let done = 0;
-  for (const { start, end, next } of findJsonKeys(escaped).keys) {
-    parts.push(escaped.slice(done, start), `<span style="color:${color}">${escaped.slice(start, end)}</span>:`);
-    done = next;
-  }
-  parts.push(escaped.slice(done));
-  return parts.join("");
-}
-
 /** The colours of a JSON value's keys, strings, numbers and literals
  *  (``true``, ``false``, ``null``); punctuation is in the secondary text
  *  colour. */
@@ -90,6 +24,85 @@ export interface SyntaxColors {
   string: string;
   number: string;
   literal: string;
+}
+
+const QUOTE_CODE = 0x22;
+const BACKSLASH_CODE = 0x5c;
+const COLON_CODE = 0x3a;
+/** Indented JSON has one space between a key's colon and its value. */
+const SPACE_CODE = 0x20;
+
+/** A number or a literal, where one starts. */
+const SCALAR = /(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|true|false|null/y;
+
+/** A piece of JSON text that is drawn in a colour of its own. */
+export interface JsonToken {
+  kind: keyof SyntaxColors;
+  start: number;
+  end: number;
+}
+
+/**
+ * The coloured pieces of ``text``, JSON as JSON.stringify() writes it: every
+ * key, and the string, number or literal that is a key's value. A list's
+ * elements keep the text's own colour. What is inside a string is that
+ * string, whatever it looks like: a text that holds JSON has no keys.
+ *
+ * One pass that reads each character once, so a megabyte of text that holds
+ * JSON, all of its quotation marks inside one long string, costs no more than
+ * any other megabyte.
+ */
+export function jsonTokens(text: string): JsonToken[] {
+  const tokens: JsonToken[] = [];
+  // Whether the next value is a key's.
+  let afterColon = false;
+  let at = 0;
+  while (at < text.length) {
+    const start = at;
+    const code = text.charCodeAt(at++);
+    if (code === QUOTE_CODE) {
+      for (let c = text.charCodeAt(at); at < text.length && c !== QUOTE_CODE; c = text.charCodeAt(at)) {
+        at += c === BACKSLASH_CODE ? 2 : 1;
+      }
+      const end = ++at;
+      if (text.charCodeAt(end) === COLON_CODE) {
+        tokens.push({ kind: "key", start, end });
+        at = end + 1;
+        afterColon = true;
+        continue;
+      }
+      if (afterColon) tokens.push({ kind: "string", start, end });
+    } else if (code === SPACE_CODE) {
+      continue;
+    } else if (afterColon) {
+      SCALAR.lastIndex = start;
+      const scalar = SCALAR.exec(text);
+      if (scalar) {
+        at = SCALAR.lastIndex;
+        tokens.push({ kind: scalar[1] === undefined ? "literal" : "number", start, end: at });
+      }
+    }
+    afterColon = false;
+  }
+  return tokens;
+}
+
+/** ``text`` as HTML, its pieces in their colours. Every character of it is
+ *  there, so what is read or copied from the page is the text itself. */
+function colored(text: string, colors: SyntaxColors): string {
+  const parts: string[] = [];
+  let done = 0;
+  for (const { kind, start, end } of jsonTokens(text)) {
+    parts.push(
+      escapeHtml(text.slice(done, start)),
+      `<span style="color:${colors[kind]}">`,
+      escapeHtml(text.slice(start, end)),
+      "</span>",
+    );
+    done = end;
+  }
+  parts.push(escapeHtml(text.slice(done)));
+  return parts.join("");
 }
 
 /** The colours every JSON view uses unless it passes its own. */
@@ -126,31 +139,12 @@ export function SyntaxJson({
   wrap?: boolean;
   colors?: SyntaxColors;
 }) {
-  // 1. The value's JSON, indented; one nested too deeply for that is
-  //    written on one line
-  // 2. HTML-escape so any user-controlled `<`, `>`, `&` cannot break
-  //    out of the <pre> via dangerouslySetInnerHTML
-  // 3. Wrap the *escaped* string's tokens with span tags: the keys by
-  //    findJsonKeys, the values by regex. Both operate on the escaped form
-  //    (`&quot;` instead of `"`), so they must match the escaped quote. Each
-  //    value pattern starts at a colon and stops at the first entity, so it
-  //    reads no part of the text twice.
+  // The value's JSON, indented; one nested too deeply for that is written on
+  // one line. It is split into its pieces first and each is HTML-escaped as it
+  // is written, so no user-controlled `<`, `>` or `&` breaks out of the <pre>
+  // through dangerouslySetInnerHTML, and no entity is read as part of the JSON.
   // indentedJson returns undefined for undefined and functions.
-  const escaped = escapeHtml(indentedJson(data) ?? String(data));
-
-  const colored = colorKeys(escaped, colors.key)
-    .replace(
-      /:\s*(&quot;(?:\\.|[^&\\])*?&quot;)/g,
-      (match, val) => match.replace(val, () => `<span style="color:${colors.string}">${val}</span>`),
-    )
-    .replace(
-      /:\s*(\d+(?:\.\d+)?)/g,
-      (match, num) => match.replace(num, () => `<span style="color:${colors.number}">${num}</span>`),
-    )
-    .replace(
-      /:\s*(true|false|null)/g,
-      (match, val) => match.replace(val, () => `<span style="color:${colors.literal}">${val}</span>`),
-    );
+  const html = colored(indentedJson(data) ?? String(data), colors);
 
   return (
     <pre
@@ -161,7 +155,7 @@ export function SyntaxJson({
       }
       style={{ color: "var(--text-secondary)", ...(wrap ? { overflowWrap: "anywhere" } : {}) }}
       data-wrap={wrap ? "true" : undefined}
-      dangerouslySetInnerHTML={{ __html: colored }}
+      dangerouslySetInnerHTML={{ __html: html }}
     />
   );
 }

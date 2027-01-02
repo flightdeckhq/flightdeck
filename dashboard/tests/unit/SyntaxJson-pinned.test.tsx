@@ -9,8 +9,8 @@ import type { EventContent } from "@/lib/types";
 // The markup of highlighted JSON, every byte: a text that holds JSON, a JSON
 // document with every kind of token, and texts full of quotation marks and
 // escapes, drawn alone and in a call's Prompts tab.
-// fixtures/syntax-json-pinned.json was captured before the search for keys
-// was made linear, so that change cannot alter what any of them look like.
+// fixtures/syntax-json-pinned.json holds it, so that no other change can alter
+// what any of them look like; SyntaxJson.test.tsx says what has a colour.
 // Set CAPTURE_PINNED_MARKUP=1 to write the file again from the component in
 // place, only for a change meant to alter this markup, and check its diff.
 

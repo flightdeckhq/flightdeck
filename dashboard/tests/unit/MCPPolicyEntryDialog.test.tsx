@@ -23,6 +23,7 @@ beforeEach(() => {
     policy_id: "11112222-3333-4444-5555-666677778888",
     scope: "global",
     fingerprint: "abcdef0123456789aabbccddeeff0011",
+    server_url: "https://maps.example.com",
   });
 });
 
@@ -77,6 +78,27 @@ describe("MCPPolicyEntryDialog", () => {
         screen.getByTestId("mcp-policy-entry-resolve-pill-block"),
       ).toBeTruthy();
     });
+  });
+
+  it("shows the address as the entry will be stored, without a credential that was typed", async () => {
+    resolveMock.mockResolvedValue({
+      decision: "allow",
+      decision_path: "mode_default",
+      policy_id: "11112222-3333-4444-5555-666677778888",
+      scope: "global",
+      fingerprint: "abcdef0123456789",
+      server_url: "stdio://npx srv --token <redacted>",
+    });
+    render(
+      <MCPPolicyEntryDialog open flavor={null} onClose={() => undefined} onSave={async () => undefined} />,
+    );
+    fireEvent.change(screen.getByTestId("mcp-policy-entry-url"), {
+      target: { value: "npx srv --token planted" },
+    });
+    fireEvent.change(screen.getByTestId("mcp-policy-entry-name"), { target: { value: "srv" } });
+    expect(await screen.findByTestId("mcp-policy-entry-resolve-address")).toHaveTextContent(
+      "stdio://npx srv --token <redacted>",
+    );
   });
 
   it("defers validation errors until first submit, then forwards the mutation when fields are filled (B4)", async () => {

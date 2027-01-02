@@ -60,11 +60,14 @@ export const MCP_FIXTURE = {
     {
       name: "fixture-stdio-server",
       transport: "stdio",
+      address:
+        "stdio://npx mcp-remote https://mcp.example.com/mcp --header Authorization: <redacted>",
       version: "1.0.0",
     },
     {
       name: "fixture-http-server",
       transport: "http",
+      address: "https://mcp.example.com/mcp",
       version: "0.9.2",
     },
   ],

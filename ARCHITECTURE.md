@@ -17167,7 +17167,9 @@ An entry in the replaced form is compared with the replaced form of the query,
 and the two results are combined as a client does. The query shows that there
 is a credential and not which, so an entry stored with one is found for a server
 with any other in its place: the preview says what a client decides about the
-server that has the entry's credential.
+server that has the entry's credential. Such an entry does not say where a
+credential with a space in it ends either. The preview does not find one of
+those, and the client, which compares the whole text, does.
 
 `/resolve` compares addresses only. For a server with a URL or a command it does
 not find a deny entry for the name the server reports, which applies in the

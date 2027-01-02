@@ -538,6 +538,18 @@ function ResolvePreview({
               {result.fingerprint.slice(0, 16)}
             </span>
           </DT>
+          {/* What an entry typed here is for: a credential in a command is
+              not stored. */}
+          <div className="col-span-2">
+            <DT label="Address">
+              <span
+                className="break-all font-mono"
+                data-testid="mcp-policy-entry-resolve-address"
+              >
+                {result.server_url}
+              </span>
+            </DT>
+          </div>
         </dl>
       ) : !resolving ? (
         <p

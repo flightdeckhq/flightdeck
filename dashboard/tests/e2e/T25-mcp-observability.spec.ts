@@ -519,6 +519,9 @@ test.describe("T25 — MCP observability rendering", () => {
         page.locator(`[data-testid="mcp-server-transport-${srv.name}"]`),
       ).toHaveText(srv.transport);
       await expect(
+        page.locator(`[data-testid="mcp-server-address-${srv.name}"]`),
+      ).toHaveText(srv.address);
+      await expect(
         page.locator(`[data-testid="mcp-server-version-${srv.name}"]`),
       ).toHaveText(srv.version);
     }

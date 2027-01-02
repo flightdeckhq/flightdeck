@@ -61,7 +61,6 @@ func ResolveMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
-		result.ServerURL = shown
 		writeJSON(w, result)
 	}
 }

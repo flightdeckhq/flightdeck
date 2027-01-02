@@ -79,9 +79,17 @@ after v0.12.2 take it out of both for the connections the sensor can read, which
 MCP session opened before `patch()` is not. A server that puts it into its own name,
 or into that of a tool or a prompt, has it stored by every version.
 
-Every version, with capture disabled too, stores the address of an MCP server, and
-the address of a server started by a command is its command line, arguments
-included. Put no credential there; use its `env`, which is not sent.
+The address of an MCP server started by a command is its command line, arguments
+included, and it is stored with capture disabled too. The sensor and the plugins
+of v0.12.2 and earlier store a credential among the arguments with it, and the
+policy an entry as it was typed. Releases after v0.12.2 write `<redacted>` in its
+place: for the value of a header (`--header`, `-H`), of an option or a variable whose
+name says credential (`--token`, `--api-key=`, `API_KEY=`), for what follows
+`Bearer` or `Basic`, and for the user-info, the query's values and the fragment of a
+URL. Still stored is one that cannot be told from other arguments: one that stands by
+itself, in a URL's path, after an option whose name does not say so, or inside a
+larger value such as JSON. Put such a credential into the server's `env`, which is
+not sent.
 
 Runs of agent frameworks that a server of v0.9.0 to v0.12.1 received over
 OpenTelemetry, with their content captured, can hold the credentials of a
@@ -92,6 +100,9 @@ An update does not change what is stored already. It stays in the database and i
 backups, readable by everyone who may read prompts, and what was stored with
 capture disabled by everyone who may read sessions. If your requests or the command
 line of an MCP server held such credentials, or a server repeated one, replace them.
+An entry of the MCP policy that holds one keeps it until it is typed again, which has
+to come first: see
+[guides/mcp-protection-policy.md](guides/mcp-protection-policy.md#entries-saved-with-a-credential-in-a-command).
 
 ## Content from OpenTelemetry sources
 

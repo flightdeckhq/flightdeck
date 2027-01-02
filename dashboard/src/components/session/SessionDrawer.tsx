@@ -1412,9 +1412,10 @@ interface MCPServerEntry {
   version?: string | null;
   capabilities?: Record<string, unknown>;
   instructions?: string | null;
-  /** Server URL captured at initialize time. Empty string
-   *  when the transport didn't expose a URL marker. Required for
-   *  the MCP Protection Policy resolve pill. */
+  /** The server's address as it may be shown: its URL, or its command
+   *  with ``<redacted>`` for a credential among the arguments. Empty
+   *  string when the transport didn't expose one. Required for the MCP
+   *  Protection Policy resolve pill. */
   server_url?: string;
 }
 
@@ -1452,7 +1453,8 @@ function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPane
         version: text(s.version),
         capabilities: (s.capabilities ?? undefined) as MCPServerEntry["capabilities"],
         instructions: text(s.instructions),
-        server_url: text(s.server_url),
+        // The Claude Code plugin sends it as ``endpoint``.
+        server_url: text(s.server_url ?? s.endpoint),
       }));
   }, [context]);
 
@@ -1673,6 +1675,12 @@ function MCPServerRow({
       <DetailValue testId={`mcp-server-transport-${id}`}>
         {server.transport ?? "—"}
       </DetailValue>
+      {server.server_url && (
+        <>
+          <DetailLabel>address</DetailLabel>
+          <DetailValue testId={`mcp-server-address-${id}`}>{server.server_url}</DetailValue>
+        </>
+      )}
       <DetailLabel>protocol</DetailLabel>
       <DetailValue testId={`mcp-server-protocol-${id}`}>{protocol}</DetailValue>
       {server.version != null && (

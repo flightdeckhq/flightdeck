@@ -1105,6 +1105,25 @@ describe("SessionDrawer", () => {
     },
   );
 
+  it("shows each MCP server's address, which the Claude Code plugin sends as its endpoint", () => {
+    const shown = "stdio://npx srv --header Authorization: <redacted>";
+    mockSessionOverride = {
+      context: {
+        mcp_servers: [
+          { name: "sensor", transport: "stdio", server_url: shown },
+          { name: "plugin", transport: "stdio", endpoint: shown },
+          { name: "none", transport: null, endpoint: null },
+        ],
+      },
+    };
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("mcp-servers-panel-toggle"));
+    expect(screen.getByTestId("mcp-server-address-sensor")).toHaveTextContent(shown);
+    expect(screen.getByTestId("mcp-server-address-plugin")).toHaveTextContent(shown);
+    expect(screen.getByTestId("mcp-server-row-none")).toBeInTheDocument();
+    expect(screen.queryByTestId("mcp-server-address-none")).not.toBeInTheDocument();
+  });
+
   it("shows a context value that has no text of its own as its JSON", () => {
     mockSessionOverride = { context: { evil: JSON.parse('{"toString":"x","valueOf":"y"}') } };
     render(<SessionDrawer sessionId="s1" onClose={() => {}} />);

@@ -386,7 +386,7 @@ func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerp
 		found := decided(func(e MCPPolicyEntry) bool {
 			return e.EntryKind != "allow" && mcpidentity.EntryMayBeURL(e.ServerURLCanonical)
 		})
-		return strictestResult(append(found, modeDefault)), nil
+		return strictestResult(append(found, modeDefault), shownForm), nil
 	}
 	server := shownAsEntry(shownForm)
 	found := decided(func(e MCPPolicyEntry) bool {
@@ -411,19 +411,21 @@ func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerp
 		}
 	}
 	if len(found) == 0 {
-		return modeDefault, nil
+		found = append(found, modeDefault)
 	}
-	return strictestResult(found), nil
+	return strictestResult(found, shownForm), nil
 }
 
-// strictestResult returns the strictest of the results, the first of equals.
-func strictestResult(results []*MCPPolicyResolveResult) *MCPPolicyResolveResult {
+// strictestResult returns the strictest of the results, the first of equals, for
+// the address that was asked about.
+func strictestResult(results []*MCPPolicyResolveResult, shownForm string) *MCPPolicyResolveResult {
 	strictest := results[0]
 	for _, r := range results[1:] {
 		if decisionStrictness[r.Decision] > decisionStrictness[strictest.Decision] {
 			strictest = r
 		}
 	}
+	strictest.ServerURL = shownForm
 	return strictest
 }
 

@@ -676,9 +676,5 @@ func TestResolveMCPPolicyHandlerSendsTheStoreTheShownForm(t *testing.T) {
 		if q.resolvedURL != want {
 			t.Errorf("%q: store received %q, want %q", address, q.resolvedURL, want)
 		}
-		var body store.MCPPolicyResolveResult
-		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil || body.ServerURL != want {
-			t.Errorf("%q: answered with the address %q, %v, want %q", address, body.ServerURL, err, want)
-		}
 	}
 }

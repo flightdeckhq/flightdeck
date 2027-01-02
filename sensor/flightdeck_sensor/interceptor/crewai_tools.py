@@ -27,17 +27,21 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import logging
 import sys
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from flightdeck_sensor.core import tool_runs
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.interceptor._replaced import is_replaced, replace, restore
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from flightdeck_sensor.core.session import Session
+
+_log = logging.getLogger("flightdeck_sensor.interceptor.crewai")
 
 _EXECUTE_METHOD = "_execute_single_native_tool_call"
 # Where the classes whose executor runs a call are, by release: the agent
@@ -101,13 +105,17 @@ def followed(session: Session, agent: Any) -> Iterator[None]:
 def _tool_id(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
     """The id of the call an execute function is given: as ``call_id``
     (before 1.15.5x), else of the provider's tool call object, read as
-    CrewAI reads it."""
+    CrewAI reads it. None when it cannot be read."""
     if "call_id" in kwargs:
         found = kwargs["call_id"]
     else:
-        tool_call = kwargs.get("tool_call", args[-1] if args else None)
-        info = sys.modules[_AGENT_UTILS_MODULE].extract_tool_call_info(tool_call)
-        found = info[0] if info else None
+        try:
+            tool_call = kwargs.get("tool_call", args[-1] if args else None)
+            info = sys.modules[_AGENT_UTILS_MODULE].extract_tool_call_info(tool_call)
+            found = info[0] if info else None
+        except Exception as exc:  # noqa: BLE001 - fail open: the call has no outcome
+            log_fault(_log, "read the id of a CrewAI tool call", exc)
+            found = None
     return found if isinstance(found, str) else None
 
 
@@ -125,8 +133,8 @@ def _wrap_execute(original: Callable[..., Any]) -> Callable[..., Any]:
         finally:
             _RUNNING.reset(token)
         if call.ran:
-            output = result.get("result") if isinstance(result, dict) else result.result
-            runs.finished(tool_id, output)
+            output = result.get("result") if isinstance(result, dict) else None
+            runs.finished(tool_id, output or getattr(result, "result", None))
         else:
             runs.release(tool_id)
         return result

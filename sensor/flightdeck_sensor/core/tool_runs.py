@@ -14,18 +14,22 @@ the model asked for it, when the wrap flushes or closes the run, or when
 the session ends (:meth:`Session.end` and a signal's shutdown close every
 run still open).
 
+What a wrap tells a :class:`ToolRuns` it tells from inside the
+application's own tool call, so none of it ever raises (:func:`_fail_open`).
+
 It imports no SDK, for the reason :mod:`core.tool_capture` gives.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec
 
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.tool_capture import REDACTED
@@ -37,6 +41,8 @@ if TYPE_CHECKING:
     from flightdeck_sensor.core.session import Session
 
 _log = logging.getLogger("flightdeck_sensor.core.tool_runs")
+
+_P = ParamSpec("_P")
 
 # The bound on a failed tool's stored error text, in characters: the Claude
 # Code plugin's and the Claude Agent SDK interceptor's, so a failure reads
@@ -73,6 +79,19 @@ class _Call:
         if self.ended is None:
             self.ended, self.ended_at = time.monotonic(), datetime.now(UTC).isoformat()
             self.error = error
+
+
+def _fail_open(
+    method: Callable[Concatenate[ToolRuns, _P], None],
+) -> Callable[Concatenate[ToolRuns, _P], None]:
+    @functools.wraps(method)
+    def guarded(self: ToolRuns, /, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        try:
+            method(self, *args, **kwargs)
+        except Exception as exc:
+            log_fault(_log, "follow a tool the framework runs", exc)
+
+    return guarded
 
 
 class ToolRuns:
@@ -112,6 +131,7 @@ class ToolRuns:
             self.session.open_tool_runs.add(self)
         return True
 
+    @_fail_open
     def started(self, tool_id: str | None) -> None:
         """The tool of a kept call starts now. One the framework runs again
         after a failure has not failed yet, and its time goes on."""
@@ -120,6 +140,7 @@ class ToolRuns:
             if call is not None:
                 call.start()
 
+    @_fail_open
     def failed(self, tool_id: str | None, error: BaseException) -> None:
         """The tool of a kept call raised ``error``. Its event goes out when
         the framework is done with the tool (:meth:`finished`), or with the
@@ -130,6 +151,7 @@ class ToolRuns:
             if call is not None:
                 call.end(block)
 
+    @_fail_open
     def returned(self, tool_id: str | None) -> None:
         """The tool of a kept call is done, and the framework not yet with
         the call: what follows is not the tool's time."""
@@ -138,6 +160,7 @@ class ToolRuns:
             if call is not None:
                 call.end()
 
+    @_fail_open
     def release(self, tool_id: str | None) -> None:
         """The framework answered a kept call without running its tool: send
         it as the model asked for it."""
@@ -146,6 +169,7 @@ class ToolRuns:
         if call is not None:
             self._send(call)
 
+    @_fail_open
     def finished(self, tool_id: str | None, output: Any = None) -> None:
         """The framework is done with the tool of a kept call: send it, with
         what the tool gave the model."""
@@ -156,6 +180,7 @@ class ToolRuns:
         if call is not None:
             self._send(call, output)
 
+    @_fail_open
     def flush(self) -> None:
         """Send every call still kept, as the model asked for it unless its
         tool has failed."""
@@ -164,6 +189,7 @@ class ToolRuns:
         for call in calls:
             self._send(call)
 
+    @_fail_open
     def close(self) -> None:
         """The run is over: keep nothing more, and send what is kept. Left
         to the session's end when the session's lock stays held: a run's

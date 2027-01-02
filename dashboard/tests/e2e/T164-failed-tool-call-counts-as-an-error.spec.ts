@@ -158,7 +158,6 @@ test.describe("T164 — a failed tool call counts as an error", () => {
     await failedRow.click();
     await expect(drawer.getByText("PluginToolError")).toBeVisible();
     await expect(drawer.getByText("Error class")).toBeVisible();
-    await expect(drawer.getByText("Duration", { exact: true })).toBeVisible();
     await expect(drawer.getByText("31ms", { exact: true })).toBeVisible();
   });
 

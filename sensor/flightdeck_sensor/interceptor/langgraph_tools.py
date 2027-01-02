@@ -133,9 +133,14 @@ class _Call:
     def returned(self, result: Any) -> None:
         if self.runs is None:
             return
-        message = _message_of(result, self.tool_id)
-        output = getattr(message, "content", None)
-        if getattr(message, "status", None) == _ERROR_STATUS:
+        try:
+            message = _message_of(result, self.tool_id)
+            output = getattr(message, "content", None)
+            failed = getattr(message, "status", None) == _ERROR_STATUS
+        except Exception as exc:  # noqa: BLE001 - fail open: the time alone is reported
+            log_fault(_log, "read what a LangGraph tool gave the model", exc)
+            output, failed = None, False
+        if failed:
             last = self._raised[-1] if self._raised else LangGraphToolError(output)
             self.runs.failed(self.tool_id, last)
         self.runs.finished(self.tool_id, output)

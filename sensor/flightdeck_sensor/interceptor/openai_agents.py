@@ -493,17 +493,16 @@ def _make_hooks_class() -> type[Any]:
 
     async def on_tool_start(self: Any, context: Any, agent: Any, tool: Any) -> None:
         await self._fd_forward("on_tool_start", context, agent, tool)
-        # After the caller's hook, whose time is not the tool's. A tool that
-        # is no function tool has a context without a call id.
-        call_id = getattr(context, "tool_call_id", None)
-        if isinstance(call_id, str):
+        # After the caller's hook, whose time is not the tool's.
+        call_id = _call_id(context)
+        if call_id is not None:
             scope: _RunScope = self._fd_scope
             scope.tool_spans[call_id] = _current_span()
             scope.tool_runs.started(call_id)
 
     async def on_tool_end(self: Any, context: Any, agent: Any, tool: Any, result: Any) -> None:
-        call_id = getattr(context, "tool_call_id", None)
-        if isinstance(call_id, str):
+        call_id = _call_id(context)
+        if call_id is not None:
             scope: _RunScope = self._fd_scope
             scope.tool_spans.pop(call_id, None)
             scope.tool_runs.finished(call_id, result)
@@ -638,10 +637,22 @@ def _wrap_guardrail_run(kind: GuardrailKind, original: Callable[..., Any]) -> Ca
 # ----------------------------------------------------------------------
 
 
-def _current_span() -> Any:
-    from agents.tracing import get_current_span
+def _call_id(context: Any) -> str | None:
+    """The call a tool hook's context is of. The hooks of a tool that is no
+    function tool (a shell, a computer) get a context that names none."""
+    call_id = getattr(context, "tool_call_id", None)
+    return call_id if isinstance(call_id, str) else None
 
-    return get_current_span()
+
+def _current_span() -> Any:
+    """The SDK's current trace span; None when it cannot be read."""
+    try:
+        from agents.tracing import get_current_span
+
+        return get_current_span()
+    except Exception as exc:  # noqa: BLE001 - fail open: a failed tool is not seen
+        log_fault(_log, "read the trace span an OpenAI Agents tool runs in", exc)
+        return None
 
 
 def _note_tool_failure(error: BaseException | None) -> None:
@@ -656,17 +667,14 @@ def _note_tool_failure(error: BaseException | None) -> None:
         scope.tripwire_error is not None
         and type(error).__name__ == _TRIPWIRE_ERROR_TYPES[GuardrailKind.TOOL_OUTPUT]
     )
-    try:
-        span = _current_span()
-        for call_id, tool_span in list(scope.tool_spans.items()):
-            if tool_span is not None and tool_span is span:
-                if refused:
-                    scope.tool_runs.finished(call_id)
-                else:
-                    scope.tool_runs.failed(call_id, error)
-                return
-    except Exception as exc:  # noqa: BLE001 - fail open
-        log_fault(_log, "record that an OpenAI Agents tool failed", exc)
+    span = _current_span()
+    for call_id, tool_span in list(scope.tool_spans.items()):
+        if tool_span is not None and tool_span is span:
+            if refused:
+                scope.tool_runs.finished(call_id)
+            else:
+                scope.tool_runs.failed(call_id, error)
+            return
 
 
 def _wrap_attach_error(original: Callable[..., Any]) -> Callable[..., Any]:

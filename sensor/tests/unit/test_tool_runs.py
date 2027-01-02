@@ -403,3 +403,22 @@ def test_an_error_keeps_no_credential_a_call_gave_a_hosted_tool() -> None:
     (call,) = _tool_calls(session)
     assert secret not in json.dumps(call)
     assert call["error"]["message"].startswith("401 for token ")
+
+
+def test_a_fault_while_following_a_tool_never_reaches_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The wraps say how a tool goes from inside the application's own call."""
+    session = _session()
+    runs = _asked(session, ("c1", "get_weather"))
+    runs._calls = None  # type: ignore[assignment]
+    runs.started("c1")
+    runs.failed("c1", ValueError("boom"))
+    runs.returned("c1")
+    runs.release("c1")
+    runs.finished("c1", "done")
+    runs.flush()
+    runs.close()
+    assert "follow a tool the framework runs" in caplog.text
+    # Nothing was left locked.
+    assert session._lock.acquire(blocking=False)

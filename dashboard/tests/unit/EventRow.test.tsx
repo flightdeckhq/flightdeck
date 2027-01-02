@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { EventRow } from "@/components/session/EventRow";
 import type { AgentEvent } from "@/lib/types";
 
@@ -57,6 +57,26 @@ describe("EventRow's line", () => {
     const row = screen.getByTestId("event-row");
     expect(row).toHaveClass("min-h-8");
     expect(row).not.toHaveClass("h-8");
+  });
+});
+
+describe("EventRow for the keyboard and assistive technology", () => {
+  it("is a button that says whether its details are open and which element they are", () => {
+    const toggled = vi.fn();
+    const { rerender } = render(<EventRow event={call} isExpanded={false} onToggleExpand={toggled} />);
+    const row = screen.getByRole("button", { name: /74,107 tok/ });
+    expect(row).toBe(screen.getByTestId("event-row"));
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).not.toHaveAttribute("aria-controls");
+    fireEvent.click(row);
+    expect(toggled).toHaveBeenCalledWith("e1");
+
+    rerender(<EventRow event={call} isExpanded onToggleExpand={toggled} />);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    const details = document.getElementById(row.getAttribute("aria-controls")!);
+    expect(details).toHaveTextContent("Model");
+    // The details and their own controls are beside the button, not in it.
+    expect(row).not.toContainElement(details);
   });
 });
 

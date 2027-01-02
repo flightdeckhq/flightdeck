@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { AlertCircle } from "lucide-react";
 import {
   Tooltip,
@@ -66,16 +67,22 @@ export function EventRow({
 }: EventRowProps) {
   const badge = isAttachment ? attachBadge : getBadge(event.event_type);
   const detail = getEventDetail(event);
+  const detailsId = useId();
   return (
     <div>
-      <div
+      <button
+        type="button"
         className={cn(
-          "flex cursor-pointer items-center gap-2 px-3 transition-colors hover:bg-surface-hover",
+          "flex w-full cursor-pointer items-center gap-2 px-3 text-left transition-colors hover:bg-surface-hover",
+          "focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent)",
           // A signal's line may take two (see detailLineClass).
           event.event_type === "session_signal" ? "min-h-8 py-1" : "h-8",
         )}
         style={{ borderBottom: "1px solid var(--border-subtle)" }}
         onClick={() => onToggleExpand(event.id)}
+        aria-expanded={isExpanded}
+        // Names the details only while they are on the page.
+        aria-controls={isExpanded ? detailsId : undefined}
         // Generic ``event-row`` testid stays for the existing E2E
         // suite. New per-type testids pin a
         // specific shape so T14/T15/T16 can locate exactly the
@@ -154,9 +161,10 @@ export function EventRow({
         >
           {new Date(event.occurred_at).toLocaleTimeString()}
         </span>
-      </div>
+      </button>
       {isExpanded && (
         <ExpandedEvent
+          id={detailsId}
           event={event}
           onViewPrompts={
             // A signal's text renders inline below; the Prompts tab
@@ -285,10 +293,13 @@ export function StreamingPill({ event }: { event: AgentEvent }) {
  * Timeline tab uses.
  */
 export function ExpandedEvent({
+  id,
   event,
   onViewPrompts,
   onOpenDetail,
 }: {
+  /** The element's id, for the row that says it controls it. */
+  id?: string;
   event: AgentEvent;
   onViewPrompts?: () => void;
   onOpenDetail?: () => void;
@@ -314,6 +325,7 @@ export function ExpandedEvent({
       : null;
   return (
     <div
+      id={id}
       className="px-3 py-2.5"
       style={{
         background: "var(--bg)",

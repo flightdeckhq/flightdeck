@@ -20,9 +20,10 @@ are loaded then, and an application without one never loads them):
   ``handle_validation_error``), say which exception it was, which the
   message does not.
 
-A tool of an MCP server (``langchain-mcp-adapters``) is left alone: its
-``mcp_tool_call`` says how it ended. So is a call no ``ToolNode`` of the
-graph runs: the event is sent with the response, as without this module.
+A tool of an MCP server (``langchain-mcp-adapters``, or LangChain's own
+adapter, ``langchain.mcp``) is left alone: its ``mcp_tool_call`` says how
+it ended. So is a call no ``ToolNode`` of the graph runs: the event is
+sent with the response, as without this module.
 """
 
 from __future__ import annotations
@@ -49,8 +50,9 @@ _TOOL_NODE_MODULE = "langgraph.prebuilt.tool_node"
 _TOOL_NODE_CLASS = "ToolNode"
 _TOOLS_MODULE = "langchain_core.tools.base"
 _BASE_TOOL_CLASS = "BaseTool"
-# The package whose tools call an MCP server.
-_MCP_ADAPTERS_PACKAGE = "langchain_mcp_adapters"
+# The packages whose tools call an MCP server, each with its closing dot:
+# langchain-mcp-adapters, and LangChain's own adapter (langchain[mcp]).
+_MCP_ADAPTER_PACKAGES = ("langchain_mcp_adapters.", "langchain.mcp.")
 
 # LangGraph's interrupt and its like, raised through a tool: the tool has
 # not ended, and runs again when the graph is resumed.
@@ -103,7 +105,7 @@ def _tool_names(graph: Any, tool_node: Any, unwrap: Callable[[Any], Any]) -> fro
 def _calls_mcp(tool: Any) -> bool:
     for function in (getattr(tool, "coroutine", None), getattr(tool, "func", None)):
         module = getattr(function, "__module__", None)
-        if isinstance(module, str) and module.partition(".")[0] == _MCP_ADAPTERS_PACKAGE:
+        if isinstance(module, str) and f"{module}.".startswith(_MCP_ADAPTER_PACKAGES):
             return True
     return False
 

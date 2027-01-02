@@ -3159,8 +3159,9 @@ inside another graph run:
   adds no second one. Sent with the response, without an outcome: a call
   that no `ToolNode` of the running graph, or of the graph it runs in,
   executes (a node function that runs tools itself, a `ToolNode` inside a
-  pipe or called from a function), and a tool of
-  `langchain-mcp-adapters`, whose `mcp_tool_call` has the outcome already.
+  pipe or called from a function), and a tool of an MCP server, from
+  `langchain-mcp-adapters` or from LangChain's own adapter
+  (`langchain.mcp`), whose `mcp_tool_call` has the outcome already.
 
 The wrap fails open: when a node cannot be wrapped it is registered as
 given, a run whose child cannot be opened runs as it would unpatched,

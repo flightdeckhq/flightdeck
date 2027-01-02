@@ -711,9 +711,8 @@ def test_a_stream_left_early_sends_the_call_of_a_tool_that_never_ran(
     assert session.open_tool_runs == set()
 
 
-def test_calls_no_tool_node_runs_are_sent_with_the_response(session: Session, chat: Any) -> None:
-    """A graph whose own function runs the tools, and a tool of an MCP
-    server, whose mcp_tool_call says how it ended."""
+def test_a_call_no_tool_node_runs_is_sent_with_the_response(session: Session, chat: Any) -> None:
+    """A graph whose own function runs the tools."""
     from langgraph.graph import START, MessagesState, StateGraph
 
     bound = _model()
@@ -731,15 +730,31 @@ def test_calls_no_tool_node_runs_are_sent_with_the_response(session: Session, ch
     chat.says(_asks(("c1", "anything")))
     _run(graph.compile(), is_async=False)
     assert at_the_tools == [1]
+    (call,) = _tool_calls(session)
+    assert "duration_ms" not in call
 
-    remote = _tool("remote", lambda: "from the server")
-    remote.func.__module__ = "langchain_mcp_adapters.tools"
-    chat.says(_asks(("c2", "remote")), _answers("ok"))
-    _run(_agent("create_agent", [remote]), is_async=False)
-    local, mcp = _tool_calls(session)
-    assert mcp["tool_name"] == "remote"
-    assert "duration_ms" not in mcp
-    assert "duration_ms" not in local
+
+@pytest.mark.parametrize("module", ["langchain_mcp_adapters.tools", "langchain.mcp.tools"])
+@_BOTH_WAYS
+def test_a_failed_tool_of_an_mcp_server_is_not_a_failed_call_too(
+    session: Session, chat: Any, module: str, is_async: bool
+) -> None:
+    """Its mcp_tool_call says how it ended: the failure would count twice.
+    The adapters' tools are StructuredTools over a function of their own
+    (``langchain.mcp`` is not importable here: it needs mcp 2)."""
+    from langchain_core.tools import ToolException
+
+    remote = _tool(
+        "remote", _raises(ToolException("timed out")), is_async=is_async, handle_tool_error=True
+    )
+    (remote.coroutine if is_async else remote.func).__module__ = module
+    local = _tool("local", lambda: "here", is_async=is_async)
+    chat.says(_asks(("c1", "remote"), ("c2", "local")), _answers("ok"))
+    _run(_agent("create_agent", [remote, local]), is_async=is_async)
+    calls = {c["tool_name"]: c for c in _tool_calls(session)}
+    assert "error" not in calls["remote"]
+    assert "duration_ms" not in calls["remote"]
+    assert isinstance(calls["local"]["duration_ms"], int)
 
 
 def test_a_graph_whose_tools_the_outer_graph_runs(session: Session, chat: Any) -> None:

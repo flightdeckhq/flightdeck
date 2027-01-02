@@ -83,7 +83,7 @@ const NO_TEXT_JSON = '{"toString":"x","valueOf":"y","toLocaleString":1}';
 const NO_TEXT: unknown = JSON.parse(NO_TEXT_JSON);
 const MEMBER_NAMES = ["constructor", "__proto__", "toString", "hasOwnProperty"];
 
-const { anthropic, openai_chat: chat, openai_responses: responses, plugin_tool_call: toolCall, otel_genai: otel } = PROMPT_RECORDS;
+const { anthropic, openai_chat: chat, openai_responses: responses, plugin_tool_call: toolCall, otel_genai: otel, gemini_interaction: interaction } = PROMPT_RECORDS;
 
 describe("PromptViewer: a value of an unexpected type is shown as its JSON", () => {
   const VALUES: [string, unknown, string][] = [
@@ -122,11 +122,54 @@ describe("PromptViewer: a value of an unexpected type is shown as its JSON", () 
     });
   }
 
+  // Every view's box for a call, and the label of the result that answers it.
+  const CALLS: [string, PromptRecord, Step[], () => HTMLElement | Element, (() => HTMLElement | Element) | null][] = [
+    ["an Anthropic call", anthropic, ["messages", 1, "content", 1, "name"], box("prompt-box-message-1"), null],
+    ["an OpenAI function call", chat, ["messages", 2, "tool_calls", 0, "function", "name"], box("prompt-box-message-2"), box("prompt-box-message-3")],
+    ["an OpenAI custom tool's call", chat, ["messages", 2, "tool_calls", 1, "custom", "name"], box("prompt-box-message-2"), null],
+    ["an OpenAI legacy function call", chat, ["messages", 4, "function_call", "name"], box("prompt-box-message-4"), null],
+    ["a Responses call", responses, ["input", 1, "name"], box("prompt-box-input-1"), box("prompt-box-input-2")],
+    ["a Gemini call", PROMPT_RECORDS.gemini, ["input", 1, "parts", 0, "functionCall", "name"], box("prompt-box-content-1"), box("prompt-box-content-2")],
+    ["an OpenTelemetry call", otel, ["messages", 1, "parts", 1, "name"], box("prompt-box-message-1"), null],
+    ["an interaction's call", interaction, ["input", 1, "name"], box("prompt-box-input-1"), box("prompt-box-input-2")],
+  ];
+  for (const [call, record, path, place, answer] of CALLS) {
+    it.each([...VALUES, ["an object that holds the name", { name: "look_up", v: 2 }, "look_up"], ["a number", 7, "7"]] as [string, unknown, string][])(
+      `the tool ${call} names: %s`,
+      async (_, value, text) => {
+        await open(record, put(record.content, path, value));
+        expect(within(place() as HTMLElement).getByText(text)).toBeInTheDocument();
+        if (answer) expect(within(answer() as HTMLElement).getByTestId("tool-reply-target")).toHaveTextContent(text);
+      },
+    );
+    it.each([["null", null], ["an empty text", ""], ["an empty object", {}]])(
+      `guard: the tool ${call} does not name: %s`,
+      async (_, value) => {
+        await open(record, put(record.content, path, value));
+        expect(within(place() as HTMLElement).getByText(/^(tool|function)$/)).toBeInTheDocument();
+      },
+    );
+  }
+
+  it.each<[string, PromptRecord, Step[]]>([
+    ["an Anthropic tool's", anthropic, ["tools", 0, "input_schema", "properties", "city", "type"]],
+    ["an OpenAI function's", chat, ["tools", 0, "function", "parameters", "properties", "city", "type"]],
+    ["a Responses tool's", responses, ["tools", 0, "parameters", "properties", "gently", "type"]],
+    ["a Gemini function's", PROMPT_RECORDS.gemini, ["tools", 0, "functionDeclarations", 0, "parameters", "properties", "city", "type"]],
+    ["an OpenTelemetry tool's", otel, ["tools", 0, "parameters", "properties", "city", "type"]],
+    ["an interaction's function's", interaction, ["tools", 0, "parameters", "properties", "city", "type"]],
+  ])("%s parameter of several types reads each, in the schema's order", async (_, record, path) => {
+    await open(record, put(record.content, path, ["string", "integer", "null"]));
+    const folded = screen.queryByRole("button", { name: /^Tools/, expanded: false });
+    if (folded) fireEvent.click(folded);
+    expect(screen.getByTestId("prompt-box-tool-0")).toHaveTextContent("·string | integer | null");
+  });
+
   it("a parameter defined as null reads null, and the ones beside it keep their types", async () => {
     await open(anthropic, put(anthropic.content, ["tools", 0, "input_schema", "properties", "city"], null));
     const tool = screen.getByTestId("prompt-box-tool-0");
     expect(within(tool).getByText("city").parentElement).toHaveTextContent("city·null");
-    expect(within(tool).getByText("days").parentElement).toHaveTextContent("days·integernull");
+    expect(within(tool).getByText("days").parentElement).toHaveTextContent("days·integer | null");
   });
 
   it.each([
@@ -176,7 +219,7 @@ describe("PromptViewer: a value it drew without throwing reads as it did", () =>
     await open(anthropic, tool({ name: ["a", "b"], description: ["c", "d"], input_schema: { properties: { p: { type: ["e", ["f"]] } } } }));
     expect(label("prompt-box-tool-0")).toHaveTextContent(/^ab$/);
     expect(screen.getByRole("group", { name: "View for tool a,b" })).toBeInTheDocument();
-    expect(toolBox().children[1]).toHaveTextContent(/^cdParametersp·ef$/);
+    expect(toolBox().children[1]).toHaveTextContent(/^cdParametersp·e \| f$/);
   });
 
   it("a list of numbers as a token count", async () => {
@@ -192,6 +235,8 @@ describe("PromptViewer: a value it drew without throwing reads as it did", () =>
     ["an OpenAI call's choices", chat, ["response", "choices"], "prompt-box-response", '"choices": { "a": 1 }'],
     ["a Gemini call's system instruction", PROMPT_RECORDS.gemini, ["system_prompt"], "prompt-box-system", '{ "a": 1 }'],
     ["a Gemini call's contents", PROMPT_RECORDS.gemini, ["input"], "prompt-box-contents", '{ "a": 1 }'],
+    ["an interaction's system instruction", interaction, ["system_prompt"], "prompt-box-system", '{ "a": 1 }'],
+    ["an interaction's input", interaction, ["input"], "prompt-box-input", '{ "a": 1 }'],
     ["an OpenTelemetry call's response", otel, ["response"], "prompt-box-response-0", '{ "a": 1 }'],
   ])("%s that is no list, as its JSON", async (_, record, path, testId, text) => {
     await open(record, put(record.content, path, { a: 1 }));
@@ -220,6 +265,7 @@ describe("PromptViewer: messages and tools that are no list, of which it drew no
     ["a Responses call's tools", responses, "tools"],
     ["a plugin's tool call's tools", toolCall, "tools"],
     ["a Gemini call's tools", PROMPT_RECORDS.gemini, "tools"],
+    ["an interaction's tools", interaction, "tools"],
     ["an OpenTelemetry call's messages", otel, "messages"],
     ["an OpenTelemetry call's tools", otel, "tools"],
   ];
@@ -307,6 +353,7 @@ describe("PromptViewer: a value nested too deeply to lay out", () => {
     ["a Responses call's error", responses, ["response", "error"], "prompt-box-response"],
     ["a tool's stored result", PROMPT_RECORDS.tool_arguments_and_result, ["tool_output"], "prompt-box-tool-output"],
     ["a Gemini part", PROMPT_RECORDS.gemini, ["input", 0, "parts", 0], "prompt-box-content-0"],
+    ["an interaction's step", interaction, ["response", "steps", 1, "arguments"], "prompt-box-response"],
     ["an OpenTelemetry part", otel, ["messages", 0, "parts", 0], "prompt-box-message-0"],
     ["an embeddings input", PROMPT_RECORDS.embeddings, ["input"], "prompt-box-embeddings-input"],
   ])("%s", async (_, record, path, testId) => {

@@ -266,6 +266,57 @@ export const PROMPT_RECORDS = {
       },
     },
   },
+  gemini_interaction: {
+    eventType: "post_call",
+    content: {
+      ...base,
+      event_id: "r-gemini-interaction",
+      provider: "google",
+      model: "gemini-3.1-flash",
+      system_prompt: "Be brief.",
+      input: [
+        {
+          type: "user_input",
+          content: [
+            { type: "text", text: "Weather in Paris?" },
+            { type: "image", mime_type: "image/png", data: "aGVsbG8=" },
+            { type: "document", mime_type: "application/pdf", uri: "https://example.com/a.pdf" },
+          ],
+        },
+        { type: "function_call", id: "fc_1", name: "get_weather", arguments: { city: "Paris" } },
+        { type: "function_result", call_id: "fc_1", result: "sunny, 21 C" },
+      ],
+      tools: [
+        {
+          type: "function",
+          name: "get_weather",
+          description: "The weather of a city",
+          parameters: { type: "object", properties: { city: { type: "string" }, unit: { type: ["string", "null"] } } },
+        },
+        { type: "google_search" },
+        { type: "mcp_server", name: "docs", url: "https://example.com/mcp" },
+      ],
+      response: {
+        id: "v1_1",
+        object: "interaction",
+        model: "gemini-3.1-flash",
+        status: "requires_action",
+        errors: [{ code: "UNAVAILABLE", message: "Try later." }],
+        steps: [
+          { type: "thought", summary: [{ type: "text", text: "Look it up." }], signature: "c2ln" },
+          { type: "google_search_call", id: "g1", signature: "c2ln", arguments: { queries: ["paris weather"] } },
+          { type: "google_search_result", call_id: "g1", is_error: false, result: [{ search_suggestions: "paris" }] },
+          { type: "mcp_server_tool_call", id: "m1", name: "search", server_name: "docs", arguments: {} },
+          { type: "mcp_server_tool_result", call_id: "m1", is_error: true, result: [{ type: "text", text: "no match" }] },
+          { type: "file_search_result", call_id: "s1" },
+          { type: "model_output", content: [{ type: "text", text: "Sunny." }] },
+          { type: "function_call", id: "fc_2", name: "log", arguments: { level: "info" } },
+          { type: "a_new_kind", value: 1 },
+        ],
+        usage: { total_tokens: 100, total_input_tokens: 20, total_tool_use_tokens: 50, total_output_tokens: 25, total_thought_tokens: 5 },
+      },
+    },
+  },
   otel_genai: {
     eventType: "post_call",
     clientType: "opentelemetry",

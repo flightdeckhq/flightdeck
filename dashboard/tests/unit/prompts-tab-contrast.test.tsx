@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, describe, it, expect, vi, beforeEach } from "vitest";
 import { render, waitFor, fireEvent, cleanup } from "@testing-library/react";
-import { PromptViewer } from "@/components/session/PromptViewer";
+import { ENTRIES_DRAWN, PromptViewer } from "@/components/session/PromptViewer";
 import { EmbeddingsContentViewer } from "@/components/session/EmbeddingsContentViewer";
 import { SyntaxJson, TEXT_SAFE_SYNTAX_COLORS } from "@/components/ui/syntax-json";
 import { NoEventContent, NoEventContentForEvent, NoRunContent } from "@/components/session/NoEventContent";
@@ -22,6 +22,7 @@ import {
   type TextPaint,
   type Theme,
 } from "./support/theme-contrast";
+import { PROMPT_RECORDS } from "./fixtures/prompt-records";
 
 // Every text in the Prompts tab reads at 4.6:1 or better (WCAG AA's
 // 4.5:1 with headroom; TEXT_SAFE_FLOOR) in both themes. The tab is
@@ -289,6 +290,14 @@ const EMBEDDINGS_CASES: Case[] = Object.entries(fixture("embeddings-content.json
 const CASES: Case[] = [
   ...EMBEDDINGS_CASES,
   ...BUILT,
+  { name: "a Gemini interaction", content: PROMPT_RECORDS.gemini_interaction.content },
+  {
+    name: "a list past the entries the tab draws at once, with its button",
+    content: {
+      ...PROMPT_RECORDS.anthropic.content,
+      messages: Array.from({ length: ENTRIES_DRAWN + 1 }, () => ({ role: "user", content: "more" })),
+    },
+  },
   ...Object.entries(gemini)
     .filter(([key]) => !key.startsWith("_"))
     .flatMap(([key, value]) =>

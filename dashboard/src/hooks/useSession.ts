@@ -4,8 +4,10 @@ import { fetchSession } from "@/lib/api";
 import type { SessionDetail } from "@/lib/types";
 import { attachmentsCache, fullHistoryLoaded, mergeSessionEvents } from "./useSessionEvents";
 
-// The last read of each session, which a view that shows it again starts
-// from.
+// The last read of each session at each page size, which a view that shows
+// it again starts from. A page size has a read of its own, so a caller on
+// 100 events is never given the page of one on 50; what does not depend on
+// the page (the session's state) is shown from the newest read of any.
 // Each entry records the latest ask, by any caller, when it started. An
 // ask is one caller wanting data no older than now: it opened the
 // session (see ``refetchOnOpen``) or bumped its ``revalidationKey``. A
@@ -22,16 +24,24 @@ interface SessionRead {
 }
 /** ``dropped``: still the newest read to show, but no longer an answer to
  *  any ask (see ``invalidateSessionCache``). */
-const sessionCache = new Map<string, SessionRead & { dropped?: boolean }>();
+type CachedRead = SessionRead & { dropped?: boolean };
+/** A caller's ``eventsLimit``; undefined for the whole history. */
+type PageSize = number | undefined;
+const sessionCache = new Map<string, Map<PageSize, CachedRead>>();
 let lastStarted = 0;
 
 /** The read of the two that started later. */
-function newerRead(
-  a: SessionRead | undefined,
-  b: SessionRead | undefined,
-): SessionRead | undefined {
+function newerRead<Read extends SessionRead>(
+  a: Read | undefined,
+  b: Read | undefined,
+): Read | undefined {
   if (!a || !b) return a ?? b;
   return a.started > b.started ? a : b;
+}
+
+/** The session's read that started last, at any page size. */
+function newestRead(sessionId: string): CachedRead | undefined {
+  return [...(sessionCache.get(sessionId)?.values() ?? [])].reduce<CachedRead | undefined>(newerRead, undefined);
 }
 
 /** The ask any read answers: a caller that neither refetches on open nor
@@ -49,18 +59,18 @@ export interface SessionResult {
 }
 
 /**
- * Drop a session's cached detail so every useSession() of it performs a
+ * Drop a session's cached reads so every useSession() of it performs a
  * fresh fetch. Used by the drawer when the page-size pill changes: a
- * user asking for 50 newest events after having loaded 100 must not
- * reuse the old detail. The dropped detail is still shown until the new
+ * user who goes back to 50 newest events must not get the page read when
+ * the drawer was last on 50. The dropped detail is still shown until the new
  * one arrives: another drawer may have read it after this one's own, and
  * going back to that would show a run that ended as active again. The
  * run's events stay in ``eventsCache``: the swimlane draws from them,
  * and the refetch merges into them by id.
  */
 export function invalidateSessionCache(sessionId: string): void {
-  const read = sessionCache.get(sessionId);
-  if (read) sessionCache.set(sessionId, { ...read, dropped: true });
+  const reads = sessionCache.get(sessionId);
+  reads?.forEach((read, pageSize) => reads.set(pageSize, { ...read, dropped: true }));
   attachmentsCache.delete(sessionId);
 }
 
@@ -71,8 +81,10 @@ export function invalidateSessionCache(sessionId: string): void {
  * Populates eventsCache from the fetch response.
  *
  * ``eventsLimit`` is the pagination cap the drawer passes through
- * as ``?events_limit=N``. Callers without pagination (Fleet-side
- * swimlane) omit the arg and get the full history.
+ * as ``?events_limit=N``, and only a read of that size answers it. A
+ * caller without one reads the run's own fields, not its events: the
+ * newest read of any size answers it, and it fetches the full history
+ * when there is none.
  *
  * ``revalidationKey`` is an optional opaque value
  * the caller changes to force a fresh fetch — useful when an external
@@ -105,8 +117,10 @@ export function useSession(
   } else if (revalidationKey !== asked.revalidationKey) {
     setAsked({ ...asked, revalidationKey, latest: ++lastAsk });
   }
-  const cached = sessionId ? sessionCache.get(sessionId) : undefined;
-  const cacheFresh = cached !== undefined && !cached.dropped && cached.ask >= asked.latest;
+  const newest = sessionId ? newestRead(sessionId) : undefined;
+  const own =
+    sessionId && eventsLimit !== undefined ? sessionCache.get(sessionId)?.get(eventsLimit) : newest;
+  const cacheFresh = own !== undefined && !own.dropped && own.ask >= asked.latest;
 
   const { data, dataKey, loading, error } = useKeyedFetch<SessionRead>(
     sessionId && !cacheFresh ? `${sessionId}|${eventsLimit}|${asked.latest}` : null,
@@ -120,8 +134,11 @@ export function useSession(
       if (sessionId && !signal.aborted) {
         // Nor does a slow read replace another caller's that started
         // after it. The events are merged either way.
-        if (newerRead(sessionCache.get(sessionId), read) === read) {
-          sessionCache.set(sessionId, read);
+        const newestBefore = newestRead(sessionId);
+        const reads = sessionCache.get(sessionId) ?? new Map<PageSize, CachedRead>();
+        sessionCache.set(sessionId, reads);
+        if (newerRead(reads.get(eventsLimit), read) === read) reads.set(eventsLimit, read);
+        if (newerRead(newestBefore, read) === read) {
           // Mirror attachments into the shared cache so the swimlane's
           // AggregatedSessionEvents can colour a re-attachment's
           // session_start circle amber without its own round-trip.
@@ -147,13 +164,13 @@ export function useSession(
   );
 
   if (!sessionId) return { data: null, loading: false, error: null };
-  // While this session is (re)fetching, show its own newest read: this
-  // caller's last, if it was of this session, or the cache's, which
-  // another caller may have read since (a key bump or a new page size
-  // leaves it in place), else nothing. Never another session's data.
+  // Show the session's newest read: this caller's last, if it was of this
+  // session, or the cache's, which another caller may have read since, at
+  // another page size too (a key bump or a new page size leaves it in
+  // place), else nothing. Never another session's data.
   const fetchedForThisSession =
     data !== undefined && dataKey?.startsWith(`${sessionId}|`) ? data : undefined;
-  const shown = cacheFresh ? cached : newerRead(fetchedForThisSession, cached);
+  const shown = newerRead<SessionRead>(fetchedForThisSession, newest);
   return {
     data: shown?.detail ?? null,
     outdated: shown !== undefined && shown.ask < asked.opening,

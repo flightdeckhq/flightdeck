@@ -352,11 +352,6 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
     if (sessionId) setEventsLimit(DEFAULT_EVENTS_LIMIT);
   }
 
-  // has_more flag derived from pagination fetches; seeded to true when
-  // the initial capped fetch returns exactly ``eventsLimit`` rows (a
-  // reasonable signal that older history may exist). Turns false when
-  // the most recent fetchOlderEvents call reports has_more=false.
-  const [hasMoreOlder, setHasMoreOlder] = useState<boolean>(true);
   const [loadingOlder, setLoadingOlder] = useState<boolean>(false);
   // Version counter bumped after a "Show older" merge so the
   // cache-backed useMemo below re-reads eventsCache. Separate from
@@ -680,23 +675,17 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
     !!data?.session.parent_session_id || hasChildren;
 
   // Get events: prefer eventsCache (live), fall back to REST data.
-  // ``eventsCache`` is a module-level Map read inside the memo body.
-  // The memo intentionally re-runs on every ``version`` /
-  // ``paginationVersion`` bump (which signal that the cache contents
-  // changed) rather than on the Map reference, because the Map is
-  // mutated in place — including ``eventsCache`` in deps would force
-  // re-run on every render via reference identity but never on
-  // actual content changes, which is backwards. The disable applies
-  // to the deps line because eslint flags ``version`` /
-  // ``paginationVersion`` as "unnecessary" — those bumps are exactly
-  // the reactive signals the memo needs to honour.
-  const drawerEvents = useMemo(() => {
-    if (sessionId) {
-      const cached = eventsCache.get(sessionId);
-      if (cached && cached.length > 0) return cached;
-    }
-    return data?.events ?? [];
-  }, [sessionId, version, paginationVersion, data?.events]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ``eventsCache`` is a module-level Map read on every render. Every
+  // write gives the run a new list, never changing the one it had, so the
+  // list itself says whether the run's events changed: also when the
+  // drawer's own page lands behind a newer read of another drawer's,
+  // which ``data`` then goes on showing. ``version`` and
+  // ``paginationVersion`` are the bumps that cause such a render.
+  const cachedEvents = sessionId ? eventsCache.get(sessionId) : undefined;
+  const drawerEvents = useMemo(
+    () => (cachedEvents && cachedEvents.length > 0 ? cachedEvents : (data?.events ?? [])),
+    [cachedEvents, version, paginationVersion, data?.events], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   // Whether the run's latest end says it was cut off, for the state badge.
   const lastEndInterrupted = useMemo(() => endedInterrupted(drawerEvents), [drawerEvents]);
@@ -708,21 +697,13 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
     [drawerEvents]
   );
 
-  // Seed the has-more flag on the initial capped fetch: if the REST
-  // response returned exactly ``eventsLimit`` rows, older events may
-  // exist; if it returned fewer, the session history is fully loaded.
-  // Running on data.events instead of drawerEvents avoids a false
-  // negative on live-WS-populated sessions where the cache already
-  // exceeds the server cap.
-  // Re-seed when the fetched page changes (session, size or cap); the
-  // key is built from values, not the data object's identity.
-  const fetchedCount = data?.events?.length ?? 0;
-  const seedKey = data ? `${data.session.session_id}|${fetchedCount}|${eventsLimit}` : null;
-  const [seededKey, setSeededKey] = useState<string | null>(null);
-  if (seedKey !== null && seedKey !== seededKey) {
-    setSeededKey(seedKey);
-    setHasMoreOlder(fetchedCount >= eventsLimit);
-  }
+  // Older events may exist until the run's whole history is loaded (see
+  // ``fullHistoryLoaded``). Every drawer on the run shows the same cached
+  // events, so this is the run's and not a drawer's own, whichever page
+  // size each is on. Read on every render: each fetch that can change it
+  // causes one.
+  const fullHistory = sessionId !== null && fullHistoryLoaded.has(sessionId);
+  const hasMoreOlder = !fullHistory;
 
   const handleLimitChange = useCallback(
     (next: number) => {
@@ -733,7 +714,6 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
       // appear to do nothing.
       invalidateSessionCache(sessionId);
       setEventsLimit(next);
-      setHasMoreOlder(true);
       setPaginationVersion((v) => v + 1);
     },
     [sessionId, eventsLimit],
@@ -757,10 +737,9 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
       }
       // Nothing older: the cache now holds the run's whole history.
       if (!resp.has_more) fullHistoryLoaded.add(sessionId);
-      setHasMoreOlder(resp.has_more);
     } catch {
-      // Leave hasMoreOlder alone so the user can retry; the button
-      // re-enables itself when loadingOlder drops back to false.
+      // The button stays so the user can retry; it re-enables itself
+      // when loadingOlder drops back to false.
     } finally {
       setLoadingOlder(false);
     }
@@ -1181,7 +1160,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
                     <EventFeed
                       events={displayEvents}
                       attachments={data?.attachments ?? []}
-                      fullHistory={sessionId !== null && fullHistoryLoaded.has(sessionId)}
+                      fullHistory={fullHistory}
                       expandedEventId={expandedEventId}
                       onToggleExpand={(id) => setExpandedEventId(expandedEventId === id ? null : id)}
                       onViewPrompts={handleViewPrompts}
@@ -1427,9 +1406,12 @@ interface MCPServerEntry {
 
 /**
  * Collapsible MCP SERVERS panel rendered below RUNTIME in the session
- * drawer. Hidden entirely when ``context.mcp_servers`` is missing or
- * empty -- only sessions that connected to at least one MCP server
- * surface this panel.
+ * drawer. Hidden entirely when ``context.mcp_servers`` names no server
+ * -- only sessions that connected to at least one MCP server surface
+ * this panel. An element of it is an object that describes a server, or
+ * a server's name alone (a sensor of version 0.11 or earlier, for a
+ * Claude Agent SDK run): nothing else is known of that one, so its row
+ * has the name, dashes, and ``no URL`` where a policy decision would be.
  *
  * At-rest the row shows ``name · transport`` per server. Expanded
  * reveals the full fingerprint per server: protocol version, server
@@ -1450,8 +1432,13 @@ function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPane
     if (!Array.isArray(raw)) return [];
     // The context takes any JSON, so each text field is made one here.
     const text = (v: unknown) => (v == null ? undefined : jsonText(v));
+    const isEntry = (s: unknown): s is Record<string, unknown> => typeof s === "object" && s !== null;
+    const described = new Set(raw.filter(isEntry).map((s) => text(s.name)));
     return raw
-      .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
+      // A server the session gave by its name alone is listed by it, unless
+      // another entry of that name says more.
+      .map((s: unknown) => (typeof s === "string" && s !== "" && !described.has(s) ? { name: s } : s))
+      .filter(isEntry)
       .map((s) => ({
         name: text(s.name),
         transport: text(s.transport),

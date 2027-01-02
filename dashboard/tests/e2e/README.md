@@ -132,6 +132,13 @@ the swimlane↔table parity assertion). The current journeys:
 | `T214-large-fleet-paging-reaches-every-agent.spec.ts` | On a large fleet, paging from the first page to the last shows each agent once, the one seen longest ago last, and back gives the same pages |
 | `T215-large-fleet-a-family-is-whole.spec.ts` | On a large fleet, a sub-agent seen longer ago than any other agent is listed under its parent; found alone, the parent still counts it and its drawer links it, and it names its parent |
 | `T216-large-fleet-the-page-keeps-its-place.spec.ts` | On the second page of a large fleet, an agent of its own that starts and sorts first leaves the rows, their order and the scroll position as they are; the count goes up, and **Update** moves the page by one |
+| `T227-an-mcp-server-known-by-its-name-is-listed.spec.ts` | A run whose context gives two MCP servers by their name alone and one with its fields: the run drawer's MCP SERVERS panel lists all three, the two with their name, `no URL` and dashes |
+| `T228-two-drawers-on-other-page-sizes-both-reach-older-events.spec.ts` | A run of 131 events open in Fleet's drawer on 100 events and in the per-agent modal's on 50: both offer "Show older events", one press in the modal's lists every event in both, and neither offers more |
+| `T229-prompts-tab-shows-a-gemini-interaction.spec.ts` | Two google-genai Interactions calls: a function tool is one box by its name with its parameters' types, the model's call and the status it waits with are in the response, and a signature is named but not printed; the next turn's result names the function it answers, and a Google Search, its result and the answer are each a step under its type |
+| `T230-prompts-tab-shows-tool-names-and-types-as-sent.spec.ts` | An OpenAI chat and a Responses call whose tool calls give their name as an object: the call's box and the result that answers it show the name the object holds, or the object where it holds none; a parameter with several types reads `string \| null` |
+| `T231-a-very-long-conversation-opens-a-part-at-a-time.spec.ts` | A captured call of 12,000 messages: the Prompts tab draws the first 200, counts them all, and a button says how many are left; pressed by keyboard it draws 200 more, focuses the first of them, and Tab goes on from there |
+| `T232-the-json-view-shows-every-character-and-colours-every-key.spec.ts` | A tool call whose arguments hold keys with `&`, `<`, `>` and an apostrophe and texts that start with a space and a colon: what a selection of the JSON view copies is the value's JSON to the character, and every key has the colour of the plain one |
+| `T233-each-client-s-pill-has-its-own-colour.spec.ts` | With the Agents page's list answered with five client types in its filter: the pills of Claude Code, the sensor, the Claude Agent SDK, OpenCode and OpenTelemetry differ in colour, and the last three's labels have a contrast of 4.5:1 or more |
 | `T217-agents-page-shows-agents-as-they-start.spec.ts` | On agents of its own that fit one page: an agent that starts joins the list at its sorted place, a sub-agent under its parent, without a reload, and one that ends changes its status where it stands |
 | `T225-fleet-keeps-up-with-a-burst-of-events.spec.ts` | On an agent of its own, with the live stream on, after all other specs: two thousand calls of ten runs are posted at once, and the Fleet page has all of them at most forty seconds after the API, where a page that draws for every message needs a minute or more; its feed was redrawn at most once per batch of messages and tick of the page's clock, the stream was not dropped, the feed is full and the agent's row has a mark for every event |
 
@@ -142,7 +149,7 @@ names, flavors, role timeline offsets) and locator helpers:
 `agentIdByName` / `openPerAgentModal` (the modal through the agent
 drawer's "Open in swimlane"), and the private-agent helpers
 `createPrivateAgent` / `startPrivateAgent` / `postPrivateToolCall` /
-`postPrivatePostCall` / `postPrivateEmbeddings` / `endPrivateAgent`: an agent of one spec run's
+`postPrivateToolCalls` / `postPrivatePostCall` / `postPrivateEmbeddings` / `endPrivateAgent`: an agent of one spec run's
 own, named `e2e-test-<label>-<id>`, with runs started through ingestion
 (their `session_start` can be dated in the past), so its lanes draw
 only what the spec posts (T171's ten-run row, T172's marker text,
@@ -154,6 +161,10 @@ which returns the id of the call it stored, so a run can take several).
 `startPrivateAgent` with the fields `PRIVATE_SENSOR_RUN` starts sensor
 runs, which have the Stop Agent button (T199, T201, T202, T204, T206); `runDrawerOf` is the
 run drawer's panel of one run.
+`createRunsOn` gives a spec runs of its own on an agent that others share
+(T227, T229-T232 on `RUN_CONTENT_AGENT`, T228 on one of its own), for a spec
+that opens its run or event by its address: Fleet loads the 200 agents seen
+last, and the suite's specs leave nearly that many.
 `createPrivateSubAgent` makes a sub-agent of one, `<parent>/<role>`,
 each of its runs started under a run of the parent (T176). The spec keeps
 the agent from `createPrivateAgent` before `startPrivateAgent` waits, so

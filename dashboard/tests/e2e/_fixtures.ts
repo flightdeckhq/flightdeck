@@ -825,7 +825,13 @@ function privateEvent(
   };
   if (eventType === "session_start") {
     payload.sensor_version = "e2e-fixture/0.0.0";
-    payload.context = { os: "Linux", arch: "x86_64", hostname: PRIVATE_HOST, user: "e2e-runner" };
+    payload.context = {
+      ...(extra.context as Record<string, unknown> | undefined),
+      os: "Linux",
+      arch: "x86_64",
+      hostname: PRIVATE_HOST,
+      user: "e2e-runner",
+    };
   }
   return payload;
 }
@@ -872,6 +878,27 @@ export function createPrivateAgent(label: string, runs: number): PrivateAgent {
   };
 }
 
+/** The agent the specs about what one run or one event shows put their runs
+ *  on (``createRunsOn``). */
+export const RUN_CONTENT_AGENT = "e2e-test-run-content";
+
+/**
+ * ``createPrivateAgent``, on an agent that every call with ``agentName``
+ * shares: its id follows from the name, and only the runs are the caller's.
+ * However many specs, tests and theme projects put runs on it, it is one
+ * agent of the stack. Fleet loads the 200 agents seen last, and T34 needs
+ * the one seen longest ago among them, so a spec that opens its own run or
+ * event by its address takes its runs from here.
+ */
+export function createRunsOn(agentName: string, runs: number): PrivateAgent {
+  return {
+    agentId: uuid5(`flightdeck-e2e/shared/${agentName}`, FLIGHTDECK_NAMESPACE),
+    agentName,
+    flavor: agentName.replace("e2e-test-", "e2e-"),
+    sessionIds: Array.from({ length: runs }, () => randomUUID()),
+  };
+}
+
 /**
  * A sub-agent of the private agent ``parent``, named
  * ``<parent name>/<role>``, with one run under each of ``parentSessionIds``
@@ -899,7 +926,8 @@ export function createPrivateSubAgent(
  * ``startedAgoMs`` before now, and wait until each is stored and active.
  * The date places the start's circle on the lanes; the worker dates the
  * run itself when it takes the event. ``fields`` go over the event's own
- * (another client's identity). End it with ``endPrivateAgent``.
+ * (another client's identity), and a ``context`` among them is added to the
+ * run's. End it with ``endPrivateAgent``.
  */
 export async function startPrivateAgent(
   page: Page,
@@ -955,6 +983,44 @@ export async function postPrivateToolCall(
     )
     .toBeDefined();
   return eventId!;
+}
+
+/** How many events ``postPrivateToolCalls`` posts at a time: a hundred or
+ *  two go in within a second, and ingestion and the worker stay free for the
+ *  specs beside it. */
+const PRIVATE_POSTS_AT_ONCE = 10;
+
+/** Post ``count`` ``tool_call``s, ``tool_0`` and on, a millisecond apart from
+ *  ``agoMs`` before now, on the private run ``sessionId``, and wait until all
+ *  are stored. */
+export async function postPrivateToolCalls(
+  page: Page,
+  agent: PrivateAgent,
+  sessionId: string,
+  count: number,
+  agoMs: number,
+): Promise<void> {
+  const from = Date.now() - agoMs;
+  for (let first = 0; first < count; first += PRIVATE_POSTS_AT_ONCE) {
+    const size = Math.min(PRIVATE_POSTS_AT_ONCE, count - first);
+    await Promise.all(
+      Array.from({ length: size }, (_, i) =>
+        postPrivateEvent(
+          page,
+          privateEvent(agent, sessionId, "tool_call", new Date(from + first + i), {
+            tool_name: `tool_${first + i}`,
+            latency_ms: 11,
+          }),
+        ),
+      ),
+    );
+  }
+  await expect
+    .poll(
+      async () => (await privateSession(page, sessionId))?.events.filter((e) => e.event_type === "tool_call").length,
+      { timeout: PRIVATE_STORE_WAIT_MS, message: `${count} tool calls on ${sessionId} were not stored` },
+    )
+    .toBe(count);
 }
 
 /** Post one ``post_call`` on the private run ``sessionId``, now, with its

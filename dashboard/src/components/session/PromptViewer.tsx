@@ -1,4 +1,4 @@
-import { isValidElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useKeyedFetch } from "@/hooks/useKeyedFetch";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { fetchEventContent } from "@/lib/api";
@@ -100,6 +100,62 @@ function Section({
       </button>
       {open && <div className="mt-2 mb-3">{children}</div>}
     </div>
+  );
+}
+
+/* ---- Long lists ---- */
+
+/** The entries of a list (messages, steps, tools, a message's parts) that are
+ *  drawn at first, and how many each press of "Show more" adds. Chromium
+ *  draws 200 one-line messages in a tenth of a second on a processor slowed
+ *  to a quarter, as long as an answer to a click may take and still feel like
+ *  one. Each is a box of its own, and an event holds more than ten thousand:
+ *  12,000 kept the page from answering for six seconds there. */
+export const ENTRIES_DRAWN = 200;
+
+/** A list's entries, ENTRIES_DRAWN at first, then a button that draws as many
+ *  more and says how many are left. Keyboard focus goes to the first entry it
+ *  adds, which takes the button's place. Siblings of whatever is around them:
+ *  the caller's element lays them out. */
+function Entries<T>({
+  of: items,
+  noun,
+  children,
+}: {
+  of: readonly T[];
+  /** What the entries are, for the button: "messages". */
+  noun: string;
+  children: (item: T, index: number) => React.ReactNode;
+}) {
+  const [drawn, setDrawn] = useState(ENTRIES_DRAWN);
+  // The entry before the button when it was pressed.
+  const lastDrawn = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const added = lastDrawn.current?.nextElementSibling;
+    lastDrawn.current = null;
+    if (!(added instanceof HTMLElement)) return;
+    added.tabIndex = -1;
+    added.focus({ preventScroll: true });
+  }, [drawn]);
+  const left = items.length - drawn;
+  return (
+    <>
+      {(left > 0 ? items.slice(0, drawn) : items).map(children)}
+      {left > 0 && (
+        <button
+          type="button"
+          data-testid="show-more-entries"
+          className="flex h-9 w-full cursor-pointer items-center justify-center rounded-md text-xs transition-colors hover:bg-surface-hover"
+          style={{ color: "var(--accent-text)", border: "1px solid var(--border-subtle)" }}
+          onClick={(e) => {
+            lastDrawn.current = e.currentTarget.previousElementSibling;
+            setDrawn(drawn + ENTRIES_DRAWN);
+          }}
+        >
+          Show {Math.min(left, ENTRIES_DRAWN).toLocaleString()} more {noun} ({left.toLocaleString()} not shown)
+        </button>
+      )}
+    </>
   );
 }
 
@@ -327,23 +383,35 @@ function ContentBlocks({ blocks, depth = 0 }: { blocks: unknown[]; depth?: numbe
   }
   return (
     <div className="space-y-2">
-      {blocks.map((raw, i) => {
-        const block = contentBlock(raw, i, depth);
-        const shownAsJson = isValidElement(block) && block.type === JsonBox;
-        if (!isPlainObject(raw) || raw.cache_control == null || shownAsJson) return block;
-        return (
-          <div key={i} data-testid="content-block-cached">
-            {block}
-            <CacheControlMark control={raw.cache_control} />
-          </div>
-        );
-      })}
+      <Entries of={blocks} noun="blocks">
+        {(raw, i) => {
+          const block = contentBlock(raw, i, depth);
+          const shownAsJson = isValidElement(block) && block.type === JsonBox;
+          if (!isPlainObject(raw) || raw.cache_control == null || shownAsJson) return block;
+          return (
+            <div key={i} data-testid="content-block-cached">
+              {block}
+              <CacheControlMark control={raw.cache_control} />
+            </div>
+          );
+        }}
+      </Entries>
     </div>
   );
 }
 
 /** The name a tool call's box shows when the call names no tool. */
 const UNNAMED_TOOL = "tool";
+
+/** The name a call gives its tool: a text as sent, the ``name`` an object
+ *  in its place holds, and any other value as its text or its JSON. Null
+ *  when it gives none. */
+function callName(name: unknown): string | null {
+  if (typeof name === "string") return name || null;
+  if (!hasStoredValue(name)) return null;
+  if (isPlainObject(name) && typeof name.name === "string" && name.name) return name.name;
+  return valueText(name);
+}
 
 /** What a call with nothing in its ``input`` says: an Anthropic
  *  ``tool_use`` block's field, and an OpenAI custom tool call's. */
@@ -374,8 +442,7 @@ function contentBlock(raw: unknown, i: number, depth: number): React.ReactNode {
     );
   }
   if (type === "tool_use" || type === "server_tool_use") {
-    const name = typeof raw.name === "string" ? raw.name : UNNAMED_TOOL;
-    return <ToolUseBox key={i} name={name} input={raw.input} />;
+    return <ToolUseBox key={i} name={callName(raw.name) ?? UNNAMED_TOOL} input={raw.input} />;
   }
   if (type === "tool_result" && depth < MAX_NESTED_RESULTS) {
     return (
@@ -452,7 +519,7 @@ function chatToolCallName(call: Record<string, unknown>): string | null {
       : isPlainObject(call.function)
         ? call.function
         : null;
-  return target && typeof target.name === "string" && target.name ? target.name : null;
+  return target ? callName(target.name) : null;
 }
 
 /** A function call's arguments: the JSON object its string holds (shown
@@ -488,7 +555,7 @@ function chatCallsOf(msg: Record<string, unknown>): ChatCall[] {
   const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls.map(chatToolCall) : [];
   const legacy = msg.function_call;
   if (isPlainObject(legacy)) {
-    calls.push(functionCall(legacy, typeof legacy.name === "string" && legacy.name ? legacy.name : null));
+    calls.push(functionCall(legacy, callName(legacy.name)));
   }
   return calls;
 }
@@ -537,17 +604,12 @@ export function chatToolReplies(messages: unknown): Map<number, ToolReplyTarget>
       }
     } else if (entry.role === "tool") {
       const callId = typeof entry.tool_call_id === "string" && entry.tool_call_id ? entry.tool_call_id : null;
-      replies.set(i, { name: (callId ? callNames.get(callId) : undefined) ?? ownName(entry), callId });
+      replies.set(i, { name: (callId ? callNames.get(callId) : undefined) ?? callName(entry.name), callId });
     } else if (entry.role === "function") {
-      replies.set(i, { name: ownName(entry), callId: null });
+      replies.set(i, { name: callName(entry.name), callId: null });
     }
   });
   return replies;
-}
-
-/** The ``name`` a reply message carries itself, or null. */
-function ownName(entry: Record<string, unknown>): string | null {
-  return typeof entry.name === "string" && entry.name ? entry.name : null;
 }
 
 /** The most of a call id a reply's label shows, when the call it
@@ -695,7 +757,11 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
   }
 
   if (isGeminiContent(content, eventType)) {
-    return <GeminiContent content={content} eventId={eventId} />;
+    return isInteractionContent(content) ? (
+      <InteractionContent content={content} eventId={eventId} />
+    ) : (
+      <GeminiContent content={content} eventId={eventId} />
+    );
   }
 
   const messages = Array.isArray(content.messages) ? content.messages : [];
@@ -747,18 +813,20 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
       {messages.length > 0 && (
         <Section title="Messages" count={messages.length}>
           <div className="space-y-2">
-            {messages.map((entry: unknown, i: number) => {
-              const msg: Record<string, unknown> = isPlainObject(entry) ? entry : { content: entry };
-              const role = valueText(msg.role ?? `message_${i}`);
-              return (
-                // Key is event-id-scoped so React doesn't re-use a longer
-                // event's DOM nodes (or a box's Rendered/JSON choice) when
-                // switching to a shorter event's messages list.
-                <ViewBox key={`${eventId}-msg-${i}`} raw={entry} name={`message ${i + 1} (${role})`} testId={`prompt-box-message-${i}`} label={<RoleBadge role={role} />}>
-                  <ChatMessageBody msg={msg} reply={toolReplies.get(i)} />
-                </ViewBox>
-              );
-            })}
+            <Entries key={`${eventId}-messages`} of={messages} noun="messages">
+              {(entry: unknown, i: number) => {
+                const msg: Record<string, unknown> = isPlainObject(entry) ? entry : { content: entry };
+                const role = valueText(msg.role ?? `message_${i}`);
+                return (
+                  // Key is event-id-scoped so React doesn't re-use a longer
+                  // event's DOM nodes (or a box's Rendered/JSON choice) when
+                  // switching to a shorter event's messages list.
+                  <ViewBox key={`${eventId}-msg-${i}`} raw={entry} name={`message ${i + 1} (${role})`} testId={`prompt-box-message-${i}`} label={<RoleBadge role={role} />}>
+                    <ChatMessageBody msg={msg} reply={toolReplies.get(i)} />
+                  </ViewBox>
+                );
+              }}
+            </Entries>
           </div>
         </Section>
       )}
@@ -769,71 +837,73 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
       {content.tools != null && Array.isArray(content.tools) && content.tools.length > 0 && (
         <Section title="Tools" count={content.tools.length}>
           <div className="space-y-1.5">
-            {content.tools.map((entry: unknown, i: number) => {
-              const tool: Record<string, unknown> = isPlainObject(entry) ? entry : {};
-              const fn = isPlainObject(tool.function) ? tool.function : {};
-              // A Responses tool is flat ({type, name, description,
-              // parameters}); a hosted one (web_search_preview, ...)
-              // carries only its type, which names it.
-              const name =
-                tool.name ?? fn.name ?? (responses && typeof tool.type === "string" ? tool.type : `tool_${i}`);
-              // Plugin-captured tool_use calls carry { type, name, input }.
-              // Prefer rendering the call (actual input values) when input
-              // is present; otherwise fall back to the declaration path
-              // (description + input_schema) used by LLM-request tool defs.
-              const input = isPlainObject(tool.input) ? tool.input : null;
-              const desc = input == null ? drawnValue(tool.description ?? fn.description) : null;
-              const schema = input == null
-                ? (tool.input_schema ?? fn.parameters ?? (responses ? tool.parameters : null))
-                : null;
-              const properties = isPlainObject(schema) ? (schema.properties ?? null) : null;
-              const props = isPlainObject(properties) ? properties : null;
-              // Properties that are no object name no parameter: shown as sent.
-              const otherProperties = props === null && hasStoredValue(properties)
-                ? (typeof properties === "string" ? properties : compactJson(properties))
-                : null;
+            <Entries key={`${eventId}-tools`} of={content.tools} noun="tools">
+              {(entry: unknown, i: number) => {
+                const tool: Record<string, unknown> = isPlainObject(entry) ? entry : {};
+                const fn = isPlainObject(tool.function) ? tool.function : {};
+                // A Responses tool is flat ({type, name, description,
+                // parameters}); a hosted one (web_search_preview, ...)
+                // carries only its type, which names it.
+                const name =
+                  tool.name ?? fn.name ?? (responses && typeof tool.type === "string" ? tool.type : `tool_${i}`);
+                // Plugin-captured tool_use calls carry { type, name, input }.
+                // Prefer rendering the call (actual input values) when input
+                // is present; otherwise fall back to the declaration path
+                // (description + input_schema) used by LLM-request tool defs.
+                const input = isPlainObject(tool.input) ? tool.input : null;
+                const desc = input == null ? drawnValue(tool.description ?? fn.description) : null;
+                const schema = input == null
+                  ? (tool.input_schema ?? fn.parameters ?? (responses ? tool.parameters : null))
+                  : null;
+                const properties = isPlainObject(schema) ? (schema.properties ?? null) : null;
+                const props = isPlainObject(properties) ? properties : null;
+                // Properties that are no object name no parameter: shown as sent.
+                const otherProperties = props === null && hasStoredValue(properties)
+                  ? (typeof properties === "string" ? properties : compactJson(properties))
+                  : null;
 
-              return (
-                <ViewBox
-                  key={`${eventId}-tool-${i}`}
-                  raw={entry}
-                  name={`tool ${valueText(name)}`}
-                  testId={`prompt-box-tool-${i}`}
-                  label={<span className="font-mono text-[13px] font-semibold" style={{ color: "var(--event-tool-text)" }}>{drawnValue(name)}</span>}
-                >
-                <div className="rounded-md p-2.5" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}>
-                  {input != null && Object.keys(input).length > 0 && (
-                    <div className="mt-2" data-testid="tool-use-input">
-                      <ToolInputFields input={input} pointers={blockCutPointers(tool)} />
-                    </div>
-                  )}
-                  {desc && <div className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>{desc}</div>}
-                  {props && Object.keys(props).length > 0 && (
-                    <>
-                      <div className="mt-2 text-[10px] font-semibold uppercase tracking-[0.06em]" style={{ color: "var(--muted-text)" }}>Parameters</div>
-                      <div className="mt-1 space-y-0.5">
-                        {Object.entries(props).map(([propName, propDef]) => (
-                          <div key={propName} className="flex items-center gap-2 font-mono text-xs">
-                            <span className="font-medium" style={{ color: "var(--text)" }}>{propName}</span>
-                            <span style={{ color: "var(--muted-text)" }}>·</span>
-                            <span style={{ color: "var(--muted-text)" }}>{parameterType(propDef)}</span>
-                          </div>
-                        ))}
+                return (
+                  <ViewBox
+                    key={`${eventId}-tool-${i}`}
+                    raw={entry}
+                    name={`tool ${valueText(name)}`}
+                    testId={`prompt-box-tool-${i}`}
+                    label={<span className="font-mono text-[13px] font-semibold" style={{ color: "var(--event-tool-text)" }}>{drawnValue(name)}</span>}
+                  >
+                  <div className="rounded-md p-2.5" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}>
+                    {input != null && Object.keys(input).length > 0 && (
+                      <div className="mt-2" data-testid="tool-use-input">
+                        <ToolInputFields input={input} pointers={blockCutPointers(tool)} />
                       </div>
-                    </>
-                  )}
-                  {otherProperties !== null && (
-                    <div className="mt-1 font-mono text-xs" style={{ color: "var(--muted-text)", overflowWrap: "anywhere" }}>
-                      {otherProperties}
-                    </div>
-                  )}
-                  {input == null && !desc && otherProperties === null && !(props && Object.keys(props).length > 0) && (
-                    <div className="text-xs" style={{ color: "var(--muted-text)" }}>(no input)</div>
-                  )}
-                </div>
-                </ViewBox>
-              );
-            })}
+                    )}
+                    {desc && <div className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>{desc}</div>}
+                    {props && Object.keys(props).length > 0 && (
+                      <>
+                        <div className="mt-2 text-[10px] font-semibold uppercase tracking-[0.06em]" style={{ color: "var(--muted-text)" }}>Parameters</div>
+                        <div className="mt-1 space-y-0.5">
+                          {Object.entries(props).map(([propName, propDef]) => (
+                            <div key={propName} className="flex items-center gap-2 font-mono text-xs">
+                              <span className="font-medium" style={{ color: "var(--text)" }}>{propName}</span>
+                              <span style={{ color: "var(--muted-text)" }}>·</span>
+                              <span style={{ color: "var(--muted-text)" }}>{parameterType(propDef)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    {otherProperties !== null && (
+                      <div className="mt-1 font-mono text-xs" style={{ color: "var(--muted-text)", overflowWrap: "anywhere" }}>
+                        {otherProperties}
+                      </div>
+                    )}
+                    {input == null && !desc && otherProperties === null && !(props && Object.keys(props).length > 0) && (
+                      <div className="text-xs" style={{ color: "var(--muted-text)" }}>(no input)</div>
+                    )}
+                  </div>
+                  </ViewBox>
+                );
+              }}
+            </Entries>
           </div>
         </Section>
       )}
@@ -873,12 +943,21 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
   );
 }
 
+/** The types a schema gives a parameter: the one it names, or several set
+ *  apart in the schema's order (``["string", "null"]`` reads ``string |
+ *  null``). Null for anything else. */
+function namedTypes(type: unknown): string | null {
+  if (typeof type === "string") return type;
+  return Array.isArray(type) && type.length > 0 && isPlainValue(type) ? type.map(valueText).join(" | ") : null;
+}
+
 /** A tool parameter's type, as its row shows it: as stored (a JSON Schema
  *  type is a name or a list of names), and ``any`` for a definition that
  *  names none. */
 function parameterType(definition: unknown): React.ReactNode {
   if (definition === null) return "null";
-  return drawnValue((isPlainObject(definition) ? definition.type : null) ?? "any");
+  const type = (isPlainObject(definition) ? definition.type : null) ?? "any";
+  return namedTypes(type) ?? drawnValue(type);
 }
 
 /** The tab's header: the provider's logo (by the model when it names
@@ -1082,11 +1161,13 @@ function CompletionPrompt({ prompt, eventId }: { prompt: unknown; eventId: strin
     return (
       <Section title="Prompt" count={prompt.length}>
         <div className="space-y-2">
-          {prompt.map((text, i) => (
-            <ViewBox key={`${eventId}-prompt-${i}`} raw={text} name={`prompt ${i + 1}`} testId={`prompt-box-prompt-${i}`}>
-              <StoredValue value={text} />
-            </ViewBox>
-          ))}
+          <Entries key={`${eventId}-prompts`} of={prompt} noun="prompts">
+            {(text, i) => (
+              <ViewBox key={`${eventId}-prompt-${i}`} raw={text} name={`prompt ${i + 1}`} testId={`prompt-box-prompt-${i}`}>
+                <StoredValue value={text} />
+              </ViewBox>
+            )}
+          </Entries>
         </div>
       </Section>
     );
@@ -1111,7 +1192,8 @@ export function responsesToolReplies(input: unknown): Map<number, ToolReplyTarge
   input.forEach((item, i) => {
     if (!isPlainObject(item) || typeof item.call_id !== "string" || !item.call_id) return;
     if (item.type === "function_call") {
-      if (typeof item.name === "string" && item.name) callNames.set(item.call_id, item.name);
+      const name = callName(item.name);
+      if (name) callNames.set(item.call_id, name);
       else callNames.delete(item.call_id);
     } else if (item.type === "function_call_output") {
       const name = callNames.get(item.call_id);
@@ -1139,9 +1221,9 @@ function ResponsesInput({ input, eventId }: { input: unknown; eventId: string })
         <Muted>(empty)</Muted>
       ) : (
         <div className="space-y-2">
-          {input.map((item, i) => (
-            <ResponsesInputItem key={`${eventId}-input-${i}`} item={item} index={i} reply={replies.get(i)} />
-          ))}
+          <Entries key={`${eventId}-input`} of={input} noun="input items">
+            {(item, i) => <ResponsesInputItem key={`${eventId}-input-${i}`} item={item} index={i} reply={replies.get(i)} />}
+          </Entries>
         </div>
       )}
     </Section>
@@ -1199,9 +1281,9 @@ function ResponsesMessageContent({ content }: { content: unknown }) {
     if (content.length === 0) return <Muted>(empty)</Muted>;
     return (
       <div className="space-y-2">
-        {content.map((part, i) => (
-          <ResponsesContentPart key={i} part={part} />
-        ))}
+        <Entries of={content} noun="parts">
+          {(part, i) => <ResponsesContentPart key={i} part={part} />}
+        </Entries>
       </div>
     );
   }
@@ -1268,7 +1350,7 @@ function ResponsesFunctionCall({ item }: { item: Record<string, unknown> }) {
     >
       <div className="flex items-baseline gap-2">
         <span className="font-mono text-[13px] font-semibold" style={{ color: "var(--event-tool-text)" }}>
-          {typeof item.name === "string" && item.name ? item.name : "function"}
+          {callName(item.name) ?? "function"}
         </span>
         <CallId value={item.call_id} />
       </div>
@@ -1450,7 +1532,9 @@ function ResponsesOutput({ response, output }: { response: Record<string, unknow
       {output.length === 0 ? (
         <Muted testId="responses-no-output">{NO_OUTPUT}</Muted>
       ) : (
-        output.map((item, i) => <ResponsesOutputItem key={i} item={item} index={i} />)
+        <Entries of={output} noun="output items">
+          {(item, i) => <ResponsesOutputItem key={i} item={item} index={i} />}
+        </Entries>
       )}
       <ResponsesStatus response={response} />
     </div>
@@ -1661,7 +1745,7 @@ function GenaiToolCall({ name, args, id }: { name: unknown; args: unknown; id: u
     >
       <div className="flex items-baseline gap-2">
         <span className="font-mono text-[13px] font-semibold" style={{ color: "var(--event-tool-text)" }}>
-          {typeof name === "string" && name ? name : "tool"}
+          {callName(name) ?? UNNAMED_TOOL}
         </span>
         {typeof id === "string" && id && (
           <span className="truncate font-mono text-[10px]" style={{ color: "var(--muted-text)" }} title={id}>
@@ -1700,7 +1784,7 @@ function GenaiToolResponse({
     <div data-testid="genai-part-tool-response">
       <BlockLabel>
         tool result
-        {typeof name === "string" && name ? ` · ${name}` : ""}
+        {callName(name) ? ` · ${callName(name)}` : ""}
         {typeof status === "string" && status ? ` · ${status}` : ""}
       </BlockLabel>
       {typeof id === "string" && id && (
@@ -1766,9 +1850,9 @@ function GenaiParts({ parts, depth = 0 }: { parts: unknown[]; depth?: number }) 
   if (parts.length === 0) return <Muted>(empty)</Muted>;
   return (
     <div className="space-y-2">
-      {parts.map((part, i) => (
-        <GenaiPart key={i} part={part} depth={depth} />
-      ))}
+      <Entries of={parts} noun="parts">
+        {(part, i) => <GenaiPart key={i} part={part} depth={depth} />}
+      </Entries>
     </div>
   );
 }
@@ -1878,7 +1962,7 @@ function GenaiToolDefinition({ entry, index, eventId }: { entry: unknown; index:
                   <span className="font-medium" style={{ color: "var(--text)" }}>{propName}</span>
                   <span style={{ color: "var(--muted-text)" }}>·</span>
                   <span style={{ color: "var(--muted-text)" }}>
-                    {isPlainObject(propDef) && typeof propDef.type === "string" ? propDef.type : "any"}
+                    {(isPlainObject(propDef) ? namedTypes(propDef.type) : null) ?? "any"}
                   </span>
                 </div>
               ))}
@@ -1940,9 +2024,9 @@ function OtelGenaiContent({ content, eventId }: { content: EventContent; eventId
       {messages.length > 0 && (
         <Section title="Messages" count={messages.length}>
           <div className="space-y-2">
-            {messages.map((entry, i) => (
-              <GenaiMessageBox key={`${eventId}-message-${i}`} entry={entry} index={i} kind="message" eventId={eventId} />
-            ))}
+            <Entries key={`${eventId}-messages`} of={messages} noun="messages">
+              {(entry, i) => <GenaiMessageBox key={`${eventId}-message-${i}`} entry={entry} index={i} kind="message" eventId={eventId} />}
+            </Entries>
           </div>
         </Section>
       )}
@@ -1951,9 +2035,9 @@ function OtelGenaiContent({ content, eventId }: { content: EventContent; eventId
       {response.length > 0 && (
         <Section title="Response" count={response.length}>
           <div className="space-y-2">
-            {response.map((entry, i) => (
-              <GenaiMessageBox key={`${eventId}-response-${i}`} entry={entry} index={i} kind="response" eventId={eventId} />
-            ))}
+            <Entries key={`${eventId}-response`} of={response} noun="messages">
+              {(entry, i) => <GenaiMessageBox key={`${eventId}-response-${i}`} entry={entry} index={i} kind="response" eventId={eventId} />}
+            </Entries>
           </div>
         </Section>
       )}
@@ -1977,9 +2061,9 @@ function OtelGenaiContent({ content, eventId }: { content: EventContent; eventId
       {tools.length > 0 && (
         <Section title="Tools" count={tools.length} defaultOpen={!recognised}>
           <div className="space-y-1.5">
-            {tools.map((entry, i) => (
-              <GenaiToolDefinition key={`${eventId}-tool-${i}`} entry={entry} index={i} eventId={eventId} />
-            ))}
+            <Entries key={`${eventId}-tools`} of={tools} noun="tools">
+              {(entry, i) => <GenaiToolDefinition key={`${eventId}-tool-${i}`} entry={entry} index={i} eventId={eventId} />}
+            </Entries>
           </div>
         </Section>
       )}
@@ -2203,7 +2287,7 @@ export function geminiCallNames(contents: unknown): Map<string, string> {
       const call = geminiField(part, "functionCall", "function_call");
       if (!isPlainObject(call)) continue;
       const id = typeof call.id === "string" && call.id ? call.id : null;
-      const name = typeof call.name === "string" && call.name ? call.name : null;
+      const name = callName(call.name);
       if (id && name) names.set(id, name);
     }
   }
@@ -2215,7 +2299,7 @@ export function geminiCallNames(contents: unknown): Map<string, string> {
  *  the way a tool's reply is labelled ``tool result``. */
 function GeminiFunctionResponse({ reply, callNames }: { reply: Record<string, unknown>; callNames: Map<string, string> }) {
   const id = typeof reply.id === "string" && reply.id ? reply.id : null;
-  const name = (typeof reply.name === "string" && reply.name ? reply.name : null) ?? (id ? callNames.get(id) ?? null : null);
+  const name = callName(reply.name) ?? (id ? callNames.get(id) ?? null : null);
   return (
     <div data-testid="gemini-function-response">
       <BlockLabel>
@@ -2247,8 +2331,7 @@ function GeminiPart({ part, callNames }: { part: unknown; callNames: Map<string,
   }
   const call = geminiField(part, "functionCall", "function_call");
   if (isPlainObject(call)) {
-    const name = typeof call.name === "string" && call.name ? call.name : UNNAMED_TOOL;
-    return <ToolUseBox name={name} input={call.args} emptyText={NO_ARGS} />;
+    return <ToolUseBox name={callName(call.name) ?? UNNAMED_TOOL} input={call.args} emptyText={NO_ARGS} />;
   }
   const reply = geminiField(part, "functionResponse", "function_response");
   if (isPlainObject(reply)) return <GeminiFunctionResponse reply={reply} callNames={callNames} />;
@@ -2301,11 +2384,13 @@ function GeminiParts({ parts, callNames }: { parts: unknown; callNames: Map<stri
   const field = parts.map(signatureField).find((f) => f !== null) ?? null;
   return (
     <div className="space-y-2">
-      {parts.map((part, i) =>
-        isPlainObject(part) && signatureField(part) !== null && isSignatureOnly(part) ? null : (
-          <GeminiPart key={i} part={part} callNames={callNames} />
-        ),
-      )}
+      <Entries of={parts} noun="parts">
+        {(part, i) =>
+          isPlainObject(part) && signatureField(part) !== null && isSignatureOnly(part) ? null : (
+            <GeminiPart key={i} part={part} callNames={callNames} />
+          )
+        }
+      </Entries>
       {field !== null && <ThoughtSignatureMark field={field} />}
     </div>
   );
@@ -2378,7 +2463,7 @@ function GeminiDeclaration({ declaration }: { declaration: Record<string, unknow
                 <span className="font-medium" style={{ color: "var(--text)" }}>{propName}</span>
                 <span style={{ color: "var(--muted-text)" }}>·</span>
                 <span style={{ color: "var(--muted-text)" }}>
-                  {isPlainObject(propDef) && typeof propDef.type === "string" ? propDef.type : "any"}
+                  {(isPlainObject(propDef) ? namedTypes(propDef.type) : null) ?? "any"}
                 </span>
               </div>
             ))}
@@ -2480,8 +2565,54 @@ function GeminiResponse({ response, callNames }: { response: unknown; callNames:
   );
 }
 
-function GeminiContent({ content, eventId }: { content: EventContent; eventId: string }) {
+/** The header of a google-genai call's view: Google's logo, the provider
+ *  and the model (an interaction's agent, when it names one instead). */
+function GeminiHeader({ content }: { content: EventContent }) {
   const model = storedText(content.model, "");
+  return (
+    <div className="flex items-center gap-2 pb-3" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+      <ProviderLogo provider="google" size={16} />
+      <span className="text-[13px]" style={{ color: "var(--text-secondary)" }}>{content.provider}</span>
+      {model && (
+        <>
+          <span style={{ color: "var(--muted-text)" }}>·</span>
+          <span data-testid="prompt-viewer-model" className="font-mono text-[13px]" style={{ color: "var(--text-secondary)" }}>{model}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A google-genai request's tools, one box each, or what it holds in
+ *  their place. */
+function GeminiTools({ tools, stored, eventId }: { tools: GeminiToolBox[]; stored: unknown; eventId: string }) {
+  return (
+    <>
+      {tools.length > 0 && (
+        <Section title="Tools" count={tools.length}>
+          <div className="space-y-1.5">
+            <Entries key={`${eventId}-tools`} of={tools} noun="tools">
+              {(tool, i) => (
+                <ViewBox
+                  key={`${eventId}-tool-${i}`}
+                  raw={tool.raw}
+                  name={`tool ${tool.name}`}
+                  testId={`prompt-box-tool-${i}`}
+                  label={<span className="font-mono text-[13px] font-semibold" style={{ color: "var(--event-tool-text)" }}>{tool.name}</span>}
+                >
+                  {tool.declaration ? <GeminiDeclaration declaration={tool.declaration} /> : <GeminiBuiltInTool value={tool.builtIn} />}
+                </ViewBox>
+              )}
+            </Entries>
+          </div>
+        </Section>
+      )}
+      <NotAList value={stored} title="Tools" eventId={eventId} />
+    </>
+  );
+}
+
+function GeminiContent({ content, eventId }: { content: EventContent; eventId: string }) {
   const turns = Array.isArray(content.input) ? content.input : null;
   // Function calls by id, for a response that names its call by id only.
   const callNames = useMemo(() => geminiCallNames(content.input), [content.input]);
@@ -2492,16 +2623,7 @@ function GeminiContent({ content, eventId }: { content: EventContent; eventId: s
   const hasResponse = response != null && !(isPlainObject(response) && Object.keys(response).length === 0);
   return (
     <div data-testid="prompt-viewer-gemini" className="flex flex-col px-3 py-2">
-      <div className="flex items-center gap-2 pb-3" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-        <ProviderLogo provider="google" size={16} />
-        <span className="text-[13px]" style={{ color: "var(--text-secondary)" }}>{content.provider}</span>
-        {model && (
-          <>
-            <span style={{ color: "var(--muted-text)" }}>·</span>
-            <span data-testid="prompt-viewer-model" className="font-mono text-[13px]" style={{ color: "var(--text-secondary)" }}>{model}</span>
-          </>
-        )}
-      </div>
+      <GeminiHeader content={content} />
 
       {system != null && (
         <Section title="System instruction">
@@ -2520,20 +2642,22 @@ function GeminiContent({ content, eventId }: { content: EventContent; eventId: s
       {turns !== null && turns.length > 0 && (
         <Section title="Contents" count={turns.length}>
           <div className="space-y-2">
-            {turns.map((entry, i) => {
-              const role = isPlainObject(entry) && typeof entry.role === "string" && entry.role ? entry.role : null;
-              return (
-                <ViewBox
-                  key={`${eventId}-content-${i}`}
-                  raw={entry}
-                  name={`content ${i + 1}${role ? ` (${role})` : ""}`}
-                  testId={`prompt-box-content-${i}`}
-                  label={role ? <RoleBadge role={role} styles={geminiRoleBadgeStyles} /> : undefined}
-                >
-                  <GeminiTurn entry={entry} callNames={callNames} />
-                </ViewBox>
-              );
-            })}
+            <Entries key={`${eventId}-contents`} of={turns} noun="contents">
+              {(entry, i) => {
+                const role = isPlainObject(entry) && typeof entry.role === "string" && entry.role ? entry.role : null;
+                return (
+                  <ViewBox
+                    key={`${eventId}-content-${i}`}
+                    raw={entry}
+                    name={`content ${i + 1}${role ? ` (${role})` : ""}`}
+                    testId={`prompt-box-content-${i}`}
+                    label={role ? <RoleBadge role={role} styles={geminiRoleBadgeStyles} /> : undefined}
+                  >
+                    <GeminiTurn entry={entry} callNames={callNames} />
+                  </ViewBox>
+                );
+              }}
+            </Entries>
           </div>
         </Section>
       )}
@@ -2545,30 +2669,437 @@ function GeminiContent({ content, eventId }: { content: EventContent; eventId: s
         </Section>
       )}
 
-      {tools.length > 0 && (
-        <Section title="Tools" count={tools.length}>
-          <div className="space-y-1.5">
-            {tools.map((tool, i) => (
-              <ViewBox
-                key={`${eventId}-tool-${i}`}
-                raw={tool.raw}
-                name={`tool ${tool.name}`}
-                testId={`prompt-box-tool-${i}`}
-                label={<span className="font-mono text-[13px] font-semibold" style={{ color: "var(--event-tool-text)" }}>{tool.name}</span>}
-              >
-                {tool.declaration ? <GeminiDeclaration declaration={tool.declaration} /> : <GeminiBuiltInTool value={tool.builtIn} />}
-              </ViewBox>
-            ))}
-          </div>
-        </Section>
-      )}
-
-      <NotAList value={content.tools} title="Tools" eventId={eventId} />
+      <GeminiTools tools={tools} stored={content.tools} eventId={eventId} />
 
       {hasResponse && (
         <Section title="Response">
           <ViewBox key={`${eventId}-response`} raw={response} name="the response" testId="prompt-box-response">
             <GeminiResponse response={response} callNames={callNames} />
+          </ViewBox>
+        </Section>
+      )}
+    </div>
+  );
+}
+
+/* ---- Gemini Interactions ----
+ *
+ * An Interactions API call (google-genai's ``client.interactions``) is
+ * stored under ``google`` too, in shapes that are not ``generateContent``'s.
+ * ``input`` is the request's: a text, one content (``{type: "text", text}``),
+ * or a list of contents or of steps. ``system_prompt`` is its
+ * ``system_instruction``, a text, and ``tools`` its flat tools, each with a
+ * ``type``. ``response`` is the interaction: its ``status`` and its
+ * ``steps``, what the model and its tools did in order (``thought``,
+ * ``model_output``, ``function_call``, ``google_search_call`` and its
+ * ``google_search_result``, ...). Every step shows under its ``type``, in
+ * the API's own names, and a field or a type the view does not know is
+ * shown as stored (CLAUDE.md rule 20).
+ */
+
+/** The ``object`` the API sets on an interaction. */
+export const INTERACTION_OBJECT = "interaction";
+
+/** The ``status`` of an interaction that ended as asked: shown only when it
+ *  is another one (``requires_action``, ``incomplete``, ``failed``, ...). */
+const INTERACTION_COMPLETED = "completed";
+
+/** What an interaction without steps says: a stream left before its first,
+ *  a background run that had not finished. */
+const NO_STEPS = "(no steps)";
+
+/** What a result step that carries no ``result`` says (a file search's). */
+const NO_RESULT = "(no result)";
+
+/** The mark under a step that carries a ``signature``, opaque bytes the
+ *  model reads back: the Rendered view never prints it. */
+const SIGNATURE_MARK = "signature · opaque bytes, in JSON";
+
+/** The ends of the types of a step that is a call and of one that is a
+ *  call's result: ``url_context_call`` and ``url_context_result``. */
+const CALL_STEP = /_call$/;
+const RESULT_STEP = /_result$/;
+
+/** The fields of a step that its box shows in a place of their own or
+ *  leaves to the JSON view (ids, a signature). */
+const STEP_FIELDS = new Set(["type", "id", "call_id", "name", "arguments", "result", "signature"]);
+
+/** The types of a content that carries media, and of any content, as opposed
+ *  to a step. */
+const INTERACTION_MEDIA_TYPES: readonly unknown[] = ["image", "audio", "video", "document"];
+const INTERACTION_CONTENT_TYPES: readonly unknown[] = ["text", ...INTERACTION_MEDIA_TYPES];
+
+/** The badge colours of an input's boxes: what the user and the model said
+ *  as any message of theirs, a call and its result as any tool's. */
+const interactionBadgeStyles: Record<string, { bg: string; color: string; border: string }> = {
+  user_input: roleChip("var(--event-llm)", "var(--event-llm-text)"),
+  model_output: roleChip("var(--accent)", "var(--accent-text)"),
+  function_call: roleChip("var(--event-tool)", "var(--event-tool-text)"),
+  function_result: roleChip("var(--event-tool)", "var(--event-tool-text)"),
+};
+
+/** A content's, a step's or a tool's ``type``, or null. */
+function interactionType(value: unknown): string | null {
+  return isPlainObject(value) && typeof value.type === "string" && value.type ? value.type : null;
+}
+
+/** Whether a Gemini call's content is an interaction's. Its answer says so.
+ *  A call that stored none is told by its request: a ``generateContent``
+ *  body's contents are a list of turns, which have no ``type``, and its
+ *  tools have none either. */
+export function isInteractionContent(content: EventContent): boolean {
+  const { response } = content;
+  if (isPlainObject(response) && Object.keys(response).length > 0) {
+    return response.object === INTERACTION_OBJECT || Array.isArray(response.steps);
+  }
+  const typed = (value: unknown) => (Array.isArray(value) ? value.some((item) => interactionType(item) !== null) : interactionType(value) !== null);
+  return typeof content.input === "string" || typed(content.input) || typed(content.tools);
+}
+
+/** The name of each call in the lists of steps, by its ``id``, for a result
+ *  that carries its ``call_id`` alone. */
+function interactionCallNames(...lists: unknown[]): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const step of lists.flatMap((list) => (Array.isArray(list) ? list : []))) {
+    if (!isPlainObject(step) || typeof step.id !== "string") continue;
+    const name = callName(step.name);
+    if (name) names.set(step.id, name);
+  }
+  return names;
+}
+
+/** One box per tool: a function by its name, with its description and
+ *  parameters, and a tool Google or an MCP server hosts by its ``type``,
+ *  with its settings. */
+function interactionToolBoxes(tools: unknown): GeminiToolBox[] {
+  if (!Array.isArray(tools)) return [];
+  return tools.map((tool, i) => {
+    if (!isPlainObject(tool)) return { name: `tool_${i}`, raw: tool, declaration: null, builtIn: tool };
+    const { type, ...settings } = tool;
+    if (type === "function") return { name: callName(tool.name) ?? `tool_${i}`, raw: tool, declaration: tool, builtIn: null };
+    return { name: typeof type === "string" && type ? type : `tool_${i}`, raw: tool, declaration: null, builtIn: settings };
+  });
+}
+
+/** One content: text, or a picture, a sound, a video or a document by its
+ *  type, its MIME type, its size and where it is, its bytes only in the JSON
+ *  view. */
+function InteractionContentPiece({ piece }: { piece: unknown }) {
+  if (typeof piece === "string") return <TextOrJson text={piece} />;
+  if (!isPlainObject(piece)) return <JsonBox data={piece} />;
+  if (piece.type === "text" && typeof piece.text === "string") return <TextOrJson text={piece.text} />;
+  if (INTERACTION_MEDIA_TYPES.includes(piece.type)) {
+    const size = typeof piece.data === "string" ? inlineDataSize(piece.data) : null;
+    const detail = [piece.type, piece.mime_type, size && formatBytes(size.bytes), size?.cut && CUT_TO_FIT, partReference(piece.uri)]
+      .filter((v): v is string => typeof v === "string" && v.length > 0)
+      .join(" · ");
+    return <BytesPlaceholder testId="interaction-media">[{detail}]</BytesPlaceholder>;
+  }
+  return <JsonBox data={piece} />;
+}
+
+/** A step's ``content``, or a result given as contents. */
+function InteractionContents({ content }: { content: unknown }) {
+  if (content == null || (Array.isArray(content) && content.length === 0)) return <Muted>(empty)</Muted>;
+  if (!Array.isArray(content)) return <InteractionContentPiece piece={content} />;
+  return (
+    <div className="space-y-2">
+      <Entries of={content} noun="contents">
+        {(piece, i) => <InteractionContentPiece key={i} piece={piece} />}
+      </Entries>
+    </div>
+  );
+}
+
+/** The fields of a step that no other place of its box shows. A result says
+ *  ``is_error`` only when it is one. */
+function otherStepFields(step: Record<string, unknown>, shown: readonly string[] = []): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(step).filter(
+      ([key, value]) =>
+        !STEP_FIELDS.has(key) && !shown.includes(key) && hasStoredValue(value) && !(key === "is_error" && value === false),
+    ),
+  );
+}
+
+/** Such fields under what the step shows, when it has any. */
+function OtherStepFields({ fields }: { fields: Record<string, unknown> }) {
+  if (Object.keys(fields).length === 0) return null;
+  return (
+    <div className="rounded-md p-2.5" style={{ background: "var(--bg-elevated)" }}>
+      <KeyValueList data={fields} />
+    </div>
+  );
+}
+
+/** What was said: a step's contents, and any other field it carries (a
+ *  ``model_output``'s ``error``, the tools a ``system_input`` adds). */
+function InteractionMessageStep({ step }: { step: Record<string, unknown> }) {
+  const fields = otherStepFields(step, ["content"]);
+  return (
+    <div className="space-y-2">
+      {(hasStoredValue(step.content) || Object.keys(fields).length === 0) && <InteractionContents content={step.content} />}
+      <OtherStepFields fields={fields} />
+    </div>
+  );
+}
+
+/** A thought: its summary, set apart from an answer, when the call asked
+ *  for one, and any other field it carries. */
+function InteractionThought({ step }: { step: Record<string, unknown> }) {
+  const summary = Array.isArray(step.summary) ? step.summary : [];
+  return (
+    <div className="space-y-2">
+      {summary.length === 0 && <Muted>{NO_SUMMARY}</Muted>}
+      {summary.map((piece, i) =>
+        isPlainObject(piece) && typeof piece.text === "string" ? (
+          <div key={i} className="rounded-md p-2.5" style={{ ...textBoxStyle, color: "var(--text-secondary)" }}>
+            {piece.text}
+          </div>
+        ) : (
+          <InteractionContentPiece key={i} piece={piece} />
+        ),
+      )}
+      <OtherStepFields fields={otherStepFields(step, Array.isArray(step.summary) ? ["summary"] : [])} />
+    </div>
+  );
+}
+
+/** A call the model made, in the box every provider's call shows in: a
+ *  function's or an MCP server's tool under its own name, a tool Google
+ *  hosts with its arguments alone, since the step's type names it. */
+function InteractionCall({ step, type }: { step: Record<string, unknown>; type: string }) {
+  const name = callName(step.name);
+  const fields = otherStepFields(step);
+  return (
+    <div className="space-y-2">
+      <OtherStepFields fields={fields} />
+      {name !== null || type === "function_call" ? (
+        <ToolUseBox name={name ?? UNNAMED_TOOL} input={functionArguments(step.arguments)} emptyText={NO_ARGUMENTS} />
+      ) : (
+        <InteractionArguments value={functionArguments(step.arguments)} />
+      )}
+    </div>
+  );
+}
+
+function InteractionArguments({ value }: { value: unknown }) {
+  return hasStoredValue(value) ? <ToolValue value={value} /> : <Muted>{NO_ARGUMENTS}</Muted>;
+}
+
+/** What a call returned: text, contents, fields, or a hosted tool's list as
+ *  its JSON, then the step's other fields (``is_error``). */
+function InteractionResult({ step }: { step: Record<string, unknown> }) {
+  const { result } = step;
+  const contents = Array.isArray(result) && result.length > 0 && result.every((item) => interactionType(item) !== null);
+  return (
+    <div className="space-y-2">
+      {!hasStoredValue(result) ? (
+        <Muted>{NO_RESULT}</Muted>
+      ) : contents ? (
+        <InteractionContents content={result} />
+      ) : (
+        <ToolValue value={result} />
+      )}
+      <OtherStepFields fields={otherStepFields(step)} />
+    </div>
+  );
+}
+
+/** The tool a result step answers: its own ``name``, else its call's. */
+function resultTarget(step: Record<string, unknown>, callNames: Map<string, string>): string | null {
+  if (!RESULT_STEP.test(interactionType(step) ?? "")) return null;
+  return callName(step.name) ?? (typeof step.call_id === "string" ? (callNames.get(step.call_id) ?? null) : null);
+}
+
+/** What a step says or does, and the mark for its signature. ``label`` is
+ *  what stands above it; an input's box has its own. */
+function InteractionStep({ step, label }: { step: Record<string, unknown>; label?: React.ReactNode }) {
+  const type = interactionType(step) ?? "";
+  let body: React.ReactNode;
+  if (type === "user_input" || type === "model_output" || type === "system_input") body = <InteractionMessageStep step={step} />;
+  else if (type === "thought") body = <InteractionThought step={step} />;
+  else if (CALL_STEP.test(type)) body = <InteractionCall step={step} type={type} />;
+  else if (RESULT_STEP.test(type)) body = <InteractionResult step={step} />;
+  // A type the view does not know, its signature included.
+  const known = body !== undefined;
+  return (
+    <div data-testid="interaction-step" data-step-type={type}>
+      {label}
+      {known ? body : <JsonBox data={step} />}
+      {known && hasStoredValue(step.signature) && <JsonOnlyMark testId="interaction-signature" text={SIGNATURE_MARK} />}
+    </div>
+  );
+}
+
+/** A step of the response, under its type and, for a result, the tool it
+ *  answers. */
+function InteractionResponseStep({ step, callNames }: { step: Record<string, unknown>; callNames: Map<string, string> }) {
+  const target = resultTarget(step, callNames);
+  return (
+    <InteractionStep
+      step={step}
+      label={
+        <BlockLabel>
+          {interactionType(step) ?? "step"}
+          {target !== null && <ReplyTarget target={{ name: target, callId: null }} />}
+        </BlockLabel>
+      }
+    />
+  );
+}
+
+/** One box of the input: a step, or one content of the user's turn. */
+function InteractionInputBox({
+  item,
+  index,
+  testId,
+  callNames,
+}: {
+  item: unknown;
+  index: number;
+  testId: string;
+  callNames: Map<string, string>;
+}) {
+  const type = interactionType(item);
+  const step = isPlainObject(item) && !INTERACTION_CONTENT_TYPES.includes(type) ? item : null;
+  const target = step ? resultTarget(step, callNames) : null;
+  return (
+    <ViewBox
+      raw={item}
+      name={`input ${index + 1}${type ? ` (${type})` : ""}`}
+      testId={testId}
+      label={
+        type && (
+          <span className="flex items-baseline gap-2">
+            <RoleBadge role={type} styles={interactionBadgeStyles} />
+            {target !== null && (
+              <span data-testid="tool-reply-target" className="truncate font-mono text-[12px]" style={{ color: "var(--text-secondary)" }}>
+                {target}
+              </span>
+            )}
+          </span>
+        )
+      }
+    >
+      {step ? <InteractionStep step={step} /> : <InteractionContentPiece piece={item} />}
+    </ViewBox>
+  );
+}
+
+/** The counts the event's ``tokens_input`` and ``tokens_output`` are made
+ *  of. Google's total can hold tool-use tokens that no other count names,
+ *  and they are input: so the input is the total less the output and the
+ *  thoughts, and the named counts where there is no total. */
+function interactionTokens(usage: unknown): { tokensIn: number | undefined; tokensOut: number | undefined } {
+  if (!isPlainObject(usage)) return { tokensIn: undefined, tokensOut: undefined };
+  const count = (field: string) => (typeof usage[field] === "number" ? usage[field] : undefined);
+  const input = count("total_input_tokens");
+  const toolUse = count("total_tool_use_tokens");
+  const output = count("total_output_tokens");
+  const thoughts = count("total_thought_tokens");
+  const total = count("total_tokens");
+  const tokensOut = output === undefined && thoughts === undefined ? undefined : (output ?? 0) + (thoughts ?? 0);
+  const named = input === undefined && toolUse === undefined ? undefined : (input ?? 0) + (toolUse ?? 0);
+  return { tokensIn: total ? Math.max(total - (tokensOut ?? 0), input ?? 0) : named, tokensOut };
+}
+
+/** The interaction: its steps in order, how it ended when that was not
+ *  ``completed``, its errors, and the token line. */
+function InteractionResponse({ interaction, callNames }: { interaction: Record<string, unknown>; callNames: Map<string, string> }) {
+  const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
+  const errors = Array.isArray(interaction.errors) ? interaction.errors : [];
+  const status = typeof interaction.status === "string" && interaction.status ? interaction.status : null;
+  const { tokensIn, tokensOut } = interactionTokens(interaction.usage);
+  return (
+    <div>
+      <div className="space-y-3">
+        {steps.length === 0 && <Muted>{NO_STEPS}</Muted>}
+        <Entries of={steps} noun="steps">
+          {(step, i) =>
+            isPlainObject(step) ? (
+              <InteractionResponseStep key={i} step={step} callNames={callNames} />
+            ) : (
+              <JsonBox key={i} data={step} />
+            )
+          }
+        </Entries>
+        {status !== null && status !== INTERACTION_COMPLETED && (
+          <DetailNote testId="interaction-status">status · {status}</DetailNote>
+        )}
+        {errors.map((error, i) => (
+          <DetailNote key={i} testId="interaction-error">
+            error ·{" "}
+            {(isPlainObject(error) && [error.code, error.message].filter((v) => hasStoredValue(v)).map(valueText).join(" · ")) ||
+              compactJson(error)}
+          </DetailNote>
+        ))}
+      </div>
+      <TokenLine tokensIn={tokensIn} tokensOut={tokensOut} />
+    </div>
+  );
+}
+
+function InteractionContent({ content, eventId }: { content: EventContent; eventId: string }) {
+  const { input, response, system_prompt: system } = content;
+  const interaction = isPlainObject(response) && Object.keys(response).length > 0 ? response : null;
+  const callNames = useMemo(() => interactionCallNames(input, interaction?.steps), [input, interaction]);
+  const tools = useMemo(() => interactionToolBoxes(content.tools), [content.tools]);
+  return (
+    <div data-testid="prompt-viewer-interaction" className="flex flex-col px-3 py-2">
+      <GeminiHeader content={content} />
+
+      {system != null && (
+        <Section title="System instruction">
+          <ViewBox
+            key={`${eventId}-system`}
+            raw={system}
+            name="the system instruction"
+            testId="prompt-box-system"
+            label={<RoleBadge role="system_instruction" label="system instruction" />}
+          >
+            <StoredValue value={system} />
+          </ViewBox>
+        </Section>
+      )}
+
+      {typeof input === "string" && (
+        <Section title="Input">
+          <ViewBox key={`${eventId}-input`} raw={input} name="the input" testId="prompt-box-input">
+            <StoredValue value={input} />
+          </ViewBox>
+        </Section>
+      )}
+      {input != null && typeof input !== "string" && !Array.isArray(input) && (
+        <Section title="Input">
+          <InteractionInputBox key={`${eventId}-input`} item={input} index={0} testId="prompt-box-input" callNames={callNames} />
+        </Section>
+      )}
+      {Array.isArray(input) && input.length > 0 && (
+        <Section title="Input" count={input.length}>
+          <div className="space-y-2">
+            <Entries key={`${eventId}-input`} of={input} noun="inputs">
+              {(item, i) => (
+                <InteractionInputBox key={`${eventId}-input-${i}`} item={item} index={i} testId={`prompt-box-input-${i}`} callNames={callNames} />
+              )}
+            </Entries>
+          </div>
+        </Section>
+      )}
+
+      <GeminiTools tools={tools} stored={content.tools} eventId={eventId} />
+
+      {interaction !== null && (
+        <Section title="Response">
+          <ViewBox key={`${eventId}-response`} raw={response} name="the response" testId="prompt-box-response">
+            <InteractionResponse interaction={interaction} callNames={callNames} />
+          </ViewBox>
+        </Section>
+      )}
+      {interaction === null && hasStoredValue(response) && (
+        <Section title="Response">
+          <ViewBox key={`${eventId}-response`} raw={response} name="the response" testId="prompt-box-response">
+            <JsonBox data={response} />
           </ViewBox>
         </Section>
       )}
@@ -2792,12 +3323,14 @@ function ToolInputFields({ input, pointers }: { input: Record<string, unknown>; 
 function ToolResponseBlocks({ blocks, pluginRow }: { blocks: unknown[]; pluginRow: boolean }) {
   return (
     <div className="space-y-2">
-      {blocks.map((raw, i) => {
-        if (isPlainObject(raw) && raw.type === "tool_result") {
-          return <ToolResultBlock key={i} block={raw} pluginRow={pluginRow} />;
-        }
-        return <ContentBlocks key={i} blocks={[raw]} />;
-      })}
+      <Entries of={blocks} noun="blocks">
+        {(raw, i) => {
+          if (isPlainObject(raw) && raw.type === "tool_result") {
+            return <ToolResultBlock key={i} block={raw} pluginRow={pluginRow} />;
+          }
+          return <ContentBlocks key={i} blocks={[raw]} />;
+        }}
+      </Entries>
     </div>
   );
 }

@@ -56,18 +56,19 @@ export const SENSOR_AGENT = {
  *  the right names. */
 export const MCP_FIXTURE = {
   role: "mcp-active",
+  // In the addresses of the session's servers. The first is a command as version
+  // 0.12.2 recorded it, with a credential among its arguments.
+  addressHost: "mcp.example.com",
+  addressSecret: "planted-SECRET-4c1f",
   servers: [
     {
       name: "fixture-stdio-server",
       transport: "stdio",
-      address:
-        "stdio://npx mcp-remote https://mcp.example.com/mcp --header Authorization: <redacted>",
       version: "1.0.0",
     },
     {
       name: "fixture-http-server",
       transport: "http",
-      address: "https://mcp.example.com/mcp",
       version: "0.9.2",
     },
   ],

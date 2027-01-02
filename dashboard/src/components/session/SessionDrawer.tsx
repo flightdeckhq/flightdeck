@@ -1412,10 +1412,9 @@ interface MCPServerEntry {
   version?: string | null;
   capabilities?: Record<string, unknown>;
   instructions?: string | null;
-  /** The server's address as it may be shown: its URL, or its command
-   *  with ``<redacted>`` for a credential among the arguments. Empty
-   *  string when the transport didn't expose one. Required for the MCP
-   *  Protection Policy resolve pill. */
+  /** The server's address, for the MCP Protection Policy resolve pill. Empty
+   *  string when the transport didn't expose one. Not displayed: an older
+   *  session holds a command with the credentials among its arguments. */
   server_url?: string;
 }
 
@@ -1675,12 +1674,6 @@ function MCPServerRow({
       <DetailValue testId={`mcp-server-transport-${id}`}>
         {server.transport ?? "—"}
       </DetailValue>
-      {server.server_url && (
-        <>
-          <DetailLabel>address</DetailLabel>
-          <DetailValue testId={`mcp-server-address-${id}`}>{server.server_url}</DetailValue>
-        </>
-      )}
       <DetailLabel>protocol</DetailLabel>
       <DetailValue testId={`mcp-server-protocol-${id}`}>{protocol}</DetailValue>
       {server.version != null && (

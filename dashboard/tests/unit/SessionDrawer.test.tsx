@@ -105,9 +105,15 @@ vi.mock("@/lib/api", () => ({
   fetchSession: vi.fn(() =>
     Promise.resolve({ session: null, events: [] }),
   ),
+  resolveMCPPolicy: vi.fn(() => Promise.reject(new Error("no policy"))),
 }));
 
-import { createDirective, fetchEventContent, triggerCustomDirective } from "@/lib/api";
+import {
+  createDirective,
+  fetchEventContent,
+  resolveMCPPolicy,
+  triggerCustomDirective,
+} from "@/lib/api";
 const mockTriggerCustomDirective =
   triggerCustomDirective as ReturnType<typeof vi.fn>;
 const mockFetchEventContent =
@@ -1105,23 +1111,42 @@ describe("SessionDrawer", () => {
     },
   );
 
-  it("shows each MCP server's address, which the Claude Code plugin sends as its endpoint", () => {
-    const shown = "stdio://npx srv --header Authorization: <redacted>";
+  it("decides about an MCP server by its address and does not show it, as an older one holds a credential", async () => {
+    const resolve = vi.mocked(resolveMCPPolicy);
+    resolve.mockImplementation(({ server_url }) =>
+      Promise.resolve({
+        decision: "block",
+        decision_path: "global_entry",
+        policy_id: "p",
+        scope: "global",
+        fingerprint: "f",
+        server_url,
+      }),
+    );
+    // As version 0.12.2 recorded it: the sensor as server_url, the Claude Code
+    // plugin as endpoint.
+    const address = (client: string) =>
+      `stdio://npx mcp-remote https://${client}.example/mcp --header Authorization: Bearer planted-SECRET`;
     mockSessionOverride = {
       context: {
         mcp_servers: [
-          { name: "sensor", transport: "stdio", server_url: shown },
-          { name: "plugin", transport: "stdio", endpoint: shown },
+          { name: "sensor", transport: "stdio", server_url: address("sensor") },
+          { name: "plugin", transport: "stdio", endpoint: address("plugin") },
           { name: "none", transport: null, endpoint: null },
         ],
       },
     };
     render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
     fireEvent.click(screen.getByTestId("mcp-servers-panel-toggle"));
-    expect(screen.getByTestId("mcp-server-address-sensor")).toHaveTextContent(shown);
-    expect(screen.getByTestId("mcp-server-address-plugin")).toHaveTextContent(shown);
-    expect(screen.getByTestId("mcp-server-row-none")).toBeInTheDocument();
-    expect(screen.queryByTestId("mcp-server-address-none")).not.toBeInTheDocument();
+    for (const name of ["sensor", "plugin"]) {
+      await waitFor(() => expect(screen.getByTestId(`mcp-server-row-${name}`)).toHaveTextContent("BLOCK"));
+    }
+    expect(resolve.mock.calls.map(([params]) => params.server_url).sort()).toEqual([
+      address("plugin"),
+      address("sensor"),
+    ]);
+    expect(screen.getByTestId("mcp-server-row-none")).toHaveTextContent("no URL");
+    expect(document.body.innerHTML).not.toMatch(/planted-SECRET|sensor\.example|plugin\.example/);
   });
 
   it("shows a context value that has no text of its own as its JSON", () => {

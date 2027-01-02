@@ -182,7 +182,7 @@
         {
           "name": "fixture-stdio-server",
           "transport": "stdio",
-          "server_url": "stdio://npx mcp-remote https://mcp.example.com/mcp --header Authorization: <redacted>",
+          "server_url": "stdio://npx mcp-remote https://mcp.example.com/mcp --header Authorization: Bearer planted-SECRET-4c1f",
           "protocol_version": "2025-11-25",
           "version": "1.0.0",
           "capabilities": {

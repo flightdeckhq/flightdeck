@@ -2543,3 +2543,21 @@ With 5,000 agents and 100,000 runs an answer took 0.2 to 0.3 s on both databases
 `os` matches any run of an agent, the page's the run its row shows); deciding in SQL (a
 recursive walk per request, and the storage module's `ILike` folds ASCII letters only); all
 agents in the browser (megabytes per visit); re-sorting live (rows moved under the pointer).
+
+## D361 -- A failed stream's llm_error carries its tokens' cache split and its platform
+
+**Date:** 2027-01-01
+**Decision:** extends D245. Beside `error.partial_tokens_input` and `partial_tokens_output`
+the sensor sends `partial_tokens_cache_read`, `partial_tokens_cache_creation` and
+`partial_tokens_cache_creation_1h`, and `provider_metadata.platform`, each as the call's
+`post_call` would have reported it (through litellm neither the one-hour share nor the
+platform). The worker stores them where a `post_call`'s are, so the cost formula is unchanged.
+Ingestion refuses a count that is not a whole number from 0 to 2^53 and a one-hour share
+above the cache writes. An event without them is stored and priced as before; no backfill.
+**Why:** the cache reads of the sensor's failed streams were priced at the input rate, ten
+times the cached one on many models and up to fifty by the price table, and never from a
+cloud platform's price list.
+**Rejected alternative:** top-level `tokens_cache_*` (the split would sit apart from the counts
+it splits, and the sensor's `llm_error` already sends that pair as 0); the worker taking the
+platform from the session's latest `post_call`, as it does an older event's billing mode
+(wrong when a session's clients differ, and there is none when its first call fails).

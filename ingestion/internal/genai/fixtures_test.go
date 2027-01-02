@@ -31,6 +31,9 @@ const (
 	fxStrands  = "strands-agents-1.63.0"
 	fxOpenAI   = "openai-agents-0.24.0"
 	fxADK      = "google-adk-2.13.0"
+	// fxADKTwoTools is the version whose recordings have two tools in one
+	// turn, one of which fails while the run goes on.
+	fxADKTwoTools = "google-adk-2.16.1"
 )
 
 // fixtureToken is the token key the fixture traces are staged under.
@@ -467,7 +470,7 @@ func keys(m map[string]map[string]any) []string {
 // their own: leaving them out changes nothing with capture off, and
 // only content with it on.
 func TestFixtureInvariants(t *testing.T) {
-	for _, fw := range []string{fxPydantic, fxStrands, fxOpenAI, fxADK} {
+	for _, fw := range []string{fxPydantic, fxStrands, fxOpenAI, fxADK, fxADKTwoTools} {
 		ents, err := os.ReadDir(filepath.Join(fixtureRoot, fw))
 		if err != nil {
 			t.Fatal(err)

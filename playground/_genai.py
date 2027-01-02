@@ -170,11 +170,6 @@ class SubagentRun:
     # the call that answers from the result, in every framework's run.
     root_calls: int
     child_calls: int
-    # Google ADK records a tool's arguments and result only inside the
-    # next model call's messages, and no content on its agent spans, so
-    # its tool_calls carry no content and its child agent no incoming
-    # message (the child's input is the parent tool's arguments).
-    tool_content: bool = True
 
 
 def _get(path: str) -> tuple[int, Any]:
@@ -350,18 +345,16 @@ def _content_checks(
     by_session: dict[str, list[dict[str, Any]]],
 ) -> list[Check]:
     """GET /v1/events/:id/content answers 200 with the call's messages
-    for every post_call; where the framework records tool arguments, the
-    child's tool call has content too and the child's start carries its
-    incoming message."""
+    for every post_call and with its arguments for the child's tool call,
+    and the child's start carries its incoming message."""
     problems: list[str] = []
     fetched = 0
     targets = [e for row in (root, child) for e in _of(by_session[row["session_id"]], "post_call")]
-    if run.tool_content:
-        targets += [
-            e
-            for e in _of(by_session[child["session_id"]], "tool_call")
-            if e.get("tool_name") == run.child_tool
-        ]
+    targets += [
+        e
+        for e in _of(by_session[child["session_id"]], "tool_call")
+        if e.get("tool_name") == run.child_tool
+    ]
     for e in targets:
         status, body = _get(f"/v1/events/{e['id']}/content")
         fetched += 1
@@ -376,14 +369,12 @@ def _content_checks(
         elif e["event_type"] == "tool_call" and body.get("tool_input") is None:
             problems.append(f"tool_call {e['id']}: no tool_input")
     starts = _of(by_session[child["session_id"]], "session_start")
-    if run.tool_content and not any(
-        (s.get("payload") or {}).get("incoming_message") for s in starts
-    ):
+    if not any((s.get("payload") or {}).get("incoming_message") for s in starts):
         problems.append("child session_start has no incoming_message")
     return [
         (
-            "content: GET /v1/events/:id/content 200 per call"
-            + (", the child's tool and incoming message" if run.tool_content else ""),
+            "content: GET /v1/events/:id/content 200 per call, the child's tool"
+            " and incoming message",
             not problems,
             "; ".join(problems) or f"{fetched} events read",
         )

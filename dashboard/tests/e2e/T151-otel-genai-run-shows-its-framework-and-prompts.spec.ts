@@ -118,7 +118,7 @@ test.describe("T151 — an OpenTelemetry GenAI run shows its framework and its p
     await expect(result).toContainText("Paris: sunny, 21 C");
   });
 
-  test("Google ADK: a call's content from its log record; its tool call says where its content is", async ({
+  test("Google ADK: a call's content from its log record, its tool call's from the call after it", async ({
     page,
   }) => {
     const run = await newestGenaiRun(page, GENAI_FIXTURE.googleAdk);
@@ -127,32 +127,23 @@ test.describe("T151 — an OpenTelemetry GenAI run shows its framework and its p
     const calls = only(events, "post_call");
     const [tool] = only(events, "tool_call");
     expect(calls.every((c) => c.has_content)).toBe(true);
-    expect(tool?.has_content).toBe(false);
+    expect(tool?.has_content).toBe(true);
     const drawer = await openRun(page, agent.session_id);
     await expect(drawer.getByTestId("otel-session-framework")).toHaveText("Google ADK");
 
-    const viewer = await openPromptsRow(drawer, calls[1]!.id);
+    let viewer = await openPromptsRow(drawer, calls[1]!.id);
     await expect(
       viewer.getByTestId("prompt-box-message-2").getByTestId("genai-part-tool-response"),
     ).toContainText("Paris: sunny, 21 C");
 
-    // The tool call stored no content though capture is on: its
-    // Prompts tab says so, and where to look, not that capture is off.
-    await drawer.getByTestId("drawer-tab-timeline").click();
-    const row = drawer.locator(`[data-event-id="${tool!.id}"]`);
-    await row.click();
-    await drawer.getByTestId("open-full-detail").click();
-    await drawer.getByTestId("detail-tab-prompts").click();
-    await expect(drawer.getByTestId("prompts-no-content-for-event")).toContainText(
-      "No content was recorded for this event.",
-    );
-    await expect(drawer.getByTestId("prompts-no-content-reason")).toContainText(
-      "Google ADK records a tool's arguments and result only inside the next model call's messages",
-    );
-    await expect(drawer.getByText("Prompt capture is not enabled for this deployment.")).toHaveCount(0);
+    await drawer.getByRole("button", { name: "← Back to event list" }).click();
+    viewer = await openPromptsRow(drawer, tool!.id);
+    await expect(viewer.getByTestId("prompt-box-tool-input")).toContainText("city");
+    await expect(viewer.getByTestId("prompt-box-tool-input")).toContainText("Paris");
+    await expect(viewer.getByTestId("prompt-box-tool-output")).toContainText("Paris: sunny, 21 C");
   });
 
-  test("Google ADK: the event drawer of the tool call says the same", async ({ page }) => {
+  test("Google ADK: the event drawer of the tool call shows the same", async ({ page }) => {
     const run = await newestGenaiRun(page, GENAI_FIXTURE.googleAdk);
     const agent = genaiSession(run, `${GENAI_FIXTURE.googleAdk}/weather_agent`);
     const [tool] = only(await genaiEvents(page, agent.session_id), "tool_call");
@@ -160,9 +151,8 @@ test.describe("T151 — an OpenTelemetry GenAI run shows its framework and its p
     const eventDrawer = page.getByTestId("event-detail-drawer");
     await expect(eventDrawer).toBeVisible();
     await eventDrawer.getByTestId("detail-tab-prompts").click();
-    await expect(eventDrawer.getByTestId("prompts-no-content-reason")).toContainText(
-      "Google ADK records a tool's arguments and result",
-    );
+    await expect(eventDrawer.getByTestId("prompt-box-tool-input")).toContainText("Paris");
+    await expect(eventDrawer.getByTestId("prompt-box-tool-output")).toContainText("Paris: sunny, 21 C");
   });
 
   test("OpenAI Agents: a call's text parts show as sent, the SDK's repr included", async ({ page }) => {

@@ -167,6 +167,21 @@ func (n *node) nearestAgent() *node {
 	return nil
 }
 
+// agentRunID is the span id of the agent run n is in: its nearest agent
+// ancestor's, or, when that span was not staged (a run that ended before it
+// was sent), the parent id its chain of staged spans ends at, which tells
+// two such runs of a trace apart.
+func (n *node) agentRunID() [8]byte {
+	if a := n.nearestAgent(); a != nil {
+		return a.fact.SpanID
+	}
+	top := n
+	for top.parent != nil {
+		top = top.parent
+	}
+	return top.fact.ParentSpanID
+}
+
 // nearestAgentAssembledBy is the closest agent span among n's ancestors
 // that was assembled in assembly `by` or an earlier one, skipping agent
 // spans not yet assembled or assembled later: the ancestors n's session

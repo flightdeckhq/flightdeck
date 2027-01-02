@@ -126,10 +126,17 @@ FRAMEWORKS: dict[str, dict[str, Any]] = {
     },
 }
 
+# Content on a tool's own span as well, where CONTENT_ON puts it only in the
+# log records of the model calls.
+ADK_CONTENT_IN_SPANS = {
+    "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "SPAN_AND_EVENT"
+}
+
 # What a scenario's spans must show: an execute_tool span for each tool
 # and an invoke_agent span for each agent.
 TOOL = ["get_weather"]
 ERROR = ["lookup_order"]
+TWO_TOOLS = ["get_weather", "find_order"]
 SUBAGENTS = ["assistant", "weather_agent"]
 HANDOFF = ["triage_agent", "weather_agent"]
 # What a model call's span has when its answer was streamed: Pydantic AI's
@@ -166,6 +173,13 @@ def _google_thought(calls: list[dict[str, Any]]) -> str:
     if not any(c.get("usage", {}).get("thoughtsTokenCount") for c in ok):
         return "no call has thinking tokens"
     return ""
+
+
+def _one_turn_of_tools(calls: list[dict[str, Any]]) -> str:
+    """The run made two provider calls, the one that asked for its tools and
+    the one that answered; the problem when it asked in more turns."""
+    ok = [c for c in calls if c["status"] < 400]
+    return "" if len(ok) == 2 else f"{len(ok)} successful provider calls, not 2"
 
 
 def _provider_error(calls: list[dict[str, Any]]) -> str:
@@ -353,6 +367,24 @@ SCENARIOS: list[dict[str, Any]] = [
         "env": CONTENT_ON,
         "expect": {"tools": ERROR},
         "outcome": "ValueError",
+    },
+    {
+        "framework": "google-adk",
+        "name": "two-tools-protobuf",
+        "about": "two tools in one turn, one of which answers with an error that goes to the model; content on",
+        "args": ["two-tools"],
+        "env": CONTENT_ON,
+        "expect": {"tools": TWO_TOOLS},
+        "check": _one_turn_of_tools,
+    },
+    {
+        "framework": "google-adk",
+        "name": "two-tools-span-content-protobuf",
+        "about": "the same run with content on the spans too (=SPAN_AND_EVENT)",
+        "args": ["two-tools"],
+        "env": ADK_CONTENT_IN_SPANS,
+        "expect": {"tools": TWO_TOOLS},
+        "check": _one_turn_of_tools,
     },
     {
         "framework": "google-adk",

@@ -441,9 +441,12 @@ func hideFieldsOfAnswer(m map[string]any) bool {
 	return changed
 }
 
-// toolAnswerPart is the conventions' type of a message part that holds a
-// tool's answer.
-const toolAnswerPart = "tool_call_response"
+// The conventions' types of a message part that asks for a tool and of one
+// that holds its answer.
+const (
+	toolCallPart   = "tool_call"
+	toolAnswerPart = "tool_call_response"
+)
 
 // eachObject calls visit for every object in a JSON value, an outer one
 // before those it still holds after the visit.

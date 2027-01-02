@@ -12,7 +12,7 @@ render exactly what ingestion stores for a real export.
   a Pydantic AI tool run and a Strands one (older-conventions content
   blocks), an OpenAI Agents hand-off (two root agents and an
   ``agent_handoff`` signal), a Google ADK tool run (content from its
-  log records; its tool call stores none), a Pydantic AI model call
+  log records, its tool call's from the next model call's), a Pydantic AI model call
   that failed (an ``llm_error``) and a Pydantic AI run whose own
   content switch was off (capture on, no content stored); and, as the
   capture-off control, the Pydantic AI tool run without capture.

@@ -110,7 +110,7 @@ export function NoEventContentForEvent({ event }: { event: AgentEvent }) {
 export function noContentReason(event: AgentEvent, session: Session): string | null {
   if (!isGenaiRun(session)) return null;
   if (event.event_type === "tool_call" && session.framework === "google_adk") {
-    return "Google ADK records a tool's arguments and result only inside the next model call's messages; that call's Prompts tab shows them.";
+    return "Google ADK sends a tool's arguments and result with the model call that follows: this agent made none after the tool, or its messages did not have them.";
   }
   if (event.event_type === "post_call") {
     return "The framework sent no messages, response or instructions for this call. A call that carries only its tool definitions stores none.";

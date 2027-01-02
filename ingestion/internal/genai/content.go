@@ -446,6 +446,103 @@ func (r *resolver) toolContent(n *node) map[string]any {
 	}
 }
 
+// toolRequest names a tool call the way the messages of its agent's next
+// model call do: the agent run it is in, by the id of the agent's span
+// (agentRunID), its call's id and its tool.
+type toolRequest struct {
+	agent    [8]byte
+	id, name string
+}
+
+// readToolsFromNextCalls gives each Google ADK tool span the arguments and
+// result it did not carry itself. ADK sends them with the next model call:
+// the messages of the first call of the same agent run that started after
+// the tool and holds its answer have both, each under the call's id. They
+// go where a tool span's own content is, so all that is read of a tool
+// span finds them there. A tool with no such call after it stays as it is.
+//
+// It runs after hideProviderAnswers, so a provider's refusal in an answer
+// is already replaced, and reads each call's messages once. The name keeps
+// two tools whose calls share an id apart, and the span ADK adds for all
+// the tools of a turn, "(merged tools)", from any of them.
+func (r *resolver) readToolsFromNextCalls() {
+	waiting := map[toolRequest]*node{}
+	for _, n := range r.ix.order { // by start: a tool before the call after it
+		if n.source.Label != LabelGoogleADK {
+			continue
+		}
+		switch n.kind {
+		case kindTool:
+			c := r.contentOf(n)
+			if id := toolCallID(n); id != "" && (c[contentArgs] == nil || c[contentResult] == nil) {
+				waiting[toolRequest{n.agentRunID(), id, metaText(n.meta, attrToolName)}] = n
+			}
+		case kindModel:
+			for req, a := range answeredTools(r.contentOf(n)[contentInput], n.agentRunID()) {
+				if tool := waiting[req]; tool != nil {
+					r.addToolContent(tool, a)
+					delete(waiting, req)
+				}
+			}
+		}
+	}
+}
+
+// toolAnswer is a tool call as a later model call's messages repeat it.
+type toolAnswer struct {
+	args, result any
+}
+
+// answeredTools is the tool calls in a model call's input messages that
+// have their answer there too: the last of each, since a model can use an
+// id again. Only the parts of the messages are looked at, never what a
+// tool answered, which can look like one.
+func answeredTools(messages any, agent [8]byte) map[toolRequest]toolAnswer {
+	answered := map[toolRequest]toolAnswer{}
+	asked := map[string]toolRequest{} // the latest call of each id
+	args := map[string]any{}
+	list, _ := messages.([]any)
+	for _, m := range list {
+		message, _ := m.(map[string]any)
+		parts, _ := message["parts"].([]any)
+		for _, p := range parts {
+			part, _ := p.(map[string]any)
+			id, _ := part["id"].(string)
+			if id == "" {
+				continue
+			}
+			switch part["type"] {
+			case toolCallPart:
+				name, _ := part["name"].(string)
+				asked[id], args[id] = toolRequest{agent, id, name}, part["arguments"]
+			case toolAnswerPart:
+				if req, ok := asked[id]; ok {
+					answered[req] = toolAnswer{args: args[id], result: part["response"]}
+				}
+			}
+		}
+	}
+	return answered
+}
+
+// addToolContent adds what of a tool's arguments and result its span does
+// not carry; an empty object says nothing and is left out.
+func (r *resolver) addToolContent(tool *node, a toolAnswer) {
+	c := r.content[tool.fact.SpanID]
+	if c == nil {
+		c = map[string]any{}
+		r.content[tool.fact.SpanID] = c
+	}
+	for key, v := range map[string]any{contentArgs: a.args, contentResult: a.result} {
+		if m, isObject := v.(map[string]any); isObject && len(m) == 0 {
+			continue
+		}
+		if c[key] == nil {
+			c[key] = v
+		}
+	}
+}
+
 // errorMessage is a failed span's error text with capture on, cut to
 // maxToolErrorChars; "" when it has none.
 func (r *resolver) errorMessage(n *node) string {

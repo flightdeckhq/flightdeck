@@ -16,9 +16,10 @@ an OpenAI key and no Google one. ``assistant`` runs ``weather_agent``
 through an ``AgentTool``, and ``weather_agent`` calls ``get_weather``:
 four model calls. The script then checks the assembled sessions: flavor
 ``playground-genai-google-adk``, ``client_type=otlp``, the parent/child
-link, tokens, both tool calls and the stored content of every call.
-ADK records a tool's arguments and result only inside the next model
-call's messages, so its tool calls carry no content of their own.
+link, tokens, both tool calls and the stored content of every call, of
+the child's tool call and of the message it was asked. ADK records a
+tool's arguments and result only inside the next model call's messages,
+where the receiver reads them for the tool call.
 
 Runs from the Google ADK venv (playground/README.md); exits 2 without
 ADK or without ``OPENAI_API_KEY``, and fails when ADK is installed but
@@ -137,7 +138,6 @@ def main() -> None:
             child_tool="get_weather",
             root_calls=2,
             child_calls=2,
-            tool_content=False,
         ),
         since,
     )

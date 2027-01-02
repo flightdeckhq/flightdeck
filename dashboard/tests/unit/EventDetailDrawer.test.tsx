@@ -102,7 +102,7 @@ describe("EventDetailDrawer", () => {
     expect(screen.queryByText(/Prompt capture is not enabled/)).toBeNull();
   });
 
-  it("prompts tab of a Google ADK tool call on a capture-on run says where its content is", async () => {
+  it("prompts tab of a Google ADK tool call on a capture-on run without content says why", async () => {
     mockCaptureEnabled = true;
     mockSessionFields = {
       client_type: "otlp",
@@ -117,7 +117,7 @@ describe("EventDetailDrawer", () => {
     );
     fireEvent.click(screen.getByTestId("detail-tab-prompts"));
     expect(await screen.findByTestId("prompts-no-content-reason")).toHaveTextContent(
-      "Google ADK records a tool's arguments and result only inside the next model call's messages",
+      "Google ADK sends a tool's arguments and result with the model call that follows",
     );
   });
 

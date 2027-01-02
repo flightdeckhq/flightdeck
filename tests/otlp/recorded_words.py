@@ -351,10 +351,12 @@ FRAMEWORK = Words(
             "What is the weather in Paris? Answer in one short sentence.",
             "Look up order 42 with the tool and report the result in one sentence.",
             "Ask the weather agent for the weather in Paris, then answer in one short sentence.",
+            "Look up the weather in Paris and order 42, both at once, then answer in one short sentence.",
             "Reply with one word.",
             "Reply with the word ready.",
             "Answer weather questions with the get_weather tool.",
             "Answer order questions with the lookup_order tool.",
+            "Answer questions with the tools.",
             "Delegate weather questions to the weather_agent tool.",
             "Delegate weather questions to the weather agent with the ask_weather_agent tool.",
             "Transfer weather questions to weather_agent.",
@@ -418,7 +420,7 @@ FRAMEWORK = Words(
         ),
         Kept(
             r"\A(?:running tool: \w+|\w+ run|OpenAI Agents? instrumentation"
-            r"|OpenAI Agent|Agent Name|Order Id|<not specified>)\Z"
+            r"|OpenAI Agent|Agent Name|Order Id|<not specified>|\(merged tools\))\Z"
             r"|\AThe input to send to the agent tool\.\Z",
             "names of spans, agents and parameters",
         ),

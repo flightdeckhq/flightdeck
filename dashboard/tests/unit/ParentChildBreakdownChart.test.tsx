@@ -1,3 +1,4 @@
+import { cloneElement, type ReactElement } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import type { AnalyticsResponse, AnalyticsSeries } from "@/lib/types";
@@ -5,6 +6,7 @@ import {
   ParentChildBreakdownChart,
   pivotByParent,
 } from "@/components/analytics/ParentChildBreakdownChart";
+import { textPaints } from "./support/theme-contrast";
 
 // ParentChildBreakdownChart suite. Covers the
 // per-parent stacked rendering, metric variants, empty data, the
@@ -14,6 +16,14 @@ import {
 const useAnalyticsMock = vi.fn();
 vi.mock("@/hooks/useAnalytics", () => ({
   useAnalytics: (...args: unknown[]) => useAnalyticsMock(...args),
+}));
+
+// jsdom lays nothing out, so the container would draw no chart: it gets a
+// size here.
+vi.mock("recharts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("recharts")>()),
+  ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) =>
+    cloneElement(children, { width: 600, height: 300 }),
 }));
 
 const noopAnalyticsResponse: AnalyticsResponse = {
@@ -161,6 +171,31 @@ describe("ParentChildBreakdownChart (component)", () => {
     expect(useAnalyticsMock.mock.lastCall?.[0].group_by).toBe(
       "parent_session_id,agent_role",
     );
+  });
+
+  it("draws the legend's labels in the text colour, not in their series'", () => {
+    const roles = ["Explore", "general-purpose", "wide"];
+    useAnalyticsMock.mockReturnValue({
+      data: {
+        ...noopAnalyticsResponse,
+        series: [
+          {
+            dimension: "parent-A",
+            total: 6,
+            data: [{ date: "2026-05-01", value: 6, breakdown: roles.map((key) => ({ key, value: 2 })) }],
+          },
+        ],
+      },
+      loading: false,
+      error: null,
+      refetch: () => {},
+    });
+    const { container } = render(<ParentChildBreakdownChart range="30d" />);
+    const labels = [...container.querySelectorAll(".recharts-legend-item-text")];
+    expect(labels.map((label) => label.textContent)).toEqual(roles);
+    for (const label of labels) {
+      expect(textPaints(label).map((paint) => paint.color)).toEqual(["var(--text)"]);
+    }
   });
 
   it("renders the empty-state copy when the API returns no series", async () => {

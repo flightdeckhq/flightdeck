@@ -23,7 +23,7 @@ const states = [
   { key: "active", label: "active", colorVar: "var(--status-active)" },
   { key: "idle", label: "idle", colorVar: "var(--status-idle)" },
   { key: "stale", label: "stale", colorVar: "var(--status-stale)" },
-  { key: "closed", label: "closed", colorVar: "var(--text-muted)" },
+  { key: "closed", label: "closed", colorVar: "var(--muted-text)" },
   { key: "lost", label: "lost", colorVar: "var(--status-lost)" },
 ] as const;
 

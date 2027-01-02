@@ -14376,12 +14376,21 @@ hue tokens (`--text-muted`, `--accent`, `--event-llm`, ...) stay as they
 are for badges' tints and borders, charts, swimlanes and icons.
 
 Secondary text (labels, counts, notes, help text, timestamps, empty
-states, a chart's axis labels) takes `--muted-text` on every page.
-`--text-muted`, which reads at 2.6:1 on the light theme's white, colours
-icons and icon-only buttons, tints, chart series and the marks of a
-closed or unknown state, never text:
+states, a chart's axis labels) takes `--muted-text` on every page,
+except an active filter's count, which takes `--text`: the filter's tint
+is too dark for the secondary shade. Two places on the Agents page draw
+`--muted-text` on a ground darker than the surfaces above, and read just
+under 4.5:1 in the light theme: the grey text of a sub-agent's tinted
+row (4.43:1) and the `lone` pill (4.47:1, and about 4:1 while its row is
+hovered, in both themes). `--text-muted`, which reads at 2.6:1 on the
+light theme's white, colours icons and icon-only buttons, tints, a
+chart's series and axis lines, and the dot of an unknown state. No
+element gives it to text:
 `dashboard/tests/unit/secondary-text-colour.test.tsx` reads `src/` for
-each use of it and fails on one that is not on its list. The search
+each use of it and fails on one that is not on its list. It reaches text
+in one way, through a legend that draws its labels in their series'
+colours: in Token Usage Over Time and Estimated Cost, grouped by
+anything but the provider, the sixth series has this hue. The search
 palette's chip of an active run has the run drawer's state badge's tint
 and label colour.
 

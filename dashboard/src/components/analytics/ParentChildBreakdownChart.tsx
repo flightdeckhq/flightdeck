@@ -187,8 +187,11 @@ export function ParentChildBreakdownChart({
               return [num.toLocaleString(), String(key ?? "")];
             }}
           />
+          {/* Recharts draws a label in its series' colour, which is
+              too faint for text on some roles; the swatch keeps it. */}
           <Legend
-            wrapperStyle={{ fontSize: 11, color: "var(--text)" }}
+            wrapperStyle={{ fontSize: 11 }}
+            formatter={(role: string) => <span style={{ color: "var(--text)" }}>{role}</span>}
           />
           {pivoted.roles.map((role) => (
             <Bar

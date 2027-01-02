@@ -427,7 +427,8 @@ function FacetEntry({
         {label}
         {text && <span className="truncate">{text}</span>}
       </span>
-      <span style={{ color: "var(--muted-text)", fontSize: 12 }}>{count}</span>
+      {/* The secondary shade is too faint on the active entry's tint. */}
+      <span style={{ color: active ? "var(--text)" : "var(--muted-text)", fontSize: 12 }}>{count}</span>
     </button>
   );
 }

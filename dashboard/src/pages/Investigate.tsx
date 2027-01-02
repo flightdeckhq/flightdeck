@@ -852,7 +852,9 @@ export function Investigate() {
                         style={{
                           fontSize: 11,
                           fontWeight: 500,
-                          color: "var(--muted-text)",
+                          // The secondary shade is too faint on the
+                          // active filter's tint.
+                          color: active ? "var(--text)" : "var(--muted-text)",
                           marginLeft: "auto",
                           fontVariantNumeric: "tabular-nums",
                         }}

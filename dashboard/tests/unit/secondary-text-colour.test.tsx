@@ -52,7 +52,6 @@ const NOT_TEXT: Record<string, { lines: string[]; is: string }> = {
     is: "a series colour and its swatch",
   },
   "components/facets/FacetIcon.tsx": { lines: ["style: {", "bg-text-muted"], is: "the icons' colour and a state dot" },
-  "components/fleet/SessionStateBar.tsx": { lines: ['key: "closed"'], is: "the closed state's mark" },
   "components/policy/MCPPolicyAuditPanel.tsx": {
     lines: ["transition-colors hover:text-(--text)", "color-mix("],
     is: "a chevron button and a skeleton's tint",

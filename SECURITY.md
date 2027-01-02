@@ -80,16 +80,16 @@ MCP session opened before `patch()` is not. A server that puts it into its own n
 or into that of a tool or a prompt, has it stored by every version.
 
 The address of an MCP server started by a command is its command line, arguments
-included, and it is stored with capture disabled too. The sensor and the plugins
-of v0.12.2 and earlier store a credential among the arguments with it, and the
-policy an entry as it was typed. Releases after v0.12.2 write `<redacted>` in its
-place: for the value of a header (`--header`, `-H`), of an option or a variable whose
-name says credential (`--token`, `--api-key=`, `API_KEY=`), for what follows
-`Bearer` or `Basic`, and for the user-info, the query's values and the fragment of a
-URL. Still stored is one that cannot be told from other arguments: one that stands by
-itself, in a URL's path, after an option whose name does not say so, or inside a
-larger value such as JSON. Put such a credential into the server's `env`, which is
-not sent.
+included, and it is stored with capture disabled too. The sensor and the plugins of
+v0.12.2 and earlier store a credential among the arguments with it, and the policy
+an entry as it was typed. Updating the server alone does not stop the first.
+Releases after v0.12.2 write `<redacted>` in its place: for the value of a header
+(`--header`, `-H`), of an option or a variable whose name says credential
+(`--token`, `--api-key=`, `API_KEY=`), for what follows `Bearer` or `Basic`, and for
+the user-info, the query's values and the fragment of a URL. Still stored is one
+that cannot be told from other arguments: one that stands by itself, in a URL's
+path, after an option whose name does not say so, or inside a larger value such as
+JSON. Put such a credential into the server's `env`, which is not sent.
 
 Runs of agent frameworks that a server of v0.9.0 to v0.12.1 received over
 OpenTelemetry, with their content captured, can hold the credentials of a

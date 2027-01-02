@@ -144,8 +144,8 @@ export const GENAI_FIXTURE = {
   strands: "e2e-genai-strands",
   /** OpenAI Agents hand-off: triage_agent hands off to weather_agent. */
   openaiHandoff: "e2e-genai-openai-handoff",
-  /** Google ADK tool run: call content from its log records; its
-   *  tool call carries none. */
+  /** Google ADK tool run: call content from its log records, its tool
+   *  call's from the messages of the call after it. */
   googleAdk: "e2e-genai-google-adk",
   /** Pydantic AI model call that failed: one llm_error. */
   modelError: "e2e-genai-model-error",

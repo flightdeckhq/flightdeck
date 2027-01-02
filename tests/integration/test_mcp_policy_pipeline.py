@@ -1110,3 +1110,48 @@ def test_an_entry_for_a_command_applies_whatever_its_credential_is(sensor_flavor
     session = _blocked_call(lambda: connect(True))
     shown = f"stdio://{command} --token <redacted>"
     assert _event(session, "policy_mcp_block")["server_url"] == shown
+
+
+@pytest.mark.parametrize("nested", [True, False], ids=["quotes in quotes", "shell"])
+def test_a_command_that_cannot_be_read_is_stored_without_its_arguments(
+    sensor_flavor: str, nested: bool
+) -> None:
+    """No entry can be for it, so the mode decides, here that the server runs."""
+    planted = f"planted-{uuid.uuid4().hex}"
+    arguments = (
+        ["\" ' " * 15_000, planted] if nested else ["-c", f"API_KEY={planted};evil srv"]
+    )
+    params, connect = _reference_server(*arguments)
+    sid = str(uuid.uuid4())
+    flightdeck_sensor.init(
+        server=INGESTION_URL,
+        token=TOKEN,
+        session_id=sid,
+        agent_type="coding",
+        quiet=True,
+    )
+    flightdeck_sensor.patch(quiet=True)
+    asyncio.run(connect(False))
+    flightdeck_sensor.teardown()
+    assert _wait_for_event(sid, "mcp_tool_call", timeout=15.0), "the call did not land"
+    shown = f"stdio://{params.command} <redacted>"
+    r = requests.get(f"{API_URL}/v1/sessions/{sid}", headers=auth_headers(), timeout=5)
+    (server,) = r.json()["session"]["context"]["mcp_servers"]
+    assert server["server_url"] == shown
+    assert _tables_holding(planted) == set()
+
+    command = " ".join([params.command, *params.args])
+    for address in (command, shown):
+        r = requests.post(
+            f"{API_URL}/v1/mcp-policies/{sensor_flavor}",
+            headers=auth_headers(),
+            json={
+                "entries": [
+                    {"server_url": address, "server_name": "srv", "entry_kind": "allow"}
+                ]
+            },
+            timeout=5,
+        )
+        assert r.status_code == 400, r.text
+        assert "the command in server_url cannot be read" in r.json()["error"]
+        assert planted not in r.text

@@ -13134,6 +13134,21 @@ by what it opened:
   "Run" with the short id, `tabindex="-1"`), and Tab goes on to its
   first control. Only when focus was in the drawer or in its Stop
   dialog: a switch made from the page behind it leaves focus there.
+- Closing the drawer returns it to the last control outside the drawer
+  that had it and is still on the page: the one that opened the drawer
+  (an Events run badge, a run glyph, a row of the Runs tab), or, when
+  that one closed as the drawer opened (the event drawer's "View entire
+  run →"), the one before it. Focus outside the drawer stays there.
+
+A row of the Timeline, and of a run's recent events in the Sub-agents
+tab, is a button: Tab reaches it, Enter and Space expand and fold it,
+and `aria-expanded` and `aria-controls` say whether its details are open
+and which element they are.
+
+A run returned to before its panel has slid out gets that same panel
+back. The drawer finds its tabs and its scroll container in the open
+run's panel each time it needs them, and starts the run's view at its
+top, so a quick return behaves as a slow one.
 
 The drawer reads its run through its own fetch (`useSession`), once more
 each time it opens the run or switches to it. Until that answer arrives

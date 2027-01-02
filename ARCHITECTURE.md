@@ -15128,10 +15128,11 @@ cancelled first, and when the session ends, a SIGTERM or SIGINT
 included. A call whose tool the framework does not run after all is sent
 the same way, as soon as the wrap knows: at the agent's next model call
 when a guardrail of the OpenAI Agents SDK refused it, at once when CrewAI
-answered it without the tool. A process that is killed outright loses the
-call it keeps, as it loses whatever else it has not sent. A tool a model's
-response asks for that no wrap follows is reported as soon as the response
-is read, without these fields.
+answered it without the tool. A kept call appears in the live feed when
+its tool ends, not when the model asks for it, and a process that is
+killed outright loses the call it keeps, as it loses whatever else it has
+not sent. A tool a model's response asks for that no wrap follows is
+reported as soon as the response is read, without these fields.
 
 For a chat completion the invocations are `choices[0].message.tool_calls`
 (`tool_name` is the function name). For the Responses API

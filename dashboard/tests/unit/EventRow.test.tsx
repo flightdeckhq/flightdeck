@@ -38,6 +38,26 @@ describe("EventRow's line", () => {
     expect(text.previousElementSibling).toHaveClass("shrink-0");
     expect(screen.getByTestId("stream-badge-e1")).toHaveClass("shrink-0");
   });
+
+  it("gives a signal's line a second line, in a row that grows with it", () => {
+    const turn: AgentEvent = {
+      ...call,
+      event_type: "session_signal",
+      model: null,
+      payload: {
+        signal: "turn_ended",
+        signal_data: { outcome: "success", duration_ms: 765_000, model_turns: 28, cost_reported: 1.23 },
+      },
+    };
+    render(<EventRow event={turn} isExpanded={false} onToggleExpand={() => {}} />);
+    const text = screen.getByTestId("event-row-detail");
+    expect(text).toHaveTextContent("turn ended · 12m 45s · 28 model turns · $1.23 reported");
+    expect(text).toHaveClass("line-clamp-2");
+    expect(text).not.toHaveClass("truncate");
+    const row = screen.getByTestId("event-row");
+    expect(row).toHaveClass("min-h-8");
+    expect(row).not.toHaveClass("h-8");
+  });
 });
 
 describe("an expanded session_signal whose client names what every object has", () => {

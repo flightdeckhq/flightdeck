@@ -26,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getEventDetail, truncateSessionId } from "@/lib/events";
+import { detailLineClass, getEventDetail, truncateSessionId } from "@/lib/events";
 import { relativeTime } from "@/lib/agents-format";
 import {
   clampInvestigateSidebarWidth,
@@ -765,7 +765,7 @@ export function Investigate() {
                       data-active={active ? "true" : undefined}
                       aria-pressed={active}
                       onClick={() => toggleFacet(spec.key, v.value)}
-                      className="flex w-full items-center cursor-pointer transition-colors duration-150"
+                      className="flex w-full items-center gap-2 cursor-pointer transition-colors duration-150"
                       style={{
                         fontSize: 13,
                         padding: "4px 12px",
@@ -788,7 +788,31 @@ export function Investigate() {
                         className="flex items-center min-w-0 flex-1"
                         style={{ gap: 8 }}
                       >
-                        {spec.key === "framework" ? (
+                        {agentLabel ? (
+                          // AGENT facet — the name on a line of its
+                          // own, as in the Fleet sidebar, with the
+                          // client_type pill and the agent_type badge
+                          // under it: beside it, they leave a name two
+                          // or three letters at the sidebar's width.
+                          <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                            <TruncatedText text={agentLabel.name} />
+                            <span className="flex items-center gap-1.5">
+                              {isClientType(agentLabel.clientType) && (
+                                <ClientTypePill
+                                  clientType={agentLabel.clientType}
+                                  size="compact"
+                                  testId={`events-facet-client-type-${v.value}`}
+                                />
+                              )}
+                              {isAgentType(agentLabel.agentType) && (
+                                <AgentTypeBadge
+                                  agentType={agentLabel.agentType}
+                                  testId={`events-facet-agent-type-${v.value}`}
+                                />
+                              )}
+                            </span>
+                          </span>
+                        ) : spec.key === "framework" ? (
                           // FRAMEWORK facet — the value renders as a
                           // FrameworkPill, the same chrome the event
                           // row's MODEL cell carries.
@@ -819,26 +843,7 @@ export function Investigate() {
                               value={v.value}
                               testId={`events-facet-icon-${spec.key}-${v.value}`}
                             />
-                            <TruncatedText
-                              text={agentLabel?.name ?? v.value}
-                            />
-                            {/* AGENT facet — the row's identity chrome:
-                                client_type pill + agent_type badge. */}
-                            {agentLabel?.clientType &&
-                              isClientType(agentLabel.clientType) && (
-                                <ClientTypePill
-                                  clientType={agentLabel.clientType}
-                                  size="compact"
-                                  testId={`events-facet-client-type-${v.value}`}
-                                />
-                              )}
-                            {agentLabel?.agentType &&
-                              isAgentType(agentLabel.agentType) && (
-                                <AgentTypeBadge
-                                  agentType={agentLabel.agentType}
-                                  testId={`events-facet-agent-type-${v.value}`}
-                                />
-                              )}
+                            <TruncatedText text={v.value} />
                           </>
                         )}
                       </span>
@@ -905,11 +910,15 @@ export function Investigate() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Time</TableHead>
-                    <TableHead>Agent</TableHead>
+                    {/* The Agent and Detail cells cut what does not fit,
+                        so what they hold claims no room for them, and
+                        the table's spare width would go to the columns
+                        beside them. Each asks for its share here. */}
+                    <TableHead className="w-[24%]">Agent</TableHead>
                     <TableHead>Run</TableHead>
                     <TableHead>Type</TableHead>
                     <TableHead>Model</TableHead>
-                    <TableHead>Detail</TableHead>
+                    <TableHead className="w-[30%]">Detail</TableHead>
                     {/* Status — small outline pill (e.g. ABORTED,
                         RATE_LIMIT). Empty label by design; the cell
                         itself reads narrow on the right edge. */}
@@ -1143,12 +1152,13 @@ function EventRow({
           for any has_content event regardless of type (LLM
           prompts, MCP tool_input, …), so it lives here rather
           than in the LLM-only MODEL cell. ``max-w-0 overflow-hidden``
-          lets the table column give the cell its own bounded width;
-          the text span owns the ellipsis inside. */}
+          lets the table column give the cell its own bounded width
+          (the share its header asks for); the text span owns the
+          ellipsis inside. */}
       <TableCell className="text-text max-w-0 overflow-hidden">
         <div className="flex items-center gap-1.5">
           <span
-            className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
+            className={cn("flex-1 min-w-0", detailLineClass(event.event_type))}
             title={detail}
           >
             {detail}

@@ -9,6 +9,7 @@ import { ProviderLogo } from "@/components/ui/provider-logo";
 import { EventTypePill } from "@/components/facets/EventTypePill";
 import {
   attachBadge,
+  detailLineClass,
   getBadge,
   getEventDetail,
   getSummaryRows,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/events";
 import { jsonText } from "@/lib/json-text";
 import { getProvider } from "@/lib/models";
+import { cn } from "@/lib/utils";
 import { SyntaxJson } from "@/components/ui/syntax-json";
 import type { AgentEvent } from "@/lib/types";
 import { ErrorEventDetails } from "./ErrorEventDetails";
@@ -67,7 +69,11 @@ export function EventRow({
   return (
     <div>
       <div
-        className="flex h-8 cursor-pointer items-center gap-2 px-3 transition-colors hover:bg-surface-hover"
+        className={cn(
+          "flex cursor-pointer items-center gap-2 px-3 transition-colors hover:bg-surface-hover",
+          // A signal's line may take two (see detailLineClass).
+          event.event_type === "session_signal" ? "min-h-8 py-1" : "h-8",
+        )}
         style={{ borderBottom: "1px solid var(--border-subtle)" }}
         onClick={() => onToggleExpand(event.id)}
         // Generic ``event-row`` testid stays for the existing E2E
@@ -125,7 +131,7 @@ export function EventRow({
           <EventTypePill eventType={event.event_type} />
         )}
         <EventErrorIndicator event={event} />
-        {/* A line longer than the row gives way itself, with an ellipsis:
+        {/* A line longer than its room gives way itself, with an ellipsis:
             the logo and the streaming pill beside it keep their size. */}
         <span
           className="flex-1 min-w-0 text-[13px] flex items-center gap-1"
@@ -137,7 +143,9 @@ export function EventRow({
             event.model && (
               <ProviderLogo provider={getProvider(event.model)} size={12} className="shrink-0" />
             )}
-          <span className="truncate" data-testid="event-row-detail">{detail}</span>
+          <span className={detailLineClass(event.event_type)} data-testid="event-row-detail">
+            {detail}
+          </span>
           <StreamingPill event={event} />
         </span>
         <span

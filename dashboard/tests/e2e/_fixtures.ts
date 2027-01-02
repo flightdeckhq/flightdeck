@@ -1041,6 +1041,40 @@ export async function postPrivateEmbeddings(
   return eventId!;
 }
 
+/** Post one ``session_signal`` named ``signal`` with its ``signal_data``
+ *  on the private run ``sessionId``, now, with ``fields`` over the run's
+ *  own (another client's identity); wait until it is stored, and return
+ *  its event id. A run takes one signal: the first stored is the one. */
+export async function postPrivateSignal(
+  page: Page,
+  agent: PrivateAgent,
+  sessionId: string,
+  signal: string,
+  signalData: Record<string, string | number | boolean | null>,
+  fields: Record<string, unknown> = {},
+): Promise<string> {
+  await postPrivateEvent(
+    page,
+    privateEvent(agent, sessionId, "session_signal", new Date(), {
+      model: null,
+      ...fields,
+      signal,
+      signal_data: signalData,
+    }),
+  );
+  let eventId: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        eventId = (await privateSession(page, sessionId))?.events.find((e) => e.event_type === "session_signal")?.id;
+        return eventId;
+      },
+      { timeout: PRIVATE_STORE_WAIT_MS, message: `the signal ${signal} on ${sessionId} was not stored` },
+    )
+    .toBeDefined();
+  return eventId!;
+}
+
 /** End the private run ``sessionId`` now, its ``session_end`` carrying
  *  ``fields`` (an ``end_reason``), and wait until it is stored and the
  *  run is closed. */

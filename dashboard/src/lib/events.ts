@@ -372,6 +372,15 @@ function modelParts(event: AgentEvent): string[] {
  *  the calls a Claude Agent SDK run's message stream did not show. */
 const UNLISTED_CALLS = "unlisted";
 
+/** The classes of an event's one-line detail, in the Events table and the
+ *  run drawer's rows: cut with an ellipsis where it does not fit, except a
+ *  signal's. That line is all its row has to say (no model, no tokens),
+ *  and its end matters as much as its start (who stopped a turn, where a
+ *  cost comes from), so it takes a second line when it needs one. */
+export function detailLineClass(eventType: string): string {
+  return eventType === "session_signal" ? "line-clamp-2 leading-4 wrap-anywhere" : "truncate";
+}
+
 /** Joins detail segments, or a dash when there are none. */
 function joinDetail(parts: string[]): string {
   return parts.length > 0 ? parts.join(" · ") : NO_VALUE;

@@ -13028,7 +13028,9 @@ runtime-context dims sourced from `sessions.context`: `os`,
 `arch`, `hostname` (URL param `host`), `user`, `git_branch`,
 `git_repo`, `orchestration`, `python_version`, `process_name`.
 Each chip's count comes from the `/v1/events` facet-count query
-(`facets=true`), computed over the active filter set. Each chip
+(`facets=true`), computed over the active filter set. An AGENT chip
+gives the agent's name a line of its own and puts its badges under
+it, as the Fleet sidebar does. Each chip
 also carries a per-dimension icon: a provider logo on MODEL, a
 `FrameworkPill` on FRAMEWORK, the `ClientTypePill` + `agent_type`
 badge on AGENT, the colored `EventTypePill` on EVENT TYPE +

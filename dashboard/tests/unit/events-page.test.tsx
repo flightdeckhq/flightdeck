@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { Investigate } from "@/pages/Investigate";
 import { ApiError, fetchBulkEvents } from "@/lib/api";
@@ -204,6 +204,19 @@ describe("Investigate (event-grain /events page)", () => {
   // The FRAMEWORK chip renders a FrameworkPill (not a FacetIcon
   // glyph) — Fix 1 routes the framework dimension to the pill so it
   // matches the event row's MODEL-cell chrome.
+  it("gives an agent's name its own line in the AGENT facet, its badges under it", async () => {
+    h.facets = { ...h.facets, agent_id: [{ value: "agent-1", count: 128 }] };
+    await renderPage();
+    const row = screen.getByTestId("events-facet-pill-agent_id-agent-1");
+    const name = within(row).getByText("checkout-bot");
+    const client = within(row).getByTestId("events-facet-client-type-agent-1");
+    const type = within(row).getByTestId("events-facet-agent-type-agent-1");
+    expect(client.parentElement).toBe(type.parentElement);
+    expect(name.nextElementSibling).toBe(client.parentElement);
+    expect(name.parentElement).toHaveClass("flex-col");
+    expect(row.lastElementChild).toHaveTextContent(/^128$/);
+  });
+
   it("renders a FrameworkPill on the FRAMEWORK facet chip", async () => {
     h.facets = {
       ...h.facets,

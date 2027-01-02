@@ -341,7 +341,7 @@ function MoreValues({ facet, testIdSuffix }: { facet: AgentFacet; testIdSuffix: 
   return (
     <div
       data-testid={`agent-filter-${testIdSuffix}-more`}
-      className="text-text-muted"
+      className="text-(--muted-text)"
       style={{ fontSize: 12, padding: "4px 12px" }}
     >
       {facet.more} more, use the search

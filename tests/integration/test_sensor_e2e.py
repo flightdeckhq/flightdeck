@@ -2520,8 +2520,10 @@ def test_pattern_b_degrade_seen_by_all_threads(
                 client = flightdeck_sensor.wrap(anthropic.Anthropic(api_key="test-key"))
 
                 # Phase tracking. Phase 1 = pre-degrade-ack,
-                # Phase 2 = post-degrade-ack. Calls in phase 2 from
-                # any thread must report the degraded model.
+                # Phase 2 = post-degrade-ack. Calls that begin in phase
+                # 2, from any thread, must report the degraded model. A
+                # call that began earlier and returns in phase 2 rightly
+                # reports the model in force when it began.
                 phase = [1]
                 phase_lock = threading.Lock()
                 phase2_results: list[tuple[int, str]] = []
@@ -2578,6 +2580,8 @@ def test_pattern_b_degrade_seen_by_all_threads(
                 def _worker(thread_id: int) -> None:
                     try:
                         while not stop.is_set():
+                            with phase_lock:
+                                began_in = phase[0]
                             call_started[thread_id] = time.monotonic()
                             resp = client.messages.create(
                                 model="claude-sonnet-4-6",
@@ -2591,9 +2595,7 @@ def test_pattern_b_degrade_seen_by_all_threads(
                             )
                             calls[thread_id] += 1
                             last_return[thread_id] = time.monotonic()
-                            with phase_lock:
-                                cur = phase[0]
-                            if cur == 2:
+                            if began_in == 2:
                                 with results_lock:
                                     phase2_results.append((thread_id, resp.model))
                     except BaseException as exc:  # noqa: BLE001
@@ -2645,8 +2647,8 @@ def test_pattern_b_degrade_seen_by_all_threads(
                             f"stacks:\n{_thread_stacks(workers)}"
                         ) from None
 
-                    # Switch to phase 2: every call from now on must
-                    # observe forced_degrade.
+                    # Switch to phase 2: every call that begins from now
+                    # on must observe forced_degrade.
                     with phase_lock:
                         phase[0] = 2
                     phase2_began.append(round(time.monotonic() - started_at, 2))

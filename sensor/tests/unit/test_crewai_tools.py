@@ -87,8 +87,8 @@ def session(
 ) -> Iterator[Session]:
     from flightdeck_sensor.interceptor.openai import patch_openai_classes, unpatch_openai_classes
 
-    # CrewAI's own telemetry and its store stay out of the test.
-    monkeypatch.setenv("CREWAI_DISABLE_TELEMETRY", "true")
+    # CrewAI's own tracing and its store stay out of the test. Its telemetry
+    # is off for the whole run (tests/conftest.py).
     monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
     monkeypatch.setenv("CREWAI_STORAGE_DIR", str(tmp_path))
     if not _crewai_mod._ensure_imported():
@@ -219,6 +219,13 @@ def _sent(session: Session, event_type: str | None = None) -> list[dict[str, Any
 
 def _tool_calls(session: Session) -> list[dict[str, Any]]:
     return _sent(session, "tool_call")
+
+
+def test_crewais_own_telemetry_never_starts() -> None:
+    """CrewAI sets its exporter up once in a process, when it is imported, by
+    what the environment says then (see ``tests/conftest.py``)."""
+    telemetry = pytest.importorskip("crewai.telemetry")
+    assert telemetry.Telemetry().ready is False
 
 
 @_BOTH_WAYS

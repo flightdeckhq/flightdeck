@@ -322,10 +322,11 @@ export function attachmentStartIds(
 export const REDACTED_ERROR_MESSAGE = "<redacted>";
 
 /** The ``error`` block of a failed ``tool_call``: the Claude Code
- *  plugin's hook and its OpenTelemetry ``tool_result`` store a tool
- *  failure as a ``tool_call`` carrying this object rather than as an
- *  event type of its own. ``message`` reads ``REDACTED_ERROR_MESSAGE``
- *  when capture is off. */
+ *  plugin's hook, its OpenTelemetry ``tool_result`` and the sensor (a
+ *  tool the agent's framework ran) store a tool failure as a
+ *  ``tool_call`` carrying this object rather than as an event type of
+ *  its own. ``message`` reads ``REDACTED_ERROR_MESSAGE`` when capture is
+ *  off. */
 export interface ToolFailure {
   error_type: string;
   error_class?: string;
@@ -451,8 +452,11 @@ export function getEventDetail(event: AgentEvent): string {
       return parts.join(" · ");
     }
     case "tool_call": {
-      const tool = event.tool_name ?? "unknown tool";
-      return toolFailure(event) ? `${tool} · failed` : tool;
+      const parts = [event.tool_name ?? "unknown tool"];
+      if (toolFailure(event)) parts.push("failed");
+      const dur = event.payload?.duration_ms;
+      if (typeof dur === "number") parts.push(`${dur}ms`);
+      return parts.join(" · ");
     }
     case "policy_warn": {
       const p = event.payload;
@@ -713,6 +717,8 @@ export function getSummaryRows(event: AgentEvent): [string, string][] {
       return [["Model", event.model || NO_VALUE]];
     case "tool_call": {
       const rows: [string, string][] = [["Tool", event.tool_name ?? "unknown"]];
+      const dur = event.payload?.duration_ms;
+      if (typeof dur === "number") rows.push(["Duration", `${dur.toLocaleString()}ms`]);
       const failure = toolFailure(event);
       if (failure) {
         rows.push(["Error type", failure.error_type ? jsonText(failure.error_type) : NO_VALUE]);

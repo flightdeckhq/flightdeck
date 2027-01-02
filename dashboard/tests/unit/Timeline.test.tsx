@@ -430,6 +430,21 @@ describe("Timeline", () => {
     expect((handle as HTMLElement).style.width).toBe("10px");
   });
 
+  it("keeps the resize handle with the sticky label column while the swimlane scrolls sideways", () => {
+    localStorage.setItem("flightdeck-left-panel-width", "400");
+    renderWithRouter(<Timeline {...defaultProps} />);
+    const handle = screen.getByTestId("left-panel-resize-handle");
+    // Sticky at the column's edge (the strip straddles it), in a track
+    // that spans the content and lets the pointer through beside it.
+    expect(handle.style.position).toBe("sticky");
+    expect(handle.style.left).toBe("395px");
+    expect(handle.style.pointerEvents).toBe("auto");
+    const track = handle.parentElement!;
+    expect(track.style.position).toBe("absolute");
+    expect(track.style.pointerEvents).toBe("none");
+    localStorage.removeItem("flightdeck-left-panel-width");
+  });
+
   it("swimlane-agent-name-link carries the 3rem min-width floor", () => {
     // Anti-collapse contract: the link MUST keep a readable head at
     // the 200-px panel floor. The floor is a 3-rem inline minWidth

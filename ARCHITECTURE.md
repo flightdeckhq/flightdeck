@@ -13671,12 +13671,14 @@ room to drag wider for verbose sub-agent role strings; below the
 width at which a given name fits, the agent-name link
 ellipsis-truncates with an always-on `title` tooltip.
 
-A drag handle is rendered absolutely on the right edge of the
-inner content div, full-height so it stays grabbable as flavor
-rows scroll past. The handle is a transparent 10px-wide
-hit-area positioned at `left: leftPanelWidth - 5` so the 10-px
-grab strip straddles the column's right border without
-displacing the visible 1-px column edge; on hover, the strip
+A drag handle is rendered on the label column's right edge,
+full-height so it stays grabbable as flavor rows scroll past. The
+handle is a transparent 10px-wide hit-area, sticky at
+`left: leftPanelWidth - 5` so the 10-px grab strip straddles the
+column's right border without displacing the visible 1-px column
+edge. Like the column it is sticky, so where the swimlane is wider
+than its view and scrolls sideways (Fleet at 1440 px) the handle
+stays on the edge; on hover, the strip
 fills with `var(--accent)` to surface the affordance. The drag
 binds `pointermove` + `pointerup` + `pointercancel` listeners
 on `document` rather than `mousemove`/`mouseup` so Firefox's

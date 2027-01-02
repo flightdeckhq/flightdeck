@@ -210,7 +210,8 @@ function RunLanesComponent({
 						className="flex h-full items-center font-mono text-[11px]"
 						style={{
 							...laneLabelBox(leftPanelWidth, topology, indent),
-							color: "var(--muted-text)",
+							// As the secondary text of a child's lane, below.
+							color: topology === "child" ? "var(--text)" : "var(--muted-text)",
 						}}
 					>
 						No runs in this window
@@ -398,6 +399,11 @@ function RunLaneRow({
 		[runLink, sessionId],
 	);
 	const describedBy = useId();
+	// The lane's secondary text: its model and tokens, and the texts beside
+	// its circles. Either secondary shade is too faint on a child's tint
+	// and on a lit lane's.
+	const tinted = topology === "child" || lit;
+	const secondaryColor = tinted ? "var(--text)" : "var(--text-secondary)";
 	const rowBackground =
 		topology === "root"
 			? lit
@@ -431,7 +437,7 @@ function RunLaneRow({
 			<div
 				id={`${describedBy}-details`}
 				className="flex min-w-0 items-center gap-1.5 font-mono text-[11px]"
-				style={{ color: "var(--text-secondary)" }}
+				style={{ color: secondaryColor }}
 			>
 				<span
 					data-testid="swimlane-run-lane-model"
@@ -446,7 +452,11 @@ function RunLaneRow({
 				>
 					{model ?? "—"}
 				</span>
-				<span aria-hidden="true" className="shrink-0" style={{ color: "var(--muted-text)" }}>
+				<span
+					aria-hidden="true"
+					className="shrink-0"
+					style={{ color: tinted ? undefined : "var(--muted-text)" }}
+				>
 					·
 				</span>
 				<span data-testid="swimlane-run-lane-tokens" className="shrink-0 whitespace-nowrap">
@@ -516,7 +526,7 @@ function RunLaneRow({
 			<div
 				className="relative h-full"
 				data-testid="swimlane-timeline-panel"
-				style={{ width: timelineWidth, flexShrink: 0, overflow: "hidden" }}
+				style={{ width: timelineWidth, flexShrink: 0, overflow: "hidden", color: secondaryColor }}
 			>
 				<div
 					data-testid="swimlane-timeline-inset"

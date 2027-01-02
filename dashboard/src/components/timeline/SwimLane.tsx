@@ -544,7 +544,8 @@ export function AgentLabelStrip({
 			{agentType && (
 				<span
 					className="shrink-0 font-mono text-[10px] uppercase tracking-wide"
-					style={{ color: "var(--muted-text)" }}
+					// The secondary shade is too faint on a child row's tint.
+					style={{ color: topology === "child" ? "var(--text)" : "var(--muted-text)" }}
 					data-testid="swimlane-agent-type-badge"
 				>
 					{agentType}
@@ -1398,7 +1399,7 @@ export function AggregatedSessionEvents({
 							fontFamily: "var(--font-mono)",
 							fontSize: MARKER_TEXT_FONT_PX,
 							lineHeight: 1,
-							color: "var(--text-secondary)",
+							// Its colour is the lane's panel's (RunLanes).
 							whiteSpace: "nowrap",
 							pointerEvents: "none",
 							zIndex: 2,

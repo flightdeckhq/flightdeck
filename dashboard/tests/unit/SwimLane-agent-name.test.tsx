@@ -10,6 +10,15 @@ import {
   SwimLane,
   splitRoleSuffix,
 } from "@/components/timeline/SwimLane";
+import {
+  AA_NORMAL_TEXT,
+  CHILD_LABEL_SURFACES,
+  CHILD_ROW_TINT,
+  labelRatio,
+  readThemeTokens,
+  textPaints,
+  THEMES,
+} from "./support/theme-contrast";
 
 // SwimLane label strip and timeline inset. A sub-agent's name is
 // {parent}/{role}; the role is the only part that differs from the
@@ -97,6 +106,29 @@ function renderRow(agentName: string, sessions: Session[], agentId = CHILD_ID) {
 
 beforeEach(() => {
   useFleetStore.setState({ flavors: [] });
+});
+
+describe("the agent type label", () => {
+  const colourOn = (sessions: Session[]) => {
+    renderRow(`${PARENT_NAME}/worker`, sessions);
+    return textPaints(screen.getByTestId("swimlane-agent-type-badge"))[0]!.color;
+  };
+
+  it("reads over a sub-agent row's tint in both themes", () => {
+    const color = colourOn([mkSession("c-1", { parent_session_id: "p-1", agent_role: "worker" })]);
+    const tokens = readThemeTokens();
+    for (const theme of THEMES) {
+      for (const row of CHILD_LABEL_SURFACES) {
+        expect(labelRatio(tokens[theme], color, CHILD_ROW_TINT, row), `${theme}: ${row.name}`).toBeGreaterThanOrEqual(
+          AA_NORMAL_TEXT,
+        );
+      }
+    }
+  });
+
+  it("keeps the secondary shade on any other row", () => {
+    expect(colourOn([mkSession("r-1")])).toBe("var(--muted-text)");
+  });
 });
 
 describe("splitRoleSuffix", () => {

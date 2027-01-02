@@ -14376,13 +14376,18 @@ hue tokens (`--text-muted`, `--accent`, `--event-llm`, ...) stay as they
 are for badges' tints and borders, charts, swimlanes and icons.
 
 Secondary text (labels, counts, notes, help text, timestamps, empty
-states, a chart's axis labels) takes `--muted-text` on every page,
-except an active filter's count, which takes `--text`: the filter's tint
-is too dark for the secondary shade. Two places on the Agents page draw
-`--muted-text` on a ground darker than the surfaces above, and read just
-under 4.5:1 in the light theme: the grey text of a sub-agent's tinted
-row (4.43:1) and the `lone` pill (4.47:1, and about 4:1 while its row is
-hovered, in both themes). `--text-muted`, which reads at 2.6:1 on the
+states, a chart's axis labels) takes `--muted-text` on every page. On a
+tint too dark for it, it takes `--text`: the count of an active filter in
+the Events and the Agents sidebar, the agent type on a sub-agent's
+swimlane row, the model, tokens and marker texts of a sub-agent's or a
+lit lane in the per-agent modal, and the run id and time of a lit row in
+that modal's Live feed. The tint of a selected value in Fleet's CONTEXT
+list is lighter, and its count keeps `--muted-text` (4.71:1). Two places
+are left under 4.5:1, both on the Agents page, where `--muted-text` sits
+on a ground darker than the surfaces above: the grey text of a
+sub-agent's tinted row (4.43:1 in the light theme) and the `lone` pill
+(4.47:1 in the light theme, and about 4:1 while its row is hovered, in
+both themes). `--text-muted`, which reads at 2.6:1 on the
 light theme's white, colours icons and icon-only buttons, tints, a
 chart's series and axis lines, and the dot of an unknown state. No
 element gives it to text:

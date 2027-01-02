@@ -372,6 +372,8 @@ function FeedRow({
   const detail = getEventDetail(event);
   const color = flavorColor(event.flavor);
   const linked = link?.linked ?? false;
+  // The secondary shade is too faint on a lit row's tint.
+  const secondary = linked ? "var(--text)" : "var(--muted-text)";
 
   return (
     <div
@@ -399,7 +401,7 @@ function FeedRow({
       </span>
       <span
         className="shrink-0 font-mono text-xs"
-        style={{ width: colWidths.session, color: "var(--muted-text)", overflow: "hidden" }}
+        style={{ width: colWidths.session, color: secondary, overflow: "hidden" }}
         data-testid="feed-session-id"
       >
         <TruncatedText text={truncateSessionId(event.session_id)} />
@@ -437,7 +439,7 @@ function FeedRow({
         )}
         <span className="truncate" data-testid="feed-detail">{detail}</span>
       </span>
-      <span className="shrink-0 text-right font-mono text-[11px]" style={{ width: colWidths.time, color: "var(--muted-text)" }} data-testid="feed-timestamp">
+      <span className="shrink-0 text-right font-mono text-[11px]" style={{ width: colWidths.time, color: secondary }} data-testid="feed-timestamp">
         {new Date(fe.arrivedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
       </span>
     </div>

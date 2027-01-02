@@ -192,6 +192,16 @@ export const BADGE_ROW_SURFACES: readonly BadgeRowSurface[] = [
   { name: "an active Events facet", layers: ["var(--bg)", "color-mix(in srgb, var(--primary) 15%, transparent)"] },
 ];
 
+/** A sub-agent's swimlane label on ``backdrop`` (the page's ``--bg`` on
+ *  Fleet, the per-agent modal's ``--surface``): the child row's tint, once
+ *  for the row and once for the label, which is the ``tint`` to read it
+ *  with (``labelRatio``). */
+export const CHILD_ROW_TINT = "var(--swimlane-row-child-bg)";
+export const CHILD_LABEL_SURFACES: readonly BadgeRowSurface[] = [
+  { name: "a sub-agent's row on Fleet", layers: ["var(--bg)", CHILD_ROW_TINT] },
+  { name: "a sub-agent's row in the per-agent modal", layers: ["var(--surface)", CHILD_ROW_TINT] },
+];
+
 /** ``c`` as the 8-bit colour a browser stores. */
 function eightBit(c: Rgba): Rgba {
   return { r: Math.round(c.r), g: Math.round(c.g), b: Math.round(c.b), a: 1 };

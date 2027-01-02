@@ -127,6 +127,8 @@ PY, ST, OA, ADK = (
     "openai-agents-0.24.0",
     "google-adk-2.13.0",
 )
+# The Google ADK version whose recordings have two tools in one turn.
+ADK_TWO_TOOLS = "google-adk-2.16.1"
 
 # The expected values are the recorded spans' own (GENAI_COMPARISON.md),
 # the ones the normalizer's fixture tests pin.
@@ -388,7 +390,7 @@ def content_rows(session_ids: list[str]) -> int:
 
 def stored_event_rows(flavor: str) -> list[dict[str, Any]]:
     return query_rows(
-        "SELECT e.id, e.session_id, e.event_type, e.has_content, e.payload,"
+        "SELECT e.id, e.session_id, e.event_type, e.tool_name, e.has_content, e.payload,"
         " s.parent_session_id"
         " FROM events e JOIN sessions s USING (session_id)"
         " WHERE e.flavor = :'flavor' ORDER BY e.occurred_at, e.id",
@@ -714,9 +716,8 @@ def test_capture_off_stages_and_stores_no_content(replay_factory: Any) -> None:
 
 
 # The recordings whose runs captured content, and what each stores: a
-# fragment of the first call's input messages, and the first tool's
-# arguments and result (None where the framework records none on the
-# tool span: Google ADK keeps them inside the next call's messages).
+# fragment of the first call's input messages, and its tool's arguments and
+# result (Google ADK's from the next call's messages).
 CONTENT_SCENARIOS: dict[tuple[str, str], tuple[str, Any, Any]] = {
     (PY, "tool-protobuf"): (
         "What is the weather in Paris?",
@@ -738,7 +739,11 @@ CONTENT_SCENARIOS: dict[tuple[str, str], tuple[str, Any, Any]] = {
         {"city": "Paris"},
         "Paris: sunny, 21 C",
     ),
-    (ADK, "tool-protobuf"): ("What is the weather in Paris?", None, None),
+    (ADK, "tool-protobuf"): (
+        "What is the weather in Paris?",
+        {"city": "Paris"},
+        {"result": "Paris: sunny, 21 C"},
+    ),
 }
 
 
@@ -773,15 +778,42 @@ def test_captured_content_is_served(
     tools = [r for r in rows if r["event_type"] == "tool_call"]
     for r in tools:
         status, body = fetch_content(r["id"])
-        if tool_input is None:
-            assert not r["has_content"] and status == 404, (r, status)
-            continue
         assert r["has_content"] and status == 200 and body is not None, (r, status)
         assert (
             body["tool_input"] == tool_input and body["tool_output"] == tool_output
         ), body
     for tid in replay.trace_ids():
         assert staged_rows(tid)[1] == 0, tid
+
+
+@pytest.mark.parametrize("captured", [True, False], ids=["captured", "not captured"])
+@pytest.mark.parametrize(
+    "scenario", ["two-tools-protobuf", "two-tools-span-content-protobuf"]
+)
+def test_two_google_adk_tools_of_one_turn_have_their_own_content(
+    scenario: str, captured: bool, replay_factory: Any
+) -> None:
+    """Two tools one Google ADK turn ran, one of which failed: each
+    tool_call serves its own input and output, whether ADK sent them only
+    with the next model call or on the tools' spans too, and the span ADK
+    adds for the two together serves none. Without capture none does."""
+    want: dict[str, Any] = {
+        "get_weather": ({"city": "Paris"}, {"result": "Paris: sunny, 21 C"}),
+        "find_order": ({"order_id": "42"}, {"error": "order 42 not found"}),
+        "(merged tools)": None,
+    }
+    replay = replay_factory(ADK_TWO_TOOLS, scenario, capture=captured)
+    replay.send()
+    wait_assembled(
+        replay.flavor, _one("desk_agent", [(125, 45), (204, 20)], list(want))
+    )
+    found = {}
+    for r in stored_event_rows(replay.flavor):
+        if r["event_type"] == "tool_call":
+            status, body = fetch_content(r["id"])
+            assert r["has_content"] is (status == 200), (r, status)
+            found[r["tool_name"]] = body and (body["tool_input"], body["tool_output"])
+    assert found == (want if captured else dict.fromkeys(want)), found
 
 
 @pytest.mark.parametrize("captured", [True, False], ids=["true", "false"])

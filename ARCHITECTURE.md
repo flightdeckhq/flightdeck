@@ -8671,9 +8671,25 @@ and its `session_end` `outgoing_message` (its output messages, else
 Pydantic AI's `final_result`, else that tool span's result), shaped as
 the sensor's sub-agent messages are: the body on the event up to 8 KiB,
 a larger one in `event_content` under `provider=flightdeck-subagent`,
-dated at the agent span's start and end. ADK records a tool's arguments
-and result only inside the next model call's messages, so its
-`tool_call`s carry none. A root agent's own content (its messages and
+dated at the agent span's start and end. Google ADK puts a tool's
+arguments and result on the tool's span only when
+`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` is `SPAN_ONLY` or
+`SPAN_AND_EVENT`. With `true` they are only inside the messages of the
+model call that follows, so they are taken from there when the trace is
+assembled: from the input messages of the first model call of the same
+agent run that started after the tool and holds the answer to its
+`gen_ai.tool.call.id`, the `response` of that `tool_call_response` part
+and the `arguments` of the `tool_call` part with the same id. What the
+tool's span carries itself wins. They become the tool span's arguments and
+result in every respect: the `tool_call`'s content, and the messages of a
+sub-agent the tool ran. They come from the trace's staged content, so they
+exist only with capture on, are cut to the same size, and a provider's
+refusal in them is already `<redacted>`. A tool with no such call after it
+carries none: the last tool of a run, a transfer to another agent (whose
+messages quote the answer as text, without an id), a tool whose following
+call has no log record, and a tool of a model that gives its calls no ids
+(ADK then names them on the tool's span and leaves that name out of the
+messages). A root agent's own content (its messages and
 `final_result`) has no destination: whether an agent is a root is known
 only at assembly, so it is staged like a child's, then deleted with the
 trace's content without being published. The same text is in the root's
@@ -13707,8 +13723,9 @@ there, and content can only have been stored with capture on.
 - capture on and nothing stored for one event (its detail view's
   Prompts tab): "No content was recorded for this event", and, for an
   OpenTelemetry GenAI run, why: a call whose framework sent no
-  messages, or a Google ADK tool call, whose arguments and result are
-  inside the next model call's messages.
+  messages, or a Google ADK tool call, whose arguments and result ADK
+  sends with the model call that follows, when none followed or its
+  messages did not have them.
 
 The Sub-agents tab shows its capture-disabled message by the same
 rule (a message body on the run's events also counts as capture on).

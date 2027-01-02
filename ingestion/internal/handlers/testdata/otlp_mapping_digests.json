@@ -147,7 +147,7 @@
   },
   "google-adk-2.13.0/handoff-protobuf (capture)": {
     "staged": "aa791624d8fe17580be3d4c1ed8bb46e36695bab915fe0ac4815a4586395e730",
-    "assembled": "54ef29f87a35bb2e2904a7a3562a067cc82a057cb45914b2b8c0d4535bc6b642"
+    "assembled": "6209e78451ace28cfd6c33d7afe78ae91ff783be474b544f6e50686edc79659a"
   },
   "google-adk-2.13.0/handoff-protobuf (no capture)": {
     "staged": "8427766de627d9b2952384ea9f7a5fcaa8a7afd2bd7b76e53834416af7d07493",
@@ -163,7 +163,7 @@
   },
   "google-adk-2.13.0/subagent-protobuf (capture)": {
     "staged": "a841b61e033a246c9a104a0b308f5fdcae6cc0c1f24060988500c191ec697ad5",
-    "assembled": "b6dbba12a08cd6f4cd51494e18459b4e142f49ca911e48d1c299aabcc863f23f"
+    "assembled": "c866a9e71ec392ff54791b5415ad521051658f6a81c511cc4e9daf45bcca9992"
   },
   "google-adk-2.13.0/subagent-protobuf (no capture)": {
     "staged": "58e0e4a037333061b12a30915447887a2b5d493f3fb6fdf8854fe39e51538db4",
@@ -187,7 +187,7 @@
   },
   "google-adk-2.13.0/tool-protobuf (capture)": {
     "staged": "cc2f1922d432aaec6dc84966309d16bdf62ae2cc0b4230dfc15cd079d963f03f",
-    "assembled": "8cd610dcb30cb73f6423c062340005c540b0b49f09de622391fe538a2aba8a3f"
+    "assembled": "ca711fce68f9cd225ab367ca5837f08d0747cc51eabd09041c037b1ec16bd4e6"
   },
   "google-adk-2.13.0/tool-protobuf (no capture)": {
     "staged": "6bd8369b038bf5be6cf1a84c04d0a74c18144f7027c8426f08448d7a9b6aa5c0",

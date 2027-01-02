@@ -150,6 +150,7 @@ func Resolve(in Input) []Event {
 		content:  traceContent(in),
 	}
 	r.hideProviderAnswers()
+	r.readToolsFromNextCalls()
 	for _, n := range r.ix.order {
 		if n.kind == kindAgent {
 			r.agentSession(n)
@@ -512,7 +513,7 @@ func (r *resolver) tool(s *session, n *node) map[string]any {
 		// the other names are.
 		p["tool_name"] = truncateUTF8(name, maxIdentityBytes)
 	}
-	if id := metaText(n.meta, attrToolCallID); id != "" && id != adkNotSpecifiedID {
+	if id := toolCallID(n); id != "" {
 		p["tool_use_id"] = id
 	}
 	ms := durationMs(n)
@@ -538,6 +539,15 @@ func (r *resolver) tool(s *session, n *node) map[string]any {
 		p["content"] = c
 	}
 	return p
+}
+
+// toolCallID is the id of the call a tool span ran; "" when it gives none.
+func toolCallID(n *node) string {
+	id := metaText(n.meta, attrToolCallID)
+	if id == adkNotSpecifiedID {
+		return ""
+	}
+	return id
 }
 
 func (r *resolver) signal(s *session, n *node, data map[string]any) map[string]any {

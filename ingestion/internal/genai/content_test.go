@@ -415,7 +415,7 @@ func TestContentPostCallAndToolCall(t *testing.T) {
 		{"E1", fxPydantic, "tool-protobuf", "claude-haiku-4-5", true, `"name":"get_weather","type":"tool_call"`, `{"city":"Paris"}`, `"Paris: sunny, 21 C"`},
 		{"E6", fxStrands, "tool-protobuf", "", true, `"toolUse"`, `{"city":"Paris"}`, `[{"text":"Paris: sunny, 21 C"}]`},
 		{"E11", fxOpenAI, "tool-protobuf", "gpt-4o-mini", false, `ResponseFunctionToolCall`, `{"city":"Paris"}`, `"Paris: sunny, 21 C"`},
-		{"E16", fxADK, "tool-protobuf", "openai/gpt-4o-mini", true, `"arguments":{"city":"Paris"}`, "", ""},
+		{"E16", fxADK, "tool-protobuf", "openai/gpt-4o-mini", true, `"arguments":{"city":"Paris"}`, `{"city":"Paris"}`, `{"result":"Paris: sunny, 21 C"}`},
 	}
 	for _, tc := range cases {
 		evs := Resolve(fixtureInput(t, tc.fw, tc.scenario, true))
@@ -439,15 +439,7 @@ func TestContentPostCallAndToolCall(t *testing.T) {
 			t.Errorf("%s first response %s lacks %s", tc.e, got, tc.firstResponse)
 		}
 		tool := ofType(evs, "tool_call")[0]
-		if tc.toolInput == "" {
-			// Google ADK records a tool's arguments and result only in the
-			// next call's messages.
-			if tool["content"] != nil {
-				t.Errorf("%s tool content %v", tc.e, tool["content"])
-			}
-			continue
-		}
-		c := tool["content"].(map[string]any)
+		c, _ := tool["content"].(map[string]any)
 		if tool["has_content"] != true || c["provider"] != ContentProvider ||
 			asJSON(t, c["tool_input"]) != tc.toolInput || asJSON(t, c["tool_output"]) != tc.toolOutput {
 			t.Errorf("%s tool content = %v", tc.e, c)
@@ -521,7 +513,8 @@ func TestContentADKJoinsItsLogRecordEitherWay(t *testing.T) {
 // session_end what it answered, as the sensor carries a sub-agent's
 // messages: its own input and output messages when its agent span has
 // them (OpenAI Agents, Strands), else Pydantic AI's final_result, else
-// the arguments and result of the tool span its parent ran it through.
+// the arguments and result of the tool span its parent ran it through
+// (Google ADK's AgentTool).
 // A root agent's own content has no destination and is not published.
 func TestContentSubagentMessages(t *testing.T) {
 	cases := []struct {
@@ -532,6 +525,7 @@ func TestContentSubagentMessages(t *testing.T) {
 		{"E3", fxPydantic, `{"question":"What is the weather in Paris?"}`, `sunny`},
 		{"E9", fxStrands, `"role":"user"`, `"role":"assistant"`},
 		{"E14", fxOpenAI, `What's the weather like in Paris?`, `sunny`},
+		{"E19", fxADK, `{"request":`, `{"result":"The current weather in Paris is sunny`},
 	}
 	for _, tc := range cases {
 		evs := Resolve(fixtureInput(t, tc.fw, "subagent-protobuf", true))
@@ -633,6 +627,7 @@ func TestContentIgnoredWithCaptureOff(t *testing.T) {
 	for _, sc := range []struct{ fw, scenario string }{
 		{fxPydantic, "tool-protobuf"}, {fxPydantic, "subagent-protobuf"}, {fxPydantic, "tool-error-protobuf"},
 		{fxStrands, "tool-protobuf"}, {fxOpenAI, "subagent-protobuf"}, {fxADK, "tool-protobuf"}, {fxADK, "tool-error-protobuf"},
+		{fxADKTwoTools, "two-tools-protobuf"}, {fxADKTwoTools, "two-tools-span-content-protobuf"},
 	} {
 		in := fixtureInput(t, sc.fw, sc.scenario, true)
 		staged := 0

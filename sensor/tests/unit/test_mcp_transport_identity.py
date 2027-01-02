@@ -536,8 +536,12 @@ async def test_a_session_knows_its_server(
     is_command = way.transport == "stdio"
     async with way.connect(url, server) as connected:
         await connected.call_tool("ask", {})
-        address = mcp_interceptor._server_address(connected, "docs")
-    assert address == ((_command_of(server), "command") if is_command else (url, "url"))
+        address, kind = mcp_interceptor._server_address(connected, "docs")
+    if is_command:
+        command = server.command
+        assert (address, kind) == ((command.command, *command.args), "command")
+    else:
+        assert (address, kind) == (url, "url")
     (attached,) = _sent(session, "mcp_server_attached")
     assert attached["server_url_canonical"] == (
         f"stdio://{_command_of(server)}" if is_command else url

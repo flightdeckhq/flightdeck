@@ -231,6 +231,18 @@ def _assert_accepted_by_ingestion(event: dict[str, Any]) -> None:
 
 _COMMAND = _stdio("npx", "-y", "srv", "--api-key", "${API_KEY}", "--old", "$API_KEY")
 _COMMAND_SHOWN = "stdio://npx -y srv --api-key ${API_KEY} --old $API_KEY"
+# A credential in each place the sensor finds one in, one with a space in it.
+_TYPED = _stdio(
+    *("npx", "mcp-remote", f"https://user:{PLANTED}@h.example/mcp?key={PLANTED}"),
+    *("--header", f"Authorization: Bearer {PLANTED}", "--password", f"two words {PLANTED}"),
+    f"--token={PLANTED}",
+    *("-e", f"API_TOKEN={PLANTED}", "--debug"),
+)
+_TYPED_SHOWN = (
+    "stdio://npx mcp-remote https://<redacted>@h.example/mcp?key=<redacted>"
+    " --header Authorization: <redacted> --password <redacted> --token=<redacted>"
+    " -e API_TOKEN=<redacted> --debug"
+)
 _URL = f"https://{PLANTED}:{PLANTED}@MCP.example.com:443/mcp?token={PLANTED}#{PLANTED}"
 _URL_SHOWN = "https://mcp.example.com/mcp"
 
@@ -239,10 +251,11 @@ _URL_SHOWN = "https://mcp.example.com/mcp"
     ("transport", "target", "shown"),
     [
         ("stdio", _COMMAND, _COMMAND_SHOWN),
+        ("stdio", _TYPED, _TYPED_SHOWN),
         ("http", _URL, _URL_SHOWN),
         ("sse", _URL, _URL_SHOWN),
     ],
-    ids=["command", "http", "sse"],
+    ids=["command", "command with credentials", "http", "sse"],
 )
 @pytest.mark.parametrize("outcome", ["allow", "warn", "block", "mode-default"])
 @pytest.mark.parametrize("capture_prompts", [True, False])
@@ -301,6 +314,44 @@ async def test_no_secret_of_a_servers_address_leaves_the_process(
     printed = capfd.readouterr()
     assert PLANTED not in printed.out + printed.err
     assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+
+
+# What an entry holds that version 0.12.2 or earlier stored, and one typed anew.
+_TYPED_ENTRY = "stdio://" + " ".join([_TYPED.command, *_TYPED.args])
+
+
+@pytest.mark.parametrize("capture_prompts", [True, False])
+@pytest.mark.parametrize("entry", [_TYPED_ENTRY, _TYPED_SHOWN], ids=["as typed", "replaced"])
+@pytest.mark.parametrize("mode", ["blocklist", "allowlist"])
+async def test_an_entry_in_either_form_applies_to_a_command_with_credentials(
+    plane: _ControlPlane,
+    caplog: pytest.LogCaptureFixture,
+    mode: str,
+    entry: str,
+    capture_prompts: bool,
+) -> None:
+    """A deny entry refuses the server, and on an allowlist an allow entry lets
+    it through. Neither makes the sensor send what the entry holds."""
+    caplog.set_level(logging.DEBUG)
+    denied = _deny(entry, "block")
+    allowed = {**denied, "entry_kind": "allow", "enforcement": None}
+    plane.policies["global"] = _policy(mode, denied if mode == "blocklist" else allowed)
+    _init(plane, capture_prompts=capture_prompts)
+    async with _connected("stdio", _TYPED, _info("srv")) as session:
+        blocked = await _use_every_operation(session)
+    flightdeck_sensor.teardown()
+
+    (attached,) = plane.events("mcp_server_attached")
+    assert attached["server_url_canonical"] == _TYPED_SHOWN
+    at_attach = attached["policy_decision_at_attach"]
+    events = plane.events("policy_mcp_block")
+    assert len(events) == len(blocked) == (6 if mode == "blocklist" else 0)
+    assert at_attach["decision"] == ("block" if mode == "blocklist" else "allow")
+    for block in [at_attach, *(event["policy_decision"] for event in events)]:
+        assert (block["decision_path"], block["matched_entry_id"]) == ("global_entry", "entry-0")
+    assert {event["server_url"] for event in events} <= {_TYPED_SHOWN}
+    assert PLANTED not in json.dumps(plane.requests) + caplog.text
+    assert PLANTED not in "".join(f"{exc}{exc!r}{vars(exc)}" for exc in blocked)
 
 
 # ----- every server has an address and a name ------------------------------

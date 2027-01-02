@@ -13,8 +13,9 @@ mean one server everywhere. The other two implementations are
 
 A server's address may hold references to environment variables, and
 their values can be secrets. The **match form** has them expanded and is
-for deciding, in memory. The **shown form** leaves them as ``${NAME}`` and
-is the one that may leave the process.
+for deciding, in memory. The **shown form** leaves them as ``${NAME}``, has
+``<redacted>`` for a credential among a command's arguments
+(``mcp_command.py``) and is the one that may leave the process.
 
 Pure stdlib. Ships in the core wheel unconditionally: it does NOT depend
 on the optional ``[mcp]`` extra.
@@ -24,13 +25,21 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeAlias
+
+from flightdeck_sensor.interceptor.mcp_command import (
+    REDACTED,
+    REF,
+    WHITESPACE,
+    without_credentials,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 __all__ = [
     "UNNAMED_SERVER",
+    "Address",
     "Kind",
     "entry_may_be_url",
     "entry_texts",
@@ -38,6 +47,7 @@ __all__ = [
     "fingerprint",
     "fingerprint_short",
     "match_form",
+    "replaced_form",
     "shown_form",
     "unidentified",
 ]
@@ -48,6 +58,11 @@ __all__ = [
 # program whose name reads like one must not borrow that URL's entry.
 Kind = Literal["url", "command", "entry"]
 
+# A server's address as it was given: a text, or a command and its arguments.
+# These say where an argument with a space in it ends, which their text does
+# not.
+Address: TypeAlias = str | tuple[str, ...]
+
 _NAMED_PREFIX = "named://"
 _STDIO_PREFIX = "stdio://"
 _UNREADABLE_PREFIX = _NAMED_PREFIX + "unreadable/"
@@ -55,17 +70,11 @@ _UNIDENTIFIED_PREFIX = _NAMED_PREFIX + "unidentified/"
 # Stands for the name of a server that reports none.
 UNNAMED_SERVER = "unnamed"
 
-# All the algorithm calls whitespace. ``str.strip()`` and ``\s`` also take
-# characters the other languages' versions do not.
-_WHITESPACE = " \t\n\v\f\r"
-_WHITESPACE_RUN_RE = re.compile(f"[{_WHITESPACE}]+")
+_WHITESPACE_RUN_RE = re.compile(f"[{WHITESPACE}]+")
 
-# A reference to an environment variable: ``${NAME}`` or
-# ``${NAME:-default}``.
-_REF = r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}"
-_REF_RE = re.compile(_REF)
+_REF_RE = re.compile(REF)
 # What a command expands: a reference, or a bare ``$NAME``.
-_COMMAND_VAR_RE = re.compile(_REF + r"|\$([A-Za-z_][A-Za-z0-9_]*)")
+_COMMAND_VAR_RE = re.compile(REF + r"|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 _SCHEME = "[hH][tT][tT][pP][sS]?|[wW][sS][sS]?"
 _URL_SCHEME_RE = re.compile(f"(?:{_SCHEME}):")
@@ -102,7 +111,7 @@ _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 _PATH_BYTES = _UNRESERVED | frozenset(b"!$&'()*+,;=:@/")
 
 
-def match_form(text: str, kind: Kind, env: Mapping[str, str] | None) -> str | None:
+def match_form(address: Address, kind: Kind, env: Mapping[str, str] | None) -> str | None:
     """The form two servers are compared in, references expanded from *env*.
     With no *env* nothing is expanded: the text is what a connection was
     opened with, and what looks like a reference in it is not one.
@@ -111,37 +120,54 @@ def match_form(text: str, kind: Kind, env: Mapping[str, str] | None) -> str | No
     would name another server: it is no server's address and matches no
     entry.
 
-    The result can hold the value of a secret variable. It must not be
-    sent, logged or stored; :func:`shown_form` is for that.
+    The result can hold the value of a secret variable, or a credential that
+    a command was given. It must not be sent, logged or stored;
+    :func:`shown_form` is for that.
     """
-    text = text.strip(_WHITESPACE)
+    text = (address if isinstance(address, str) else " ".join(address)).strip(WHITESPACE)
     if kind == "entry":
         if _lower(text[: len(_NAMED_PREFIX)]) == _NAMED_PREFIX:
             return _canonical_named(text)
         text = _entry_address(text)[0]
     if kind != "command":
-        expanded = _expand(_REF_RE, text, env).strip(_WHITESPACE)
+        expanded = _expand(_REF_RE, text, env).strip(WHITESPACE)
         if kind == "url" or _URL_SCHEME_RE.match(expanded):
             form = _canonical_url(expanded)
             return None if _shown_as_another(text, form, env) else form
-    return _canonical_command(_expand(_COMMAND_VAR_RE, text, env))
+    form = _canonical_command(_expand(_COMMAND_VAR_RE, text, env))
+    # An entry without its credentials names a server by its replaced form.
+    return replaced_form(form, None) or form if kind == "entry" and REDACTED in form else form
+
+
+def replaced_form(command: Address, env: Mapping[str, str] | None) -> str | None:
+    """The match form of a command with ``<redacted>`` for each credential in
+    it, also for one that a reference stands for. ``None`` for a command that
+    holds none."""
+    if isinstance(command, str):
+        command = _drop_stdio_prefix(_expand(_COMMAND_VAR_RE, command, env).strip(WHITESPACE))
+    else:
+        command = tuple(_expand(_COMMAND_VAR_RE, argument, env) for argument in command)
+    line = without_credentials(command, references=False)
+    return None if line is None else _canonical_command(line)
 
 
 def shown_form(
-    text: str, kind: Kind, server_name: str, env: Mapping[str, str] | None = None
+    address: Address, kind: Kind, server_name: str, env: Mapping[str, str] | None = None
 ) -> str:
     """The form that may leave the process.
 
     A reference stays ``${NAME}``, its default left out. A URL that cannot
     be read becomes ``named://unreadable/<server_name>``, since its text may
-    hold a password.
+    hold a password. In a command ``<redacted>`` stands for each credential.
 
     *env* is what the references stand for, where they are expanded. Its
     values are never in the result: they only tell whether the result, its
     references expanded, would name another server than the one connected
     to, and such a URL counts as one that cannot be read.
     """
-    text = text.strip(_WHITESPACE)
+    if not isinstance(address, str):
+        return _shown_command(tuple(map(_hide_defaults, address)))
+    text = address.strip(WHITESPACE)
     if kind == "entry":
         if _lower(text[: len(_NAMED_PREFIX)]) == _NAMED_PREFIX:
             return _canonical_named(text)
@@ -152,11 +178,11 @@ def shown_form(
         form = _url_keeping_references(text)
         if form is None:
             return _unreadable(server_name)
-        read = _canonical_url(_expand(_REF_RE, text, env).strip(_WHITESPACE))
+        read = _canonical_url(_expand(_REF_RE, text, env).strip(WHITESPACE))
         if _shown_as_another(text, read, env):
             return _unreadable(server_name)
         return _hide_defaults(form)
-    return _canonical_command(_hide_defaults(text))
+    return _shown_command(_drop_stdio_prefix(_hide_defaults(text)))
 
 
 def entry_texts(stored: str) -> list[str]:
@@ -168,7 +194,7 @@ def entry_texts(stored: str) -> list[str]:
     group may be a port, or an international name in Unicode. Only an entry
     is read this way, never a server's address.
     """
-    text = _drop_stdio_prefix(stored.strip(_WHITESPACE))
+    text = _drop_stdio_prefix(stored.strip(WHITESPACE))
     parts = _URL_RE.match(text)
     if parts is None or _REF_RE.search(parts[2]):
         return [stored]
@@ -185,10 +211,10 @@ def unidentified(server_name: str) -> str:
 def entry_may_be_url(text: str, env: Mapping[str, str]) -> bool:
     """Whether a policy entry is a URL, or could be one if its first
     reference, not set in *env*, held one or the rest of its scheme."""
-    text = text.strip(_WHITESPACE)
+    text = text.strip(WHITESPACE)
     if _lower(text[: len(_NAMED_PREFIX)]) == _NAMED_PREFIX:
         return False
-    text = _expand(_REF_RE, _drop_stdio_prefix(text), env).strip(_WHITESPACE)
+    text = _expand(_REF_RE, _drop_stdio_prefix(text), env).strip(WHITESPACE)
     if _URL_SCHEME_RE.match(text):
         return True
     unset = _REF_RE.search(text)
@@ -223,7 +249,7 @@ def fingerprint_short(canonical_url: str, name: str) -> str:
 
 
 def _collapse(text: str) -> str:
-    return _WHITESPACE_RUN_RE.sub(" ", text).strip(_WHITESPACE)
+    return _WHITESPACE_RUN_RE.sub(" ", text).strip(WHITESPACE)
 
 
 def _lower(text: str) -> str:
@@ -235,7 +261,7 @@ def _drop_stdio_prefix(text: str) -> str:
     """Drop every leading ``stdio://``, so that reading a form again gives
     the same form."""
     while _lower(text[: len(_STDIO_PREFIX)]) == _STDIO_PREFIX:
-        text = text[len(_STDIO_PREFIX) :].strip(_WHITESPACE)
+        text = text[len(_STDIO_PREFIX) :].strip(WHITESPACE)
     return text
 
 
@@ -292,7 +318,14 @@ def _canonical_named(text: str) -> str:
 
 
 def _canonical_command(text: str) -> str:
-    return _STDIO_PREFIX + _collapse(_drop_stdio_prefix(text.strip(_WHITESPACE)))
+    return _STDIO_PREFIX + _collapse(_drop_stdio_prefix(text.strip(WHITESPACE)))
+
+
+def _shown_command(command: Address) -> str:
+    line = without_credentials(command, references=True)
+    if line is None:
+        line = command if isinstance(command, str) else " ".join(command)
+    return _canonical_command(line)
 
 
 # ----- URLs ------------------------------------------------------------
@@ -301,7 +334,7 @@ def _canonical_command(text: str) -> str:
 def _reads_as_url(text: str) -> bool:
     """Whether an entry's text is a URL as far as the text alone says, its
     references standing for their defaults."""
-    return _URL_SCHEME_RE.match(_expand(_REF_RE, text, {}).strip(_WHITESPACE)) is not None
+    return _URL_SCHEME_RE.match(_expand(_REF_RE, text, {}).strip(WHITESPACE)) is not None
 
 
 def _could_be_url(text: str) -> bool:
@@ -339,7 +372,7 @@ def _shown_as_another(text: str, form: str | None, env: Mapping[str, str] | None
     shown = _url_keeping_references(text)
     if shown is None:
         return True
-    return _canonical_url(_expand(_REF_RE, shown, env).strip(_WHITESPACE)) != form
+    return _canonical_url(_expand(_REF_RE, shown, env).strip(WHITESPACE)) != form
 
 
 def _url_keeping_references(text: str) -> str | None:

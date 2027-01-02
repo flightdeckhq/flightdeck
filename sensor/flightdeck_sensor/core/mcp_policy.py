@@ -41,6 +41,7 @@ from flightdeck_sensor.interceptor.mcp_identity import (
     entry_texts,
     fingerprint_short,
     match_form,
+    replaced_form,
     shown_form,
     unidentified,
 )
@@ -48,7 +49,7 @@ from flightdeck_sensor.interceptor.mcp_identity import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from flightdeck_sensor.interceptor.mcp_identity import Kind
+    from flightdeck_sensor.interceptor.mcp_identity import Address, Kind
 
 __all__ = [
     "MCPPolicyCache",
@@ -120,7 +121,8 @@ class _PolicyEntry:
     policy_id: str  # the policy this entry belongs to
     scope: str  # "global" | "flavor:<value>"
     # The match forms in the process's environment (:func:`_entry_addresses`);
-    # they can hold the value of a secret variable.
+    # they can hold the value of a secret variable, or a credential that was
+    # typed into a command.
     addresses: frozenset[str] = field(repr=False)
 
     def addresses_in(self, env: Mapping[str, str] | None) -> frozenset[str]:
@@ -304,7 +306,7 @@ class MCPPolicyCache:
 
     def evaluate(
         self,
-        server_url: str,
+        server_url: Address,
         server_name: str,
         kind: Kind = "entry",
         env: Mapping[str, str] | None = None,
@@ -326,6 +328,11 @@ class MCPPolicyCache:
         around an entry for its URL. When a scope holds several entries
         for one URL the most restrictive wins.
 
+        A command with a credential among its arguments has two forms (see
+        :func:`_server_addresses`), and an entry can be for either. Each is
+        resolved for itself, and where entries of both decide, the stricter
+        decision holds.
+
         ``reported`` says that ``server_name`` is what the server itself
         reports (:data:`UNNAMED_SERVER` for one that reports nothing), and not
         the key it has in a configuration. A deny entry for that name,
@@ -339,26 +346,33 @@ class MCPPolicyCache:
         Returns the canonical decision the emit path acts on directly —
         the sensor enforces as configured, with no soft-launch override.
         """
-        address = _server_address(server_url, kind, env)
+        addresses = _server_addresses(server_url, kind, env)
         name = match_form(unidentified(server_name), "entry", None) if reported else None
-        if name == address:
+        if name in addresses:
             name = None  # then its entries, an allow too, are found by the address
         fp = fingerprint_short(shown_form(server_url, kind, server_name, env), server_name)
 
-        def applies(entry: _PolicyEntry) -> bool:
-            if address is not None:
-                return address in entry.addresses_in(env)
-            # Nobody can say which server this is, so it may be any that a
-            # deny entry names, and an allow entry says nothing about it.
+        def may_name_it(entry: _PolicyEntry) -> bool:
+            # Nobody can say which server an unreadable URL is, so it may be any
+            # that a deny entry names, and an allow entry says nothing about it.
             return entry.entry_kind != "allow" and entry_may_be_url(
                 entry.server_url, os.environ if env is None else env
             )
 
         with self._lock:
-            found = self._entry_decisions(applies, fp)
-            found.append(self._mode_default_decision(fp))
+            default = self._mode_default_decision(fp)
             by_name = self._entry_decisions(lambda entry: name in entry.addresses, fp)
-        decision = found[0] if address is not None else replace(_strictest(found), unreadable=True)
+            if not addresses:
+                found = [*self._entry_decisions(may_name_it, fp), default]
+                decision = replace(_strictest(found), unreadable=True)
+            else:
+                # Of each form what the most specific scope decides.
+                found = [
+                    decided[0]
+                    for address in addresses
+                    if (decided := self._entry_decisions(_is_for(address, env), fp))
+                ]
+                decision = _strictest(found) if found else default
         # An allow is never the stricter one: an allow by name leaves the decision as it is.
         return _strictest([decision, *by_name[:1]])
 
@@ -459,19 +473,17 @@ class MCPPolicyCache:
                 out.append((entry.server_url, entry.server_name))
         return out
 
-    def lookup_known_name(self, server_url: str, kind: Kind = "entry") -> str | None:
+    def lookup_known_name(self, server_url: Address, kind: Kind = "entry") -> str | None:
         """Return the policy-registered server_name for a server's
         address (see :meth:`evaluate`), or None when no policy entry
         matches it. Used to drive the
         ``mcp_server_name_changed`` event when the agent's declared
         name disagrees with the policy's recorded name.
         """
-        address = _server_address(server_url, kind, None)
-        if address is None:
-            return None
+        addresses = _server_addresses(server_url, kind, None)
         with self._lock:
             for entry in (*self._flavor_entries.values(), *self._global_entries.values()):
-                if address in entry.addresses:
+                if not entry.addresses.isdisjoint(addresses):
                     return entry.server_name
         return None
 
@@ -488,12 +500,30 @@ class MCPPolicyCache:
 _DECISION_RANK: dict[str, int] = {"allow": 0, "warn": 1, "block": 2}
 
 
-def _server_address(server_url: str, kind: Kind, env: Mapping[str, str] | None) -> str | None:
-    """The match form of a server's address (see
-    :meth:`MCPPolicyCache.evaluate`), None for an unreadable URL."""
+def _server_addresses(
+    server_url: Address, kind: Kind, env: Mapping[str, str] | None
+) -> tuple[str, ...]:
+    """The forms of a server's address that an entry can be for (see
+    :meth:`MCPPolicyCache.evaluate`): its match form, and for a command with a
+    credential in it its replaced form, as an entry is stored that was typed
+    for it. An entry that version 0.12.2 or earlier stored has the credential.
+    Empty for an unreadable URL."""
     if env is None and kind != "url":
         env = os.environ
-    return match_form(server_url, kind, env)
+    form = match_form(server_url, kind, env)
+    if form is None:
+        return ()
+    if not form.startswith("stdio://"):
+        return (form,)
+    # A text has its references expanded by now, which is done once.
+    replaced = (
+        replaced_form(form, None) if isinstance(server_url, str) else replaced_form(server_url, env)
+    )
+    return (form,) if replaced is None else (form, replaced)
+
+
+def _is_for(address: str, env: Mapping[str, str] | None) -> Callable[[_PolicyEntry], bool]:
+    return lambda entry: address in entry.addresses_in(env)
 
 
 def _entry_addresses(server_url: str, env: Mapping[str, str]) -> frozenset[str]:

@@ -78,7 +78,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
 
     from flightdeck_sensor.core.session import Session
-    from flightdeck_sensor.interceptor.mcp_identity import Kind
+    from flightdeck_sensor.interceptor.mcp_identity import Address, Kind
 
 _log = logging.getLogger("flightdeck_sensor.interceptor.claude_agent_sdk")
 
@@ -1673,11 +1673,11 @@ class SdkRun:
         return _build_mcp_policy_reason(decision, server_name) if blocked else None
 
 
-def _server_identity(spec: dict[str, Any]) -> tuple[str, Kind, str | None]:
-    """An MCP server's address, what that text is, and its transport, from
-    its options entry: its ``url``, or its command and arguments joined by
-    spaces, as the Claude Code plugin reads them from Claude Code's
-    settings. References are not expanded yet."""
+def _server_identity(spec: dict[str, Any]) -> tuple[Address, Kind, str | None]:
+    """An MCP server's address, what that is, and its transport, from its
+    options entry: its ``url``, or its command and arguments, as the Claude
+    Code plugin reads them from Claude Code's settings. References are not
+    expanded yet."""
     url = spec.get("url")
     if isinstance(url, str) and url:
         transport = spec.get("type")
@@ -1685,8 +1685,8 @@ def _server_identity(spec: dict[str, Any]) -> tuple[str, Kind, str | None]:
     command = spec.get("command")
     if isinstance(command, str) and command:
         args = spec.get("args")
-        parts = [command, *(str(a) for a in args)] if isinstance(args, list) else [command]
-        return " ".join(parts), "command", "stdio"
+        arguments = (str(a) for a in args) if isinstance(args, list) else ()
+        return (command, *arguments), "command", "stdio"
     return "", "command", None
 
 

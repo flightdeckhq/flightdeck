@@ -101,7 +101,7 @@ async def test_build_session_stamps_the_client_target() -> None:
     client.server = StdioServerParameters(command="uvx", args=["mcp-server-git"])
     assert await wrapped(client, None) is built
     assert built._flightdeck_mcp_transport == "stdio"
-    assert built._flightdeck_mcp_server_url == "uvx mcp-server-git"
+    assert built._flightdeck_mcp_server_url == ("uvx", "mcp-server-git")
 
 
 def test_unpatch_restores_adopt_and_build_session() -> None:
@@ -142,7 +142,7 @@ async def test_client_given_a_transport_keeps_the_streams_server(
 
         session = ClientSession(dispatcher=JSONRPCDispatcher(receive, send))
         assert session._flightdeck_mcp_transport == "stdio"  # type: ignore[attr-defined]
-        assert session._flightdeck_mcp_server_url == "uvx mcp-server-git"  # type: ignore[attr-defined]
+        assert session._flightdeck_mcp_server_url == ("uvx", "mcp-server-git")  # type: ignore[attr-defined]
     finally:
         await send.aclose()
         await receive.aclose()

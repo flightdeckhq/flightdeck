@@ -39,7 +39,7 @@ describe("EventRow's line", () => {
     expect(screen.getByTestId("stream-badge-e1")).toHaveClass("shrink-0");
   });
 
-  it("gives a signal's line a second line, in a row that grows with it", () => {
+  it("lets a signal's line take more than one line, in a row that grows with it", () => {
     const turn: AgentEvent = {
       ...call,
       event_type: "session_signal",
@@ -52,7 +52,7 @@ describe("EventRow's line", () => {
     render(<EventRow event={turn} isExpanded={false} onToggleExpand={() => {}} />);
     const text = screen.getByTestId("event-row-detail");
     expect(text).toHaveTextContent("turn ended · 12m 45s · 28 model turns · $1.23 reported");
-    expect(text).toHaveClass("line-clamp-2");
+    expect(text).toHaveClass("line-clamp-4");
     expect(text).not.toHaveClass("truncate");
     const row = screen.getByTestId("event-row");
     expect(row).toHaveClass("min-h-8");

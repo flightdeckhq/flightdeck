@@ -376,9 +376,10 @@ const UNLISTED_CALLS = "unlisted";
  *  run drawer's rows: cut with an ellipsis where it does not fit, except a
  *  signal's. That line is all its row has to say (no model, no tokens),
  *  and its end matters as much as its start (who stopped a turn, where a
- *  cost comes from), so it takes a second line when it needs one. */
+ *  cost comes from), so it takes more lines when it needs them: two in
+ *  the run drawer, up to four in the Detail column of a 1440 px window. */
 export function detailLineClass(eventType: string): string {
-  return eventType === "session_signal" ? "line-clamp-2 leading-4 wrap-anywhere" : "truncate";
+  return eventType === "session_signal" ? "line-clamp-4 leading-4 wrap-anywhere" : "truncate";
 }
 
 /** Joins detail segments, or a dash when there are none. */

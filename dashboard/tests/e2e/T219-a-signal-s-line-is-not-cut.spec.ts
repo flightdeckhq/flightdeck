@@ -3,10 +3,10 @@
  * 1280 px one, where the Detail column is narrower than the line: in that
  * column of the Events table and in the run drawer's Timeline.
  *
- * Fixture: an agent of this spec run's own with one run and the longest
- * line a signal commonly has, which a Claude Agent SDK run's turns send:
- * a turn that ended, with its time, its model turns and the cost the
- * client reported, whose last word says where the figure comes from.
+ * Fixture: an agent of this spec run's own with one run and a long line of
+ * the kind a Claude Agent SDK run's turns send: a turn that ran into its
+ * limit, with its time, its model turns and the cost the client reported,
+ * whose last word says where the figure comes from.
  *
  * Theme-agnostic: text and geometry only, so it runs under both the
  * neon-dark and clean-light theme projects.
@@ -23,8 +23,8 @@ import {
 
 const WIDTHS = [1440, 1280];
 const HEIGHT = 900;
-const TURN = { outcome: "success", duration_ms: 765_000, model_turns: 28, cost_reported: 1.23 };
-const LINE = "turn ended · 12m 45s · 28 model turns · $1.23 reported";
+const TURN = { outcome: "error_max_turns", duration_ms: 765_000, model_turns: 28, cost_reported: 1.23 };
+const LINE = "turn ended · error_max_turns · 12m 45s · 28 model turns · $1.23 reported";
 
 /** The element shows all of its text: nothing is left of it behind an
  *  ellipsis or below a clamped line. */

@@ -12993,9 +12993,11 @@ and the `agent_type` badge); a run badge (the 8-char `session_id`
 prefix); the event-type icon; the MODEL cell (provider logo,
 model, and a framework pill — rendered only for LLM events that
 carry a model); the humanized event detail string
-(`lib/events.ts::getEventDetail`) with a trailing prompt-capture
-indicator on events whose `has_content` is set; and a status
-chip. The `framework` / `client_type` / `agent_type` values are
+(`lib/events.ts::getEventDetail`), on one line that ends in an
+ellipsis where it does not fit, except a signal's, which takes up to
+four (there and in the run drawer's rows), with a trailing
+prompt-capture indicator on events whose `has_content` is set; and a
+status chip. The `framework` / `client_type` / `agent_type` values are
 joined onto each event from its `sessions` row by `GET /v1/events`.
 Default sort is newest-first; pagination defaults to page size 50.
 A full-width search bar at the top of the page filters events

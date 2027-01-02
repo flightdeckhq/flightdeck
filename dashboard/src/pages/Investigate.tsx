@@ -913,12 +913,15 @@ export function Investigate() {
                     {/* The Agent and Detail cells cut what does not fit,
                         so what they hold claims no room for them, and
                         the table's spare width would go to the columns
-                        beside them. Each asks for its share here. */}
-                    <TableHead className="w-[24%]">Agent</TableHead>
+                        beside them. Each asks for its share here. Where
+                        there is none to spare, the Agent cell keeps up
+                        to 320 px (a name of some twenty characters with
+                        its badges) and Detail has the rest. */}
+                    <TableHead className="w-[28%]">Agent</TableHead>
                     <TableHead>Run</TableHead>
                     <TableHead>Type</TableHead>
                     <TableHead>Model</TableHead>
-                    <TableHead className="w-[30%]">Detail</TableHead>
+                    <TableHead className="w-[28%]">Detail</TableHead>
                     {/* Status — small outline pill (e.g. ABORTED,
                         RATE_LIMIT). Empty label by design; the cell
                         itself reads narrow on the right edge. */}
@@ -1074,7 +1077,7 @@ function EventRow({
           matching the Fleet swimlane label strip. UI font on the
           cell; the flavor span keeps its mono treatment because
           flavors are identifier-style strings. */}
-      <TableCell className="max-w-[280px]">
+      <TableCell className="max-w-[320px]">
         <div className="flex items-center gap-1.5 min-w-0">
           <TruncatedText
             text={event.flavor}

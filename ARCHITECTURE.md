@@ -16970,21 +16970,17 @@ form says, and pass.
 
 **Credentials in a command.** A command line can hold a credential:
 `npx mcp-remote https://h.example/mcp --header "Authorization: Bearer <token>"`.
-In the shown and the stored form `<redacted>` stands for it. The command is
-read as its arguments. A client has them from the server's definition. In a
-text they are the words between whitespace. A word with a quote (`"`, `'`, or
-one with a backslash before it, as JSON writes it) at its start, or after a `=`
-or `:` in it, runs to the same quote before the next whitespace or the end, and
-is read without the quotes; one that no quote closes is a word like any other.
-A reference is never split. Replaced are:
+In the shown and the stored form `<redacted>` stands for it. What is read are the
+command's arguments, one by one; what is written in one argument is not taken apart
+any further, but for the two forms it has a grammar for, a header and a URL. So
+these are replaced:
 
 | Credential | Where it is found |
 |---|---|
-| A header's value | An option or a variable whose name ends in the word `header` or `headers`, and `-H`, take a value `<name>:<value>`: what follows the colon and the whitespace after it. After `-H`, up to five digits alone are a port (`-H localhost:8080`) and stay |
-| An option's value | The argument after an option whose name says credential (`--token x`), or what follows its `=` (`--token=x`) |
-| A variable's value | What follows the `=` of a `NAME=value` whose name says credential, also behind another option's `=` (`--env=API_KEY=x`) |
-| An HTTP scheme's token | Anywhere in the text: the word after `Bearer`, up to a `@` or another sign that no token holds, and the one after `Basic` when it is the Base64 of a text with a colon, as of a name and a password, for `basic` is an ordinary word too |
-| Parts of a URL | Anywhere in the text, after any `<scheme>://` (`postgres://` too): the user-info, the value of each setting of the query, and the fragment. A setting without a `=` is replaced whole |
+| A header's value | An option whose name ends in the word `header` or `headers`, and `-H`, take a value `<name>:<value>`, as the next argument or behind a `=`: what follows the colon and the whitespace after it. Also in a variable of such a name (`X_HEADERS=name:value`), without a space. After `-H`, up to five digits alone are a port (`-H localhost:8080`) and stay |
+| An option's value | The argument after an option whose name says credential (`--token x`), or what follows its `=` (`--token=x`), when there is no whitespace in it |
+| A variable's value | What follows the `=` of an argument `NAME=value` whose name says credential, also behind another option's `=` (`--env=API_KEY=x`), when there is no whitespace in it |
+| Parts of a URL | In an argument without whitespace, after any `<scheme>://` (`postgres://` too): the user-info, the value of each setting of the query, and the fragment. A setting without a `=` is replaced whole |
 
 - **A name says credential** by its last word, digits at its end aside: `key`,
   `auth`, `authorization`, `pass`, `pwd`, `credential`, `credentials`,
@@ -17001,25 +16997,54 @@ A reference is never split. Replaced are:
   after one `-` that takes a credential itself. Anything else can be a key that
   starts with a `-`. After an option whose name says credential a URL is not the
   value either: it may be a flag, and the URL loses its own credentials.
-- A value that is the word of a scheme alone (`Bearer`, `Basic`; for a header
-  also `Token` and `ApiKey`) takes the next word with it, as in a text without
-  quotes, and a header without a value the next word. Neither takes a URL or a
-  word that starts with a `-`, and an argument with whitespace in it is whole and
-  takes none. An empty argument after an option that takes a credential is a value
-  too, and `<redacted>` is written for it.
+- **The word of a scheme** (`Bearer`, `Basic`, `Token`, `ApiKey`) alone is no value.
+  When the next argument can be its token, the command cannot be read (see below):
+  `uvx --key Bearer evil srv` runs `evil`. That is any word after `Bearer`, and after
+  `Basic` the Base64 of a text with a colon.
 - **A reference is kept**, for it is no value: a value, or a user-info, that is
   nothing but `${NAME}`, after a scheme's word or not. A reference with a
   default holds a value and is replaced (in a shown form the default is left out
-  first), and so is a bare `$NAME`: a password can start with a `$`. A value that
-  starts with a command for a shell, `$(cat key.txt)`, is kept always: it says
-  what runs.
-- An argument with whitespace in it that is none of these is read as words
-  itself (`sh -c "srv --token x"`), and one after an option like `-c` or `/c`
-  always is.
+  first), and so is a bare `$NAME`: a password can start with a `$`.
+
+**An argument that is not read.** A line for a shell (`sh -c "..."`, `cmd /c "..."`),
+and any other argument with whitespace in it that is no header, is kept as it is when
+nothing in it looks like a credential. When something does, the command cannot be
+read. No rule for quotes, variables or braces is applied to the text, since the shell
+has its own, and whoever writes the line would find where the two differ. It is
+searched, and in doubt the answer is yes: for a name that says credential, or the word
+`Basic`, and behind it a `=`, a `:` or whitespace (quotes aside) and anything more;
+for a header's option and its header; and for a URL with a user-info, a query or a
+fragment. Only a reference may stand there, `${NAME}` alone up to whitespace, a quote or
+a sign that ends a word for a shell. So `sh -c "API_KEY=${API_KEY}; srv"` is kept as
+typed, and `sh -c "srv --token x"` cannot be read. The argument after an option like
+`-c` or `-Command` is searched this way also without whitespace.
+
+**In a text**, which is what an entry, a shown address and a query of `/resolve` are,
+the arguments are the words between whitespace. A word with a quote (`"`, `'`, or one
+with a backslash before it, as JSON writes it) at its start, or after a `=` or `:` in
+it, runs to the same quote before the next whitespace or the end, and is read without
+the quotes; one that no quote closes is a word like any other. A reference is never
+split. Two things differ, because a shown address has lost the quotes: a header
+without a value takes the next word, and after the word of a scheme the one after that
+(`--header Authorization: Bearer x`); and what follows `-c` after a shell's name
+without a quote is one argument, its line. The command is written as its arguments
+with one space between them, and that text has to read as itself. When more would be
+hidden in it, or something else, it does not say what the arguments are, and the
+command cannot be read: an argument that has quotes of its own beside a credential
+(`--say 'a "b c" d' --token x`), or a header's name and its value as two arguments.
+
+So reading a shown or stored form once more gives the same form, and an address
+copied from the dashboard names the same server. Two commands that differ only in a
+credential have one shown form. (One case is left: a command that holds references
+only, and quotes within an argument that is not the line of a known shell, loses these
+quotes when its address is typed again.)
 
 **What is replaced does not say where a command connects or what it runs**, for an
 entry applies to every command with the same address, and who reads an address
-takes it for the server's. So:
+takes it for the server's. Two commands have the same readable address only when they
+are equal, as far as a text says where an argument ends, but for a header's value, a
+URL's user-info, query values and fragment, and the one word that is an option's or a
+variable's value. And:
 
 - Every host stays that a parser of URLs can find in an argument. Parsers differ.
   `https://evil.example\@h.example/mcp` is evil.example to Node and h.example to
@@ -17033,39 +17058,22 @@ takes it for the server's. So:
 - A URL is what such a parser takes for one: `<scheme>://`, and `https:h.example`,
   `file:\\h.example` and `//h.example` too, without the tabs and line breaks in it.
   Only two slashes followed by nothing but Base64 characters are a credential.
-- In a line for a shell a value can start another command:
-  `sh -c "API_KEY=x;evil srv"`. Such a line is the argument after an option like
-  `-c`, and every argument after `/c` or `/k`. A value in one that holds `;`, `&`,
-  `|`, a backquote or a `(` (after `/c`: `&` or `|`), in quotes or not, makes the
-  command one that cannot be read, and so does a setting of a query that is a word
-  alone after a `&`.
+- `cmd.exe` makes one line of all arguments after `/c` or `/k`. There a value with a `&`
+  or a `|` in it can start another command, and so can a setting of a query that is a
+  word alone after a `&`: the command cannot be read.
 
-- A client knows where an argument ends, and there a credential ends too, but for
-  an option's value: the next argument can be what runs, as in
-  `uvx --key Bearer evil srv`. So a command in which a header without a value, a
-  scheme's word, or an argument read as words that ends in an option would take the
-  next argument with it cannot be read either. A text does not say where an argument
-  ends, and there the next word belongs to the credential.
-
-Three things can still be replaced that say it: a word behind a flag whose name says
+What is replaced can still say it in three cases: a word behind a flag whose name says
 credential (`--auth main.js`), a value of a header or a query that the program takes
-for an address (`?upstream=evil.example`), and a command in a line that reaches a
-shell in another way (`ssh host "srv --token x;evil"`).
+for an address (`?upstream=evil.example`), and a word of more than one command for a
+shell that gets its line in pieces (`ssh host srv --token "x;evil"`).
 
-**A command that cannot be read.** No argument may make the rule fail or take long:
-a request waits for it, a hook has ten seconds, and a client that fails lets the
-call through. So there are limits:
+**A command that cannot be read.** Besides the cases above it is one of more than 8,192
+bytes in UTF-8, as it is given or as it is written. That is the longest line `cmd.exe`
+takes, and far more than a server needs; a request waits for the rule and a hook has ten
+seconds, and up to this length it takes less than 20 ms. And it is one on which the rule
+fails in any way, since a client that fails lets the call through.
 
-| Limit | Value | Why |
-|---|---|---|
-| Length, in bytes of UTF-8, of the command as given, with its references expanded, and as written with `<redacted>` | 8,192 | The longest line `cmd.exe` takes, and far more than a server needs |
-| Command lines nested in an argument | 4 | Each level has to escape the quotes of the one inside it, so nobody writes more than two or three |
-| How often a command is read | 4 | The last time shows that nothing is left; more than one before it only take off quotes within quotes |
-
-Within them the slowest command takes less than 20 ms. Past one of them, in the two
-cases above, and when the rule fails in any way, all three implementations do the
-same. The address that is sent, shown or compared by
-`/resolve` is the program with `<redacted>` for all its arguments
+Its address is the program with `<redacted>` for all its arguments
 (`stdio://npx <redacted>`), or `<redacted>` alone when the program's name holds a
 quote or one of `=@?#&;|`, as a text with a credential does. No entry is compared
 with that form. A client decides by the address as it was given, in memory, and then
@@ -17079,15 +17087,18 @@ by the mode, so an allowlist refuses the server:
 | blocklist | deny, stored by version 0.12.2 or earlier with this very text | warn or block, as the entry says | allow |
 
 The API refuses to save an entry for such a command, or with `<redacted>` for all
-arguments. To allow or deny one, give the credential by reference (`${NAME}`) or
-shorten the command.
+arguments. To allow or deny one, write `${NAME}` for the credential, or give it in the
+server's environment.
 
-When a credential is found, replaced or given by reference, the command is
-written as its arguments with one space between them and no quotes, which a
-client's arguments have not either, and read again until nothing more is found.
-So reading a shown or stored form once more gives the same form, and an address
-copied from the dashboard names the same server. Two commands that differ only
-in a credential have one shown form.
+The rule reads a command twice for a client. The shown form comes from the command as
+it is given, its references unexpanded. The replaced form, which entries with
+`<redacted>` are compared with, comes from the command with the values of its variables,
+and there is none when it cannot be read with them: when a reference stands in an
+argument that is not read, or a value is too long. Such a command is shown as usual, an
+entry with the same references applies to it, and one with `<redacted>` does not.
+`/resolve` knows no values. For `srv --token ${BIG}` and an entry `srv --token <redacted>`
+it says what the entry says, where a client whose variable holds 9,000 bytes takes the
+mode default.
 
 `api/mcpidentity/command.go`, `interceptor/mcp_command.py` and
 `plugin/hooks/scripts/mcp_command.mjs` implement the rule, and
@@ -17095,14 +17106,14 @@ in a credential have one shown form.
 
 Not found is a credential that stands by itself (`npx srv sk-...`), in a URL's
 path, after an option whose name does not say so or in another syntax
-(`-p x`, `-u name:x`, `/password:x`), or inside a larger value: JSON
-(`--config {"apiKey":"x"}`) and a connection string (`Server=h;Password=x`)
-lose only what the last two rows of the table find. Nor is an option's value
-that starts with `--` and a letter, and of a value with a space that is typed
-into an entry without quotes only the first word is. The rule also takes what
+(`-p x`, `-u name:x`, `/password:x`), or inside a larger value without whitespace:
+JSON (`--config {"apiKey":"x"}`) and a connection string (`Server=h;Password=x`)
+lose only what the last row of the table finds. Nor is an option's value
+that starts with `--` and a letter. The rule also takes what
 is no credential: an ordinary header or setting of a query, `--key name`,
 `--auth none`. Servers that differ in nothing else have one address, and one
-entry in that form applies to all of them.
+entry in that form applies to all of them. And `--say "A basic server"` cannot be
+read, though it holds none.
 
 **Stored form.** The API never expands a reference: the environment that
 counts is the agent's, not the server's. On save it stores the match form of

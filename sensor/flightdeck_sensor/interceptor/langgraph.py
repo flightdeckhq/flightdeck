@@ -949,8 +949,8 @@ def _exit_step(child: _Child, tokens: tuple[Any, _GraphTokens]) -> None:
 
 def _leave_graph(tokens: _GraphTokens) -> None:
     """Restore the graph whose step ran before; a token from another
-    context (a stream finished elsewhere than it started) is ignored:
-    that context's value ends with it."""
+    context (a step closed elsewhere than it started) is ignored: that
+    context's value ends with it."""
     graph_token, tools_token = tokens
     try:
         if tools_token is not None:
@@ -971,6 +971,31 @@ def _close_inner(child: _Child, graph: Any, inner: Any) -> None:
         _exit_step(child, tokens)
 
 
+def _top_level_steps(inner: Any, graph: Any, tools: ToolRuns | None) -> Iterator[Any]:
+    """``yield from inner``, with a top-level run's graph and tools entered
+    around each step alone: a web server takes each chunk of a sync stream
+    in a context of its own, which has nothing an earlier step set, and the
+    consumer's code between two chunks is not the run's."""
+    thrown: BaseException | None = None
+    while True:
+        tokens = _enter_graph(graph, tools)
+        try:
+            chunk = next(inner) if thrown is None else inner.throw(thrown)
+        except StopIteration:
+            return
+        finally:
+            thrown = None
+            _leave_graph(tokens)
+        try:
+            yield chunk
+        except GeneratorExit:
+            # The consumer closed the stream before its end.
+            inner.close()
+            raise
+        except BaseException as exc:  # noqa: BLE001 - thrown into the run, which decides
+            thrown = exc
+
+
 def _stream_wrapper(original: Callable[..., Iterator[Any]]) -> Callable[..., Iterator[Any]]:
     """``Pregel.stream``, opening a child for a graph run started inside
     another or inside a child."""
@@ -981,11 +1006,9 @@ def _stream_wrapper(original: Callable[..., Iterator[Any]]) -> Callable[..., Ite
         if child is None:
             # A top-level run: its stream is the original's, delegated to.
             tools = _follow_tools(self)
-            graph_tokens = _enter_graph(self, tools)
             try:
-                yield from original(self, input, config, **kwargs)
+                yield from _top_level_steps(original(self, input, config, **kwargs), self, tools)
             finally:
-                _leave_graph(graph_tokens)
                 if tools is not None:
                     tools.close()
             return
@@ -1127,13 +1150,18 @@ def _astream_wrapper(
             unwatched = original(self, input, config, **kwargs)
             unwatched_tracking = _LoopTracking()
             tools = _follow_tools(self)
-            graph_tokens = _enter_graph(self, tools)
             try:
-                async for chunk in unwatched:
+                while True:
+                    graph_tokens = _enter_graph(self, tools)
+                    try:
+                        chunk = await unwatched.__anext__()
+                    except StopAsyncIteration:
+                        break
+                    finally:
+                        _leave_graph(graph_tokens)
                     unwatched_tracking.note(unwatched)
                     yield chunk
             finally:
-                _leave_graph(graph_tokens)
                 # Closed here, as the consumer closes this stream, so the
                 # run's own clean-up runs then and not at collection.
                 try:

@@ -13,6 +13,7 @@ collected after this module.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import sys
 from typing import TYPE_CHECKING, Annotated, Any
@@ -30,7 +31,7 @@ from flightdeck_sensor.interceptor import langgraph_tools
 from flightdeck_sensor.transport.client import ControlPlaneClient
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncIterator, Iterator
 
 ROOT = "11111111-1111-4111-8111-111111111111"
 MODEL = "gpt-4o-mini"
@@ -598,6 +599,102 @@ def test_streamed_runs_follow_their_tools(session: Session, chat: Any, streaming
     calls = _tool_calls(session)
     assert len(calls) == 2
     assert all(isinstance(c["duration_ms"], int) for c in calls)
+
+
+def _each_step_in_its_own_context(graph: Any) -> Iterator[Any]:
+    """The chunks of a sync stream as Starlette's ``StreamingResponse`` takes
+    them: each ``next()`` in a new copy of the server's context."""
+    stream = graph.stream(QUESTION)
+    done = object()
+    while (chunk := contextvars.copy_context().run(next, stream, done)) is not done:
+        yield chunk
+
+
+async def _each_step_in_its_own_task(graph: Any) -> AsyncIterator[Any]:
+    """The chunks of an async stream as a consumer with a heartbeat or a
+    timeout takes them: each ``__anext__()`` in a task, so in a copy of the
+    consumer's context."""
+    stream = graph.astream(QUESTION)
+    done = object()
+
+    async def step() -> Any:
+        return await anext(stream, done)
+
+    while (chunk := await asyncio.create_task(step())) is not done:
+        yield chunk
+
+
+@_BOTH_GRAPHS
+@pytest.mark.parametrize("is_async", [False, True], ids=["stream", "astream"])
+def test_a_stream_whose_steps_run_in_contexts_of_their_own_follows_its_tools(
+    session: Session, chat: Any, clock: _Clock, built: str, is_async: bool
+) -> None:
+    from langchain_core.tools import ToolException
+
+    def slow() -> str:
+        clock.now += 1
+        return "done"
+
+    tools = [
+        _tool("slow", slow, is_async=is_async),
+        _tool("broken", _raises(ToolException("boom")), is_async=is_async, handle_tool_error=True),
+    ]
+    chat.says(_asks(("c1", "slow")), _asks(("c2", "broken")), _answers("ok"))
+    graph = _agent(built, tools)
+    # How many calls were sent by the time of each chunk.
+    sent: list[int] = []
+
+    async def drain() -> None:
+        async for _ in _each_step_in_its_own_task(graph):
+            sent.append(len(_tool_calls(session)))
+
+    if is_async:
+        asyncio.run(drain())
+    else:
+        for _ in _each_step_in_its_own_context(graph):
+            sent.append(len(_tool_calls(session)))
+
+    slow_call, broken_call = _tool_calls(session)
+    assert slow_call["duration_ms"] == slow_call["latency_ms"] == 1000
+    assert "error" not in slow_call
+    assert broken_call["duration_ms"] == 0
+    assert broken_call["error"]["error_class"] == "ToolException"
+    # Each call is sent when its tool ends: model, tools, model, tools, model.
+    assert sent == [0, 1, 1, 2, 2]
+    assert session.open_tool_runs == set()
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["stream", "astream"])
+def test_a_run_is_not_current_between_its_chunks(
+    session: Session, chat: Any, is_async: bool
+) -> None:
+    """A model call the application makes between two chunks asks for tools
+    of its own, which the run does not execute."""
+    graph = _agent("create_agent", [_tool("quick", lambda: "here")])
+    chat.says(_asks(("c1", "quick")), _asks(("mine", "quick")), _answers("ok"))
+
+    def call_a_model() -> None:
+        _model().invoke("go")
+        (call,) = _tool_calls(session)
+        assert "duration_ms" not in call
+
+    async def drain() -> None:
+        stream = graph.astream(QUESTION)
+        await anext(stream)
+        call_a_model()
+        async for _ in stream:
+            pass
+
+    if is_async:
+        asyncio.run(drain())
+    else:
+        stream = graph.stream(QUESTION)
+        next(stream)
+        call_a_model()
+        for _ in stream:
+            pass
+    _mine, followed = _tool_calls(session)
+    assert isinstance(followed["duration_ms"], int)
 
 
 def test_a_stream_left_early_sends_the_call_of_a_tool_that_never_ran(

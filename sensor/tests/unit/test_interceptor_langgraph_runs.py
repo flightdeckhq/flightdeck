@@ -233,6 +233,27 @@ async def test_top_level_runs_open_no_child_in_any_entry_point(patched: Any) -> 
     assert client.post_event.call_count == 0
 
 
+def test_an_exception_thrown_into_a_top_level_stream_reaches_the_run(patched: Any) -> None:
+    """The run ends with the exception, not with the close of its stream,
+    as it does without the wrap."""
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    ends: list[type[BaseException]] = []
+
+    class _Ends(BaseCallbackHandler):
+        def on_chain_error(self, error: BaseException, **_kwargs: Any) -> None:
+            ends.append(type(error))
+
+    _session, _client, StateGraph = patched
+    with _unpatched():
+        app = _two_node_graph(StateGraph).compile()
+    stream = app.stream({"text": "in"}, {"callbacks": [_Ends()]}, stream_mode="updates")
+    assert next(stream) == {"first": {"text": "in1"}}
+    with pytest.raises(KeyError):
+        stream.throw(KeyError("stop"))
+    assert ends == [KeyError]
+
+
 def test_top_level_create_agent_opens_no_child(patched: Any) -> None:
     _session, client, _StateGraph = patched
     from langchain.agents import create_agent

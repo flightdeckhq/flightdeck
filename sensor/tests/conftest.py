@@ -32,6 +32,11 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 # The same for the list of Anthropic beta headers it fetches at the first
 # call to an Anthropic model (litellm 1.113).
 os.environ.setdefault("LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS", "True")
+# CrewAI reports every crew to its own collector unless told not to, from
+# threads of its own and after the crew has returned: a switch set for one
+# test is gone by then, and the lookup fails whichever test runs next. Off
+# for the whole run, whatever the shell says, before CrewAI is imported.
+os.environ["CREWAI_DISABLE_TELEMETRY"] = "true"
 
 from tests import tiktoken_cache  # noqa: E402
 

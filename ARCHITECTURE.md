@@ -313,6 +313,7 @@ flightdeck/
 │   │   │   ├── tool_credentials.py # Keeps the credentials a request gives its hosted tools out of captured content
 │   │   │   ├── crewai.py       # CrewAI Agent.execute_task patch → one child session per agent turn
 │   │   │   ├── langgraph.py    # LangGraph StateGraph.add_node and Pregel.stream/astream patches → one child session per run of a hand-built graph's node and per graph run started inside another
+│   │   │   ├── langgraph_tools.py # How a tool a ToolNode ran ended, on its tool_call
 │   │   │   ├── llama_index.py  # LlamaIndex instrumentation span handler → one child session per agent of an agent workflow run
 │   │   │   ├── openai_agents.py # OpenAI Agents SDK wrap → one child session per agent, hand-offs, guardrail tripwires
 │   │   │   ├── _double_count.py # Whether a framework's OpenTelemetry exporter reports to this sensor's server too (OpenAI Agents, ADK)
@@ -363,6 +364,7 @@ flightdeck/
 │           ├── test_interceptor_langgraph.py
 │           ├── test_interceptor_litellm.py
 │           ├── test_interceptor_litellm_routes.py
+│           ├── test_langgraph_tools.py
 │           ├── test_lazy_patch.py
 │           ├── test_llm_event_enrichment.py
 │           ├── test_mcp_2x_paths.py
@@ -3109,6 +3111,27 @@ inside another graph run:
   waits for the start. The
   model, tool and MCP calls of a node or a run stay on the sensor's
   session (see Which session a sub-agent's calls land on above).
+- **Tools.** A graph with a `ToolNode` (the `tools` node of a
+  `create_agent` or Deep Agents graph, or one the application adds) runs
+  the tools its model asks for, and each one's `tool_call` says how long
+  the tool ran and, when it failed, with which exception (see `tool_call`
+  > How a local tool ended); a top-level run's too, though it opens no
+  child. `ToolNode._run_one` and `_arun_one` are patched on the first run
+  of such a graph: they run one call, a middleware's `wrap_tool_call` and
+  its retries included, so a tool run again with success did not fail and
+  its time covers every attempt, as it does when the node's own retry
+  policy runs it again. A call failed when the node answers the model with
+  an error message or when its exception leaves the node. Which exception
+  it was is read where the tool raises it (`BaseTool.run` and `arun`) or
+  answers for it itself (`handle_tool_error`, `handle_validation_error`);
+  an error message with no exception behind it is named
+  `LangGraphToolError`. An `interrupt()` in a tool is neither: the call is
+  sent without an outcome when the run stops for it, and the resumed run
+  adds no second one. Sent with the response, without an outcome: a call
+  that no `ToolNode` of the running graph, or of the graph it runs in,
+  executes (a node function that runs tools itself, a `ToolNode` inside a
+  pipe or called from a function), and a tool of
+  `langchain-mcp-adapters`, whose `mcp_tool_call` has the outcome already.
 
 The wrap fails open: when a node cannot be wrapped it is registered as
 given, a run whose child cannot be opened runs as it would unpatched,
@@ -15049,8 +15072,8 @@ gives a call (a chat tool call's `id`, a Responses function call's
 
 **How a local tool ended.** A model's response asks for a tool before the
 tool runs. When the agent's framework runs it in the same process, and
-the framework's wrap follows its tools (the OpenAI Agents SDK's: see
-Sub-agent framework coverage), the sensor keeps the call's `tool_call`
+the framework's wrap follows its tools (the OpenAI Agents SDK's and
+LangGraph's: see Sub-agent framework coverage), the sensor keeps the call's `tool_call`
 until the tool has run (`core/tool_runs.py`) and then sends it, once,
 with:
 
@@ -15070,9 +15093,10 @@ Its `timestamp` is then the time the tool ended, as an `mcp_tool_call`'s
 is, and `originating_event_id` still names the `post_call` whose response
 asked for it. A call whose tool has not ended is sent without these
 fields and with the time the model asked: when the run ends, fails or is
-cancelled first, when the agent's next model call starts and the tool
-never did (a guardrail refused it), and when the session ends, a SIGTERM
-or SIGINT included. A process that is killed outright loses the call it
+cancelled first, and when the session ends, a SIGTERM or SIGINT
+included; the OpenAI Agents SDK's wrap also sends a call whose tool never
+started (a guardrail refused it) when the agent's next model call
+starts. A process that is killed outright loses the call it
 keeps, as it loses whatever else it has not sent. Every other `tool_call`
 is sent as soon as the model's response is read, and has none of these
 fields.

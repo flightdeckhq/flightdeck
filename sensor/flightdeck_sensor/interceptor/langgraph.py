@@ -104,6 +104,10 @@ is still being posted is queued from the start post's completion, so the
 two arrive in order and no thread waits. The model, tool and MCP calls
 stay on the sensor's session.
 
+Tools. The ``tool_call`` of a tool a ``ToolNode`` of the running graph
+runs, in a top-level run too, says how long the tool ran and whether it
+failed (:mod:`flightdeck_sensor.interceptor.langgraph_tools`).
+
 Fail open (Rule 28): a node that cannot be wrapped is registered as
 given, a run whose child cannot be opened runs as it would unpatched, and
 a failed post, or an exception that cannot be rendered, never reaches the
@@ -132,7 +136,9 @@ from flightdeck_sensor.core.session import (
     SUBAGENT_STATE_ERROR,
     subagent_error,
 )
+from flightdeck_sensor.core.tool_runs import ToolRuns
 from flightdeck_sensor.core.types import SubagentMessage
+from flightdeck_sensor.interceptor import langgraph_tools
 from flightdeck_sensor.interceptor._child_posts import queue_post as _queue
 from flightdeck_sensor.interceptor._child_posts import wait_post as _wait
 
@@ -480,6 +486,8 @@ class _Child:
     # The child's last post queued on a loop's executor; the next one is
     # queued from its completion, so the start comes first (see _queue).
     last_post: concurrent.futures.Future[None] | None = None
+    # A graph run's tools, when it runs any.
+    tool_runs: ToolRuns | None = None
 
     def identity(self) -> dict[str, Any]:
         return {
@@ -540,6 +548,8 @@ def _start(child: _Child, body: Any) -> None:
 
 
 def _end(child: _Child, result: Any = _NO_RESULT, error: BaseException | None = None) -> None:
+    if child.tool_runs is not None:
+        child.tool_runs.close()
     try:
         state = SUBAGENT_STATE_CLOSED
         error_block: dict[str, str] | None = None
@@ -828,7 +838,19 @@ def _open_run(graph: Any, config: Any) -> _Child | None:
     except Exception as exc:  # noqa: BLE001 - fail open: the run goes on without a child
         log_fault(_log, "open the child session of a LangGraph graph run", exc)
         return None
-    return _open(role)
+    child = _open(role)
+    if child is not None:
+        child.tool_runs = _follow_tools(graph)
+    return child
+
+
+def _follow_tools(graph: Any) -> ToolRuns | None:
+    """The tools ``graph``'s run will execute, or None (no session, or none
+    a ``ToolNode`` of it runs)."""
+    session = _current_session()
+    if session is None:
+        return None
+    return langgraph_tools.follow(session, graph, lambda node: getattr(node, _ORIGINAL_ATTR, node))
 
 
 class _RunOutput:
@@ -903,24 +925,37 @@ class _RunOutput:
         return None
 
 
-def _enter_step(child: _Child, graph: Any) -> tuple[Any, Token[Any]]:
+# What :func:`_enter_graph` set: the running graph, and its tools.
+_GraphTokens = tuple["Token[Any]", "Token[ToolRuns | None] | None"]
+
+
+def _enter_graph(graph: Any, tools: ToolRuns | None) -> _GraphTokens:
+    """Make ``graph`` the one whose step runs in this context, and
+    ``tools`` the ones its model calls ask for."""
+    return _RUNNING_GRAPH.set(graph), tools.enter() if tools is not None else None
+
+
+def _enter_step(child: _Child, graph: Any) -> tuple[Any, _GraphTokens]:
     """Enter a nested run's step: its child's scope, and its graph as the
     graph whose step runs."""
-    return child.session.enter_subagent_scope(child.scope), _RUNNING_GRAPH.set(graph)
+    return child.session.enter_subagent_scope(child.scope), _enter_graph(graph, child.tool_runs)
 
 
-def _exit_step(child: _Child, tokens: tuple[Any, Token[Any]]) -> None:
-    scope_token, graph_token = tokens
-    _reset_running_graph(graph_token)
+def _exit_step(child: _Child, tokens: tuple[Any, _GraphTokens]) -> None:
+    scope_token, graph_tokens = tokens
+    _leave_graph(graph_tokens)
     child.session.exit_subagent_scope(scope_token)
 
 
-def _reset_running_graph(token: Token[Any]) -> None:
+def _leave_graph(tokens: _GraphTokens) -> None:
     """Restore the graph whose step ran before; a token from another
     context (a stream finished elsewhere than it started) is ignored:
     that context's value ends with it."""
+    graph_token, tools_token = tokens
     try:
-        _RUNNING_GRAPH.reset(token)
+        if tools_token is not None:
+            ToolRuns.leave(tools_token)
+        _RUNNING_GRAPH.reset(graph_token)
     except (ValueError, RuntimeError) as exc:
         log_fault(
             _log, "leave a LangGraph run entered in another context", exc, level=logging.DEBUG
@@ -945,11 +980,14 @@ def _stream_wrapper(original: Callable[..., Iterator[Any]]) -> Callable[..., Ite
         child = _open_run(self, config)
         if child is None:
             # A top-level run: its stream is the original's, delegated to.
-            token = _RUNNING_GRAPH.set(self)
+            tools = _follow_tools(self)
+            graph_tokens = _enter_graph(self, tools)
             try:
                 yield from original(self, input, config, **kwargs)
             finally:
-                _reset_running_graph(token)
+                _leave_graph(graph_tokens)
+                if tools is not None:
+                    tools.close()
             return
         output = _RunOutput(self, config, kwargs)
         _start_from_sync(child, input)
@@ -1088,16 +1126,21 @@ def _astream_wrapper(
         if child is None:
             unwatched = original(self, input, config, **kwargs)
             unwatched_tracking = _LoopTracking()
-            token = _RUNNING_GRAPH.set(self)
+            tools = _follow_tools(self)
+            graph_tokens = _enter_graph(self, tools)
             try:
                 async for chunk in unwatched:
                     unwatched_tracking.note(unwatched)
                     yield chunk
             finally:
-                _reset_running_graph(token)
+                _leave_graph(graph_tokens)
                 # Closed here, as the consumer closes this stream, so the
                 # run's own clean-up runs then and not at collection.
-                await _aclose(unwatched, unwatched_tracking)
+                try:
+                    await _aclose(unwatched, unwatched_tracking)
+                finally:
+                    if tools is not None:
+                        tools.close()
             return
         output = _RunOutput(self, config, kwargs)
         start = _queue(child, _start, child, input)
@@ -1148,7 +1191,9 @@ def _patch_runs() -> None:
 
 
 def _unpatch_runs() -> None:
-    """Restore ``Pregel.stream`` and ``astream``. Idempotent."""
+    """Restore ``Pregel.stream`` and ``astream``, and what following the
+    tools of their runs replaced. Idempotent."""
+    langgraph_tools.unpatch()
     if _Pregel is None or not getattr(_Pregel, _RUNS_PATCHED_SENTINEL, False):
         return
     for name, attr in ((_STREAM_METHOD, _ORIG_STREAM_ATTR), (_ASTREAM_METHOD, _ORIG_ASTREAM_ATTR)):

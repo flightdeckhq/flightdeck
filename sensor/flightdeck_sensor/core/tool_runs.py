@@ -42,6 +42,10 @@ _log = logging.getLogger("flightdeck_sensor.core.tool_runs")
 # Code plugin's and the Claude Agent SDK interceptor's, so a failure reads
 # the same wherever it came from.
 MAX_ERROR_CHARS = 1000
+# How long a run's close waits for the session's lock, which is held for
+# dictionary updates and a queue put, microseconds each: a second is only
+# ever used up by a holder that cannot go on before the close returns.
+_CLOSE_LOCK_WAIT_SECS = 1.0
 # The ``error_type`` of a failed tool: the sensor's taxonomy names failures
 # of a model API, and a tool's own exception is none of them.
 _ERROR_TYPE = "other"
@@ -57,6 +61,11 @@ class _Call:
     ended: float | None = None
     ended_at: str | None = None
     error: dict[str, str] | None = None
+
+    def start(self) -> None:
+        if self.started is None:
+            self.started = time.monotonic()
+        self.ended = self.ended_at = self.error = None
 
     def end(self, error: dict[str, str] | None = None) -> None:
         """Note the tool's end, once: a failure comes before the framework
@@ -104,11 +113,12 @@ class ToolRuns:
         return True
 
     def started(self, tool_id: str | None) -> None:
-        """The tool of a kept call starts now."""
+        """The tool of a kept call starts now. One the framework runs again
+        after a failure has not failed yet, and its time goes on."""
         with self.session._lock:
             call = self._calls.get(tool_id or "")
-            if call is not None and call.started is None:
-                call.started = time.monotonic()
+            if call is not None:
+                call.start()
 
     def failed(self, tool_id: str | None, error: BaseException) -> None:
         """The tool of a kept call raised ``error``. Its event goes out when
@@ -134,17 +144,31 @@ class ToolRuns:
         """Send every call still kept, as the model asked for it unless its
         tool has failed."""
         with self.session._lock:
-            calls = list(self._calls.values())
-            self._calls.clear()
+            calls = self._take()
         for call in calls:
             self._send(call)
 
     def close(self) -> None:
-        """The run is over: keep nothing more, and send what is kept."""
-        with self.session._lock:
+        """The run is over: keep nothing more, and send what is kept. Left
+        to the session's end when the session's lock stays held: a run's
+        stream can be closed by the garbage collector, inside a critical
+        section of the same thread."""
+        lock = self.session._lock
+        if not lock.acquire(timeout=_CLOSE_LOCK_WAIT_SECS):
+            return
+        try:
             self._closed = True
             self.session.open_tool_runs.discard(self)
-        self.flush()
+            calls = self._take()
+        finally:
+            lock.release()
+        for call in calls:
+            self._send(call)
+
+    def _take(self) -> list[_Call]:
+        calls = list(self._calls.values())
+        self._calls.clear()
+        return calls
 
     def _send(self, call: _Call, output: Any = None) -> None:
         payload = call.payload
@@ -169,10 +193,15 @@ class ToolRuns:
 _CURRENT: ContextVar[ToolRuns | None] = ContextVar("flightdeck_tool_runs", default=None)
 
 
+def current() -> ToolRuns | None:
+    """The run whose tools the current context's model calls ask for."""
+    return _CURRENT.get()
+
+
 def hold(session: Session, tool_id: str | None, tool_name: str, payload: dict[str, Any]) -> bool:
     """Offer the current run a ``tool_call`` a model's response gave rise to.
     True when the run keeps it and will send it. Never raises."""
-    runs = _CURRENT.get()
+    runs = current()
     if runs is None or runs.session is not session:
         return False
     try:

@@ -106,10 +106,11 @@ function Section({
 /* ---- Long lists ---- */
 
 /** The entries of a list (messages, steps, tools, a message's parts) that are
- *  drawn at first, and how many each press of "Show more" adds. A box costs a
- *  browser a few milliseconds, so this many open within a second on a slow
- *  machine, while the tens of thousands that fit in one event would keep the
- *  tab from answering. Few conversations are longer. */
+ *  drawn at first, and how many each press of "Show more" adds. Chromium
+ *  draws 200 one-line messages in a tenth of a second on a processor slowed
+ *  to a quarter, as long as an answer to a click may take and still feel like
+ *  one. Each is a box of its own, and an event holds more than ten thousand:
+ *  12,000 kept the page from answering for six seconds there. */
 export const ENTRIES_DRAWN = 200;
 
 /** A list's entries, ENTRIES_DRAWN at first, then a button that draws as many

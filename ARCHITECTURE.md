@@ -13752,8 +13752,8 @@ output items, tools, and the parts or blocks of one message) draws its first
 200 entries (`ENTRIES_DRAWN`) and then a button, "Show 200 more messages
 (1,800 not shown)", that draws as many more at each press and moves keyboard
 focus to the first it added. A section's title counts every entry. One event
-holds tens of thousands of short messages, and a box for each would keep the
-page from answering for seconds.
+holds more than ten thousand short messages, and drawing a box for each keeps
+the page from answering for seconds.
 
 Depth is bounded, because indentation grows with it and a page nested
 thousands of boxes deep ends the browser's tab: a value whose indentation

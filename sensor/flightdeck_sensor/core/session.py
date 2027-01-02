@@ -71,6 +71,7 @@ if TYPE_CHECKING:
     from contextvars import Token
     from types import EllipsisType, TracebackType
 
+    from flightdeck_sensor.core.tool_runs import ToolRuns
     from flightdeck_sensor.transport.client import ControlPlaneClient, DrainShutdown, EventQueue
 
 _log = logging.getLogger("flightdeck_sensor.core.session")
@@ -569,6 +570,11 @@ class Session:
         self._pending_child_posts: set[concurrent.futures.Future[Any]] = set()
         self._pending_child_posts_lock = threading.Lock()
 
+        # The framework runs keeping tool calls until their tools have run
+        # (core/tool_runs.py), so the session's end sends what they keep.
+        # Changed under the session's lock.
+        self.open_tool_runs: set[ToolRuns] = set()
+
         # The scopes of this session's children by child session id, so a
         # directive and a late event find their child. Weak: a child no
         # wrap holds any more costs nothing.
@@ -742,6 +748,7 @@ class Session:
             # post_call on an open session and roll its tokens up; a guard
             # collected later could no longer report at all.
             self._settle_open_streams()
+            self._send_kept_tool_calls()
             try:
                 self.event_queue.flush()
             except Exception as exc:
@@ -828,6 +835,17 @@ class Session:
         except Exception as exc:
             log_fault(_log, "settle the streams left open at the session's end", exc)
 
+    def _send_kept_tool_calls(self) -> None:
+        """Queue the tool calls framework runs still keep for a tool that
+        has not ended. Never raises."""
+        try:
+            with self._lock:
+                open_runs = list(self.open_tool_runs)
+            for runs in open_runs:
+                runs.close()
+        except Exception as exc:
+            log_fault(_log, "send the calls of the tools still running", exc)
+
     def _end_on_drain_thread(self, deadline: float) -> None:
         """The end of the session for a SIGTERM / SIGINT handler, run by
         the event queue's drain thread by ``deadline`` (a
@@ -838,13 +856,14 @@ class Session:
         locks, and on Python 3.13 may never release it (see
         SHUTDOWN_LOCK_WAIT_SECS), so nothing here waits for one for more
         than a moment, nor at all past the deadline. The open streams are
-        settled, and the events that queues posted, only when every lock
-        that takes is free. Then session_end goes out last: its counters
-        read under the session's lock if it comes free within the moment
-        (and not waited for again once found held), without it otherwise
-        (plain attribute reads), and sent in one attempt within the time
-        left, or SESSION_END_MIN_POST_SECS once it has run out. A failure
-        is reported once the shutdown is over, and the response's
+        settled, the calls of tools still running queued, and the events
+        that queues posted, only when every lock that takes is free. Then
+        session_end goes out last: its counters read under the session's
+        lock if it comes free within the moment (and not waited for again
+        once found held), without it otherwise (plain attribute reads), and
+        sent in one attempt within the time left, or
+        SESSION_END_MIN_POST_SECS once it has run out. A failure is
+        reported once the shutdown is over, and the response's
         directive is not acted on: the session has ended.
         """
         from flightdeck_sensor.transport.client import (
@@ -856,6 +875,7 @@ class Session:
         session_lock_free = _lock_comes_free(self._lock, _time_until(probe_until))
         if session_lock_free and self._settle_locks_free(_time_until(probe_until)):
             self._settle_open_streams(lock_wait=shutdown_lock_wait(deadline))
+            self._send_kept_tool_calls()
             self.event_queue.post_queued()
         try:
             payload = self._build_payload(

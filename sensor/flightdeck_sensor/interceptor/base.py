@@ -33,6 +33,7 @@ import weakref
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TypeVar, cast
 
+from flightdeck_sensor.core import tool_runs
 from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.errors import (
     QUOTABLE_CREDENTIALS_ATTR,
@@ -4758,10 +4759,10 @@ def _post_call(
                 # Build the event_content envelope. The model's
                 # response holds only the call, not the tool's result,
                 # so the envelope carries tool_input and leaves
-                # tool_output null, and nothing fills it in later:
-                # the result reaches the model as part of the next
-                # request's messages, which that call's own content
-                # records when capture is on.
+                # tool_output null. Only a framework run that executes
+                # the tool fills it in (below); otherwise the result is
+                # in the next request's messages, which that call's own
+                # content records when capture is on.
                 from flightdeck_sensor.core.tool_capture import (
                     build_tool_capture_content,
                 )
@@ -4780,7 +4781,10 @@ def _post_call(
                     capture_content["provider"] = "llm"
                     tool_payload["has_content"] = True
                     tool_payload["content"] = capture_content
-            session.send(tool_payload)
+            # A framework run that executes the tool itself keeps the event
+            # until the tool has run, and sends it with how that ended.
+            if not tool_runs.hold(session, inv.tool_id, inv.name, tool_payload):
+                session.send(tool_payload)
             # A framework wrap that runs the tool itself checks this, so
             # the call is not reported a second time.
             session.note_reported_tool_call(inv.tool_id)

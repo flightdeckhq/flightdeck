@@ -292,6 +292,7 @@ flightdeck/
 │   │   │   ├── containers.py   # One-step copy of a dict other code may be writing into
 │   │   │   ├── faults.py       # The log line of a fault the sensor caught: class name and place, never its text
 │   │   │   ├── tool_capture.py # event_content envelope for a captured tool call (MCP, LLM-side, Agent SDK)
+│   │   │   ├── tool_runs.py   # Keeps a local tool's tool_call until the tool has run, and adds how it ended
 │   │   │   └── import_hook.py  # sys.meta_path finder: runs patch() for an SDK as the application imports it
 │   │   ├── transport/
 │   │   │   ├── client.py       # ControlPlaneClient + EventQueue (drain + directive threads; the drain thread ends the session for a signal)
@@ -397,6 +398,7 @@ flightdeck/
 │           ├── test_subagent_calls.py
 │           ├── test_tool_capture_destination.py
 │           ├── test_tool_credentials.py
+│           ├── test_tool_runs.py
 │           └── test_transport.py
 │
 ├── ingestion/                  # Ingestion API (Go)
@@ -3217,8 +3219,28 @@ go through them), and the `run` method of `InputGuardrail`,
   `run_config.group_id`, else that of the run it is nested in.
 - **Model, tool and MCP calls** go through the patched OpenAI client and
   the MCP patch and stay on the sensor's own session, as the CrewAI and
-  LangGraph wraps leave them. A function tool adds no event of its own:
-  the model's `function_call` item is already its `tool_call`.
+  LangGraph wraps leave them.
+- **Function tools.** A function tool adds no event of its own: the
+  model's `function_call` item is already its `tool_call`. The wrap keeps
+  that event until the tool has run and adds how long it took and, when
+  it raised, the exception's class (see `tool_call` > How a local tool
+  ended). This covers the calls of a tool in the agent's `tools` that is
+  a `FunctionTool`: a decorated function, one built by hand, an agent
+  used as a tool. It does not cover a tool of an agent's MCP server,
+  whose `mcp_tool_call` has both already, a hand-off, or a tool the
+  provider hosts. The time runs from the SDK's `on_tool_start` hook, once
+  the application's own has returned, to its `on_tool_end` hook, so the
+  tool's output guardrails are in it. A failure is read where the SDK
+  puts it on the tool's trace span (`attach_error_to_current_span`, called
+  while the exception is being handled, whether tracing is on or off),
+  since a tool's `failure_error_function` turns the exception into a
+  string for the model before any hook sees it; a tool that ran into its
+  own `timeout` has failed with `ToolTimeoutError`. A guardrail that
+  refuses a tool's output is not a failure of the tool. In the oldest
+  releases (0.6) a tool whose `failure_error_function` is a coroutine
+  function is reported with its time but not as failed: the SDK tells
+  nobody. A call that waits for an approval is sent when the run stops
+  for it, so it has no outcome even if a later run executes it.
 - **Enforcement** is per session. A model call's `pre_call` raises
   `DirectiveError` or `BudgetExceededError` out of `Runner.run` (or out
   of a streamed result's `stream_events()`). Once a shutdown directive
@@ -4936,7 +4958,8 @@ and an MCP call that errored thus land as the same row shape as a
 success with one extra field.
 
 A failed `tool_call` (one whose `payload.error` is an object, from the
-plugin's hook, from the Claude Agent SDK interceptor or from Claude
+plugin's hook, from the Claude Agent SDK interceptor, from a framework
+wrap that follows its local tools or from Claude
 Code's OTLP `tool_result`) counts as an
 error on every per-session and per-agent error count: in the session
 listing's `error_types[]` and `error_count` aggregates and its
@@ -4958,7 +4981,9 @@ OTLP is stored as a `tool_call` named `mcp_tool`, so it
 does count in `errors`. In the session drawer a
 failed `tool_call` row carries the same red error indicator as a failed
 MCP row, its detail reads `<tool> · failed`, and the expanded row lists
-the error's type, class and message.
+the error's type, class and message. A `tool_call` that carries
+`duration_ms` shows it in the detail (`<tool> · 1240ms`, `<tool> · failed
+· 1240ms`) and as the expanded row's Duration, as an MCP call does.
 
 A tool event carries an id derived from its `tool_use_id`
 (`uuid5(NAMESPACE_FLIGHTDECK,
@@ -11074,7 +11099,7 @@ failed stream was billed for tokens (see `llm_error`): the provider-billed
 tokens the session and agent totals and `estimated_cost` count, so every
 server-side total of tokens agrees. The latency metrics (`latency_avg`, `latency_p50`,
 `latency_p95`) aggregate `post_call` events only; the `latency_ms` a
-plugin `tool_call` carries (the tool's own duration) is not included. An
+`tool_call` carries (the tool's own duration) is not included. An
 Agent SDK run's calls are timed from its message stream (see Sensor >
 Claude Agent SDK); its `unlisted` calls have no latency and are not
 included.
@@ -15021,6 +15046,36 @@ capture its input travels in the `event_content` envelope as
 gives a call (a chat tool call's `id`, a Responses function call's
 `call_id`, a hosted or MCP item's id) stays in-process on
 `ToolInvocation.tool_id` and is not part of the event.
+
+**How a local tool ended.** A model's response asks for a tool before the
+tool runs. When the agent's framework runs it in the same process, and
+the framework's wrap follows its tools (the OpenAI Agents SDK's: see
+Sub-agent framework coverage), the sensor keeps the call's `tool_call`
+until the tool has run (`core/tool_runs.py`) and then sends it, once,
+with:
+
+- `duration_ms` (integer, milliseconds) and `latency_ms` (the same
+  value): how long the tool ran;
+- `error` (object, when the tool raised): `error_type` (`other`),
+  `error_class` (the exception's class name) and `message` (its text, cut
+  at 1000 characters plus an ellipsis, without the credentials a request
+  gave a hosted tool; `<redacted>` with `capture_prompts` off). The
+  framework usually hands the error to the model and the run goes on, so
+  the run itself has not failed;
+- under `capture_prompts`, the tool's output as `tool_output` beside the
+  `tool_input`: what the framework gave the model, for a failed tool the
+  error text it made of the exception.
+
+Its `timestamp` is then the time the tool ended, as an `mcp_tool_call`'s
+is, and `originating_event_id` still names the `post_call` whose response
+asked for it. A call whose tool has not ended is sent without these
+fields and with the time the model asked: when the run ends, fails or is
+cancelled first, when the agent's next model call starts and the tool
+never did (a guardrail refused it), and when the session ends, a SIGTERM
+or SIGINT included. A process that is killed outright loses the call it
+keeps, as it loses whatever else it has not sent. Every other `tool_call`
+is sent as soon as the model's response is read, and has none of these
+fields.
 
 For a chat completion the invocations are `choices[0].message.tool_calls`
 (`tool_name` is the function name). For the Responses API

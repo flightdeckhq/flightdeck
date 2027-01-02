@@ -410,7 +410,7 @@ export function Fleet() {
   );
 
   // Session state counts derived from the live flavors array. This
-  // computation runs on every WebSocket message that updates flavors,
+  // computation runs for every batch of live updates that changes flavors,
   // so the SESSION STATES sidebar block stays current without any
   // separate polling or local count state. (FIX 1 -- previously
   // SessionStateBar computed counts from flavors itself, but a

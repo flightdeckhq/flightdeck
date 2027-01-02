@@ -14567,7 +14567,7 @@ tunable magic numbers:
 |---|---|---|
 | `FEED_MAX_EVENTS` | 500 | Live feed display buffer cap |
 | `PAUSE_QUEUE_MAX_EVENTS` | 1000 | Pause queue cap |
-| `LIVE_BATCH_MS` | 250 | The least time a page has to itself between two batches of live updates |
+| `LIVE_BATCH_MS` | 250 | How long a page has to itself after a batch of live updates, unless the batch took longer; a pause and an agent summary's answer apply what waits sooner |
 | `HISTORY_PAGE_SIZE` | 1000 | Events per request of Fleet's history load |
 | `HISTORY_DRAIN_MAX_EVENTS` | 5000 | Most events Fleet's history load keeps per window (its newest) |
 | `EVENT_LOOKUP_PAGE_SIZE` | 2000 | Events per request when the event deep link reads a run newest first |

@@ -14,7 +14,7 @@ let flushOpen: (() => void) | null = null;
  * Hand the frames of a live stream to ``apply`` in batches, in the order
  * they arrived and every one of them. The server sends a frame per stored
  * event, hundreds a second while a run is busy, and a page that rendered
- * for each would do nothing else.
+ * for each would fall minutes behind.
  *
  * After a batch is applied and drawn the page has ``LIVE_BATCH_MS`` to
  * itself, or as long as the batch took when that is longer: on a slow

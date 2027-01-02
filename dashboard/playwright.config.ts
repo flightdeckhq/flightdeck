@@ -226,7 +226,8 @@ export default defineConfig({
     // the other specs of the run are done. It is the theme projects'
     // ``teardown`` and does not name them as ``dependencies``, as T11
     // does: a project that another one depends on is not split between
-    // shards, and each of CI's four would run the whole suite. A teardown
+    // shards, so one or two of CI's four would run the whole suite, or two
+    // of them one theme's half each, and the others nothing. A teardown
     // project runs at the end of every shard that ran tests of its theme.
     // It also runs after a run of a few named specs; ``--no-deps`` leaves
     // it out.

@@ -2585,17 +2585,13 @@ outcome that arrives first, a feed that replaces rows); a second event per run (
 **Date:** 2027-01-02
 **Decision:** the hub broadcasts each fleet notification as a message of its own, in the
 shape it had. The dashboard takes them in batches: every message, in order, one render per
-batch, then 250 ms to itself, or as long as the batch took if that is longer (a pause or an
-agent summary's answer applies what waits sooner). The hub still drops a client whose queue
-of 64 messages is full. The queue comes on top of the connection's buffers, so only a client
-that stopped reading, or whose link is slower than the stream, fills it; a burst does not.
-**Why:** the render per message was the cost, not the message (at most 0.1 ms to apply). In a
-burst of 2,050 events a page that renders for each was still taking messages in more than a
-minute after the last event was stored; with batches it has them all as they are stored. In
-one of 8,000 the hub dropped it after 2,336 and 2,388 messages (two runs); with batches it
-took in every one. Both answer a person's click within a third of a second, since the browser
-puts input first; a browser test's click, which needs several answers from the page, waited
-7.7 to over 30 s without batches and 0.3 to 0.7 s with them.
+batch, then normally 250 ms to itself, or as long as the batch took if longer. The hub still
+drops a client whose queue of 64 messages is full, on top of the connection's buffers: one
+that stopped reading, or whose link is slower than the stream. A burst no longer fills it.
+**Why:** the render per message was the cost, not the message (about 0.1 ms to apply). A page
+that renders for each was about one to two and a half minutes behind once a burst of some
+2,000 events was stored, and in one of 8,000 the hub dropped it after 2,300 to 2,400 messages;
+with batches it took in every one. A person's click took at most 0.6 s either way, unslowed.
 **Rejected alternative:** the hub gathering each run's events per interval. It could do with
 three reads per run and interval instead of three per event, and send the session once for
 them, but it needs a new message shape, holds every client to one interval and alone still

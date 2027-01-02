@@ -704,11 +704,6 @@ def test_unpatch_restores_what_following_the_tools_replaced(session: Session, ch
     langgraph_tools.unpatch()
     langgraph_tools.unpatch()
     assert all(a is b for a, b in zip(seams(), originals, strict=True))
-    assert not any(
-        name.startswith("_flightdeck")
-        for owner in (ToolNode, tools_base.BaseTool, tools_base)
-        for name in vars(owner)
-    )
 
 
 def test_canary_the_names_the_follower_reads() -> None:

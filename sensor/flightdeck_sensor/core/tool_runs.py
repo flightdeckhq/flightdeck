@@ -130,6 +130,22 @@ class ToolRuns:
             if call is not None:
                 call.end(block)
 
+    def returned(self, tool_id: str | None) -> None:
+        """The tool of a kept call is done, and the framework not yet with
+        the call: what follows is not the tool's time."""
+        with self.session._lock:
+            call = self._calls.get(tool_id or "")
+            if call is not None:
+                call.end()
+
+    def release(self, tool_id: str | None) -> None:
+        """The framework answered a kept call without running its tool: send
+        it as the model asked for it."""
+        with self.session._lock:
+            call = self._calls.pop(tool_id or "", None)
+        if call is not None:
+            self._send(call)
+
     def finished(self, tool_id: str | None, output: Any = None) -> None:
         """The framework is done with the tool of a kept call: send it, with
         what the tool gave the model."""

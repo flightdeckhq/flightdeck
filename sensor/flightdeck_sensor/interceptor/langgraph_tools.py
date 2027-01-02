@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from flightdeck_sensor.core import tool_runs
 from flightdeck_sensor.core.faults import log_fault
+from flightdeck_sensor.interceptor._replaced import is_replaced, replace, restore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -51,7 +52,6 @@ _BASE_TOOL_CLASS = "BaseTool"
 # The package whose tools call an MCP server.
 _MCP_ADAPTERS_PACKAGE = "langchain_mcp_adapters"
 
-_ORIGINAL_ATTR = "_flightdeck_tools_original"
 # LangGraph's interrupt and its like, raised through a tool: the tool has
 # not ended, and runs again when the graph is resumed.
 _CONTROL_FLOW_BASE = "GraphBubbleUp"
@@ -256,27 +256,17 @@ def _patch(tool_node_module: Any) -> bool:
     """Patch the seams, once. False when this LangGraph runs a call another
     way, so no call may be kept."""
     tool_node = getattr(tool_node_module, _TOOL_NODE_CLASS)
-    if f"{_ORIGINAL_ATTR}_run_one" in tool_node.__dict__:
-        return True
-    if not all(name in tool_node.__dict__ for _, _, name, _ in _CALL_SEAMS):
-        return False
-    for module_name, class_name, name, wrapper in (*_ERROR_SEAMS, *_CALL_SEAMS):
-        owner = _owner(module_name, class_name)
-        original = owner.__dict__.get(name)
-        if original is not None:
-            setattr(owner, f"{_ORIGINAL_ATTR}{name}", original)
-            setattr(owner, name, wrapper(original))
+    calls = [name for _, _, name, _ in _CALL_SEAMS]
+    if not all(is_replaced(tool_node, name) for name in calls):
+        if not all(name in tool_node.__dict__ for name in calls):
+            return False
+        for module_name, class_name, name, wrapper in (*_ERROR_SEAMS, *_CALL_SEAMS):
+            replace(_owner(module_name, class_name), name, wrapper)
     return True
 
 
 def unpatch() -> None:
     """Restore what :func:`follow` replaced. Idempotent."""
     for module_name, class_name, name, _wrapper in (*_CALL_SEAMS, *_ERROR_SEAMS):
-        if module_name not in sys.modules:
-            continue
-        owner = _owner(module_name, class_name)
-        attr = f"{_ORIGINAL_ATTR}{name}"
-        original = owner.__dict__.get(attr)
-        if original is not None:
-            setattr(owner, name, original)
-            delattr(owner, attr)
+        if module_name in sys.modules:
+            restore(_owner(module_name, class_name), name)

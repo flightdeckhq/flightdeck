@@ -45,7 +45,7 @@ Flightdeck does not guess at a URL that programs read differently: one with a ba
 
 ### A credential in a command
 
-An address is stored with every MCP event and shown in the dashboard, so Flightdeck replaces a credential among a command's arguments, in events and in entries alike. `npx mcp-remote https://host/mcp --header "Authorization: Bearer abc123"` is stored as `npx mcp-remote https://host/mcp --header Authorization: <redacted>`, and an entry for it applies whatever the credential is. To write one, type the command with quotes around each argument that has a space in it, or copy the address from a session's **MCP SERVERS** panel. The dialog's live preview shows the address that the entry is for.
+An address is stored with every MCP event and shown in the dashboard, so Flightdeck replaces a credential among a command's arguments, in events and in entries alike. `npx mcp-remote https://host/mcp --header "Authorization: Bearer abc123"` is stored as `npx mcp-remote https://host/mcp --header Authorization: <redacted>`, and an entry for it applies whatever the credential is. To write one, type the command with quotes around each argument that has a space in it. The dialog's live preview shows the address that the entry is for.
 
 What is replaced:
 
@@ -54,10 +54,16 @@ What is replaced:
 - what follows `Bearer`, and the Base64 that follows `Basic`, anywhere;
 - in a URL, `postgres://` and others included, the user name and the password, the values of the query, and the fragment.
 
-Two things follow:
+A host, an option and a URL stay, so an entry for one server does not apply to a server at another host, or to one that is started with another option or another command of a shell.
+
+Three things follow:
 
 - **Some credentials are not found:** one that stands by itself (`npx srv abc123`), in the path of a URL, after an option whose name does not say so (`-p abc`, `--user name:abc`), or inside a larger value, such as JSON (`--config {"apiKey":"abc"}`) or a connection string. Put such a credential into the server's `env`, which is not sent, or write a reference, `${NAME}`, which is kept as it is.
-- **Some other values are replaced too,** such as an ordinary header or `?project=one`. Two servers that differ in nothing else have one address, so one entry applies to both.
+- **Some other values are replaced too,** such as an ordinary header or `?project=one`, and the word after a flag whose name says credential (`--auth main.js`). Two servers that differ in nothing else have one address, so one entry applies to both.
+- **Some commands cannot be read.** Flightdeck shows such a command as its program alone, `npx <redacted>`, and no new entry applies to it: in allowlist mode the sensor refuses the server and the Claude Code plugin asks, and in blocklist mode it is reached. These are:
+  - commands of more than 8,192 bytes, or with more than four levels of quotes in quotes;
+  - lines for a shell (after `-c` or `/c`) in which a credential holds a character that can start another command, as in `sh -c "API_KEY=abc;srv"`. Put a space before the `;`, or write `${API_KEY}` or `$(cat key.txt)` for the credential, which is kept as it is;
+  - commands whose configuration has the two words of a credential as two arguments, as in `["srv", "--auth", "Bearer", "abc"]`. Write them as one, `"Bearer abc"`.
 
 ### Entries saved with a credential in a command
 
@@ -80,7 +86,7 @@ They keep applying to the servers they name, also those for a `ws://` or `wss://
 - **Some spellings are refused when you type them again:** an IPv6 address without its brackets, a host in Unicode, `127.1` and other short forms of an IPv4 address, an IPv6 zone (`%eth0`), a port over 65535, a backslash. Write the address as in the table; for `127.1`, write `127.0.0.1`. The message names the entry.
 - **An agent's server whose own URL has one of these spellings**, brackets aside, is one Flightdeck does not guess at. A deny entry blocks it. For an allow entry to apply, correct the URL in the agent's configuration, with an international host in its `xn--` form.
 
-**The preview** (Policies → MCP Protection, and `/v1/mcp-policies/resolve`) does not know an agent's environment variables. It finds an entry with a reference for the same text only, not for the value, and can say otherwise than the agent decides where the value matters. For a URL or a command it does not find a deny entry for the name the server reports either: there the preview, and the policy shown beside a server in a session's details, can say allow where the sensor refuses. For a command with a credential it says what an updated client decides, not one of version 0.12.2 or earlier. There it finds an entry saved with a credential for the same command with any credential, while an agent applies it only with that one, and it can miss one whose credential has a space in it.
+**The preview** (Policies → MCP Protection, and `/v1/mcp-policies/resolve`) does not know an agent's environment variables. It finds an entry with a reference for the same text only, not for the value, and can say otherwise than the agent decides where the value matters. For a URL or a command it does not find a deny entry for the name the server reports either: there the preview, and the policy shown beside a server in a session's details, can say allow where the sensor refuses. For a command with a credential it says what an updated client decides, not one of version 0.12.2 or earlier. There it finds an entry saved with a credential for the same command with any credential, while an agent applies it only with that one, and it can miss one whose credential has a space in it. For a command that cannot be read it gives the answer of the mode, and does not find an entry that version 0.12.2 or earlier saved for it, which an agent does.
 
 ## Configuration
 

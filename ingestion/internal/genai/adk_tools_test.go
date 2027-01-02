@@ -249,4 +249,14 @@ func TestADKToolOutputHidesAProvidersRefusal(t *testing.T) {
 			t.Errorf("a %s holds the refusal", ev.EventType)
 		}
 	}
+
+	// A failed tool whose span gives no id is found by its name, and then
+	// the answers to its other calls are replaced too.
+	r = newADKRun(t)
+	r.tool("1", "ask")
+	r.call(adkCall("1", "ask", `{"q":"x"}`), adkAnswer("1", `{"result":"fine"}`))
+	failed = r.tool(adkNotSpecifiedID, "ask").SpanID
+	refused = r.span(&failed, "generate_content", OpGenerateContent, "", 1, nil)
+	r.fact(failed).Status, r.fact(refused).Status = statusError, statusError
+	wantTools(t, "a failed tool without an id", r.resolve(), map[string]string{"ask": `{"q":"x"} "<redacted>"`, "ask again": ""})
 }

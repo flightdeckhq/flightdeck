@@ -14,6 +14,7 @@ model, Credentials in a command). The other two implementations are
 from __future__ import annotations
 
 import base64
+import functools
 import re
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -90,7 +91,13 @@ _PORT_END_RE = re.compile(r":[0-9\0]*")
 _Takes = Literal["header", "host or header", "credential"]
 
 
-def without_credentials(command: str | Sequence[str], *, references: bool) -> str | None:
+# The policy is asked about a server before each request to it, in the caller's
+# call, and a process connects to few servers, each read in up to four ways.
+_KEPT_RESULTS = 64
+
+
+@functools.lru_cache(maxsize=_KEPT_RESULTS)
+def without_credentials(command: str | tuple[str, ...], *, references: bool) -> str | None:
     """``command`` with :data:`REDACTED` for each credential in it, its
     arguments joined by spaces; None when it holds none.
 

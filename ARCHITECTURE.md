@@ -17034,16 +17034,17 @@ entry in that form applies to all of them.
 
 **Stored form.** The API never expands a reference: the environment that
 counts is the agent's, not the server's. On save it stores the match form of
-a text with neither a reference nor a credential. A URL with references, and an entry that could be
-a URL (step 1), keeps them as typed, defaults included, and loses its query,
+a text with neither a reference nor a credential. A URL with references, and
+an entry that could be a URL (step 1), keeps them as typed, defaults included,
+and loses its query,
 fragment and user-info as the shown form does: what the variable holds is
 known to the agent only, and what follows it may be a password. A default is
 not looked into, because without a part of it the entry would name another
 server: `${BASE:-https://user:pw@host}/mcp` is stored and returned as it is,
 so a default must not hold a credential. A command in which a credential is
 found is stored with `<redacted>` for it, its references as typed elsewhere;
-another command with references is kept as
-typed, trimmed. Storing a stored form changes nothing. It answers 400, naming
+another command with references is kept as typed, trimmed. Storing a stored
+form changes nothing. It answers 400, naming
 the entry, to a URL it cannot read, to a `named://` address whose authority it
 does not know or that has no name, to `named://unreadable/...`, and to an
 entry that repeats another's server and name.

@@ -23,7 +23,7 @@ from flightdeck_sensor.core.tool_capture import REDACTED
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["REDACTED", "REF", "WHITESPACE", "Reading", "read_command"]
+__all__ = ["REDACTED", "REF", "WHITESPACE", "Reading", "is_too_long", "read_command"]
 
 # All the identity algorithm calls whitespace. ``str.strip()`` and ``\s`` also
 # take characters the other languages' versions do not.
@@ -179,6 +179,12 @@ def read_command(command: str | tuple[str, ...], *, references: bool) -> Reading
         return Reading(_without_arguments(command), read=False)
 
 
+def is_too_long(command: str | tuple[str, ...]) -> bool:
+    """Whether a command has more bytes than are read."""
+    text = command if isinstance(command, str) else " ".join(command)
+    return len(text) > _MAX_BYTES or len(text.encode("utf-8", "surrogatepass")) > _MAX_BYTES
+
+
 def _without_arguments(command: str | tuple[str, ...]) -> str:
     """The program, when its name holds nothing that looks like a credential."""
     first = _WORD_RE.search(command if isinstance(command, str) else " ".join(command))
@@ -195,7 +201,7 @@ def _without_credentials(command: str | tuple[str, ...], references: bool) -> st
         # Read once as they are, which says where one with a space in it ends.
         text, words = " ".join(command), command
     for _ in range(_MAX_READINGS):
-        if len(text) > _MAX_BYTES or len(text.encode("utf-8", "surrogatepass")) > _MAX_BYTES:
+        if is_too_long(text):
             raise _UnreadError
         reader = _Reader(references)
         line = (

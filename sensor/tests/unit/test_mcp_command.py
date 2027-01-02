@@ -217,6 +217,14 @@ def test_a_value_of_a_variable_is_replaced_in_the_replaced_form_only() -> None:
     )
 
 
+def test_a_command_that_is_too_long_as_given_has_no_replaced_form() -> None:
+    """Also when its references stand for less: it is not expanded to see that."""
+    command = ("srv", "--token", "sk-SECRET", "${DIR:-" + "a" * mcp_command._MAX_BYTES + "}")
+    assert replaced_form(command, {"DIR": "/srv"}) is None
+    assert replaced_form((*command[:3], "${DIR}"), {"DIR": "/srv"}) is not None
+    assert replaced_form((*command[:3], "${DIR}"), {"DIR": command[3]}) is None
+
+
 def _longest(text: str) -> str:
     return "--token x " + text * ((mcp_command._MAX_BYTES - 30) // len(text.encode()))
 

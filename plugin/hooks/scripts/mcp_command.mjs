@@ -135,6 +135,11 @@ export function readCommand(command, { references }) {
   }
 }
 
+/** Whether a command, as readCommand() takes it, has more bytes than are read. */
+export function isTooLong(command) {
+  return Buffer.byteLength(textOf(command)) > MAX_BYTES;
+}
+
 /** The program, when its name holds nothing that looks like a credential. */
 function withoutArguments(command) {
   const [first] = textOf(command).match(new RegExp(WORD_RE.source)) ?? [];
@@ -152,7 +157,7 @@ function withoutCredentials(command, references) {
   // in it ends.
   let given = Array.isArray(command) ? command : null;
   for (let reading = 0; reading < MAX_READINGS; reading++) {
-    if (Buffer.byteLength(text) > MAX_BYTES) throw new UnreadError();
+    if (isTooLong(text)) throw new UnreadError();
     const reader = new Reader(references);
     const line = given ? reader.line(given, ARGUMENT) : reader.line(words(text), UNKNOWN);
     if (reader.held && line !== text) result = text = line;

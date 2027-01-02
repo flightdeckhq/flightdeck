@@ -112,6 +112,14 @@ it("a command is shown without its arguments when the rule fails", () => {
   assert.equal(replaced, null);
 });
 
+// Also when its references stand for less: it is not expanded to see that.
+it("a command that is too long as given has no replaced form", () => {
+  const long = `\${DIR:-${"a".repeat(8192)}}`;
+  assert.equal(replacedForm(["srv", "--token", "sk-SECRET", long], { DIR: "/srv" }), null);
+  assert.notEqual(replacedForm(["srv", "--token", "sk-SECRET", "${DIR}"], { DIR: "/srv" }), null);
+  assert.equal(replacedForm(["srv", "--token", "sk-SECRET", "${DIR}"], { DIR: long }), null);
+});
+
 // An entry is for every server with the same address, so an argument that is
 // left out of one must not name another host or be another option.
 it("nothing that says where a command connects is replaced", () => {

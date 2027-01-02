@@ -31,6 +31,7 @@ from flightdeck_sensor.interceptor.mcp_command import (
     REDACTED,
     REF,
     WHITESPACE,
+    is_too_long,
     read_command,
 )
 
@@ -144,6 +145,8 @@ def replaced_form(command: Address, env: Mapping[str, str] | None) -> str | None
     it, also for one that a reference stands for. ``None`` for a command that
     holds none, and for one that cannot be read, which is known by its match form
     alone."""
+    if is_too_long(command):
+        return None  # not expanded to find that out, which can take long by itself
     if isinstance(command, str):
         command = _drop_stdio_prefix(_expand(_COMMAND_VAR_RE, command, env).strip(WHITESPACE))
     else:

@@ -20,7 +20,7 @@
 
 import { createHash } from "node:crypto";
 
-import { readCommand, REDACTED, REF } from "./mcp_command.mjs";
+import { isTooLong, readCommand, REDACTED, REF } from "./mcp_command.mjs";
 
 const NAMED_PREFIX = "named://";
 const STDIO_PREFIX = "stdio://";
@@ -120,6 +120,8 @@ export function matchForm(text, kind, env) {
  * @returns {string|null}
  */
 export function replacedForm(command, env) {
+  // Not expanded to find that out, which can take long by itself.
+  if (isTooLong(command)) return null;
   const expanded = Array.isArray(command)
     ? command.map((argument) => expand(COMMAND_VAR_RE, argument, env))
     : dropStdioPrefix(trim(expand(COMMAND_VAR_RE, command, env)));

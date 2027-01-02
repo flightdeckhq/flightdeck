@@ -17057,7 +17057,7 @@ call through. So there are limits:
 
 | Limit | Value | Why |
 |---|---|---|
-| Length, in bytes of UTF-8, of the command as given and as written with `<redacted>` | 8,192 | The longest line `cmd.exe` takes, and far more than a server needs |
+| Length, in bytes of UTF-8, of the command as given, with its references expanded, and as written with `<redacted>` | 8,192 | The longest line `cmd.exe` takes, and far more than a server needs |
 | Command lines nested in an argument | 4 | Each level has to escape the quotes of the one inside it, so nobody writes more than two or three |
 | How often a command is read | 4 | The last time shows that nothing is left; more than one before it only take off quotes within quotes |
 

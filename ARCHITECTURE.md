@@ -2479,7 +2479,8 @@ What the adapter reads:
   with `steps` rebuilt from the step events: text joined, argument
   fragments joined and parsed, a thought's summary and signature kept,
   any other piece kept whole. A turn that names
-  `previous_interaction_id` stores what that request carried.
+  `previous_interaction_id` stores what that request carried. The Prompts
+  tab shows it in these terms (see Session drawer, the Prompts tab).
 
 An interaction error names its cause in a string code, which decides the
 `error_type` ahead of the HTTP status. One table serves the three places
@@ -13630,7 +13631,32 @@ counts the event's `tokens_input` and `tokens_output` are made of). The
 rest of the usage, safety ratings, grounding and citation metadata are
 in the JSON view only. Every field is read under its REST API name and its
 snake_case one, since the body's spelling differs by SDK release and
-platform, and the JSON view shows each box's piece as stored. A tool call's content (the sensor's `tool_call`,
+platform, and the JSON view shows each box's piece as stored.
+An Interactions API call is stored under `google` too, in other shapes (see
+google-genai (Gemini), Interactions), and has a view of its own. The viewer
+knows it by the answer, whose `object` is `interaction` or which has `steps`,
+and when no answer was stored by the request: an `input` that is a text, or
+an input entry or a tool with a `type`, none of which a `generateContent`
+body has. It shows System instruction, Input (a text as written, one content
+in one box, a list of contents or of steps as one box each), Tools and
+Response, whose steps are in order, each under its `type` as the API names
+it. A `user_input`, `model_output` or `system_input` shows its contents:
+text, and media as a placeholder naming its type, MIME type, size and where
+it is, never its bytes. A `thought` shows its summary in the secondary text
+colour, or `(no summary)`. A `function_call` or `mcp_server_tool_call` shows
+in the box every call does, by the tool's name; a call of a tool Google hosts
+(`google_search_call`, `url_context_call`, ...) shows its arguments as
+fields. A result step names the tool it answers (its `name`, else the call
+its `call_id` names) over its `result`, or says `(no result)`. A field no
+other place shows follows as a labelled field (`server_name`, `search_type`,
+a true `is_error`, a step's `error`), a `signature` is marked `signature ·
+opaque bytes, in JSON`, and a step of a type the viewer does not know is its
+JSON. Under the steps, or `(no steps)`, stand the `status` when it is not
+`completed`, the `errors`, and the token line, which counts as the event's
+`tokens_input` and `tokens_output` do. A function tool is one box by its
+name, any other tool one box by its `type` with its settings. Citations
+(`annotations`), ids and the rest of the usage are in the JSON view only.
+A tool call's content (the sensor's `tool_call`,
 `mcp_tool_call` and `mcp_prompt_get`, and Claude Code's `tool_call`
 over OpenTelemetry) shows its stored `tool_input` as Arguments and its
 `tool_output` as Result, an object as labelled fields, text as written
@@ -13709,14 +13735,25 @@ description or parameter type, or as a token count is shown in that place
 as its JSON, and a Responses input item with such a role is shown whole as
 its JSON. Those two views read such a field as absent: a role reads
 `message_0` in an OpenTelemetry call and is left out in a Gemini one, a
-parameter's type reads `any`, a Gemini token count is left out; and in
-every view the box of a call to a tool whose name is no text reads `tool`
-(`function` in a Responses call). The box's JSON view has the value.
+parameter's type reads `any`, a Gemini token count is left out. In every
+view a parameter with several types reads each in the schema's order
+(`string | null`), and a call to a tool whose name is no text shows, in its
+box and in the label of the result that answers it, the `name` an object in
+its place holds, else the value as its JSON; only a call that names nothing
+reads `tool` (`function` in a Responses call). The box's JSON view has the value.
 `messages` or `tools` stored as something other than a list are shown in
 the list's place, in one box, as sent; in an OpenTelemetry call with
 nothing else to show they are among its stored fields. When they hold
 nothing (null, `{}`, an empty text) they show no section, as an empty
 list does.
+
+Length is bounded too: a list (messages, input items, contents, steps,
+output items, tools, and the parts or blocks of one message) draws its first
+200 entries (`ENTRIES_DRAWN`) and then a button, "Show 200 more messages
+(1,800 not shown)", that draws as many more at each press and moves keyboard
+focus to the first it added. A section's title counts every entry. One event
+holds tens of thousands of short messages, and a box for each would keep the
+page from answering for seconds.
 
 Depth is bounded, because indentation grows with it and a page nested
 thousands of boxes deep ends the browser's tab: a value whose indentation

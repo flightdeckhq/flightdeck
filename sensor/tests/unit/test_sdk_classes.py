@@ -153,7 +153,12 @@ def marked():
             name = each.__module__ if isinstance(each, type) else each.__name__
             if str(name).split(".")[0] in ("flightdeck_sensor", "tests"):
                 continue
-            if any(str(key).startswith("_flightdeck") for key in dict(vars(each))):
+            if any(
+                str(key).startswith("_flightdeck")
+                or isinstance(value, types.FunctionType)
+                and "_flightdeck_replaced" in vars(value)
+                for key, value in dict(vars(each)).items()
+            ):
                 yield each
 
 

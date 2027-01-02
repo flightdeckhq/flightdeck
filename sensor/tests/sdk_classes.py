@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 # Module -> the classes in it the sensor patches. Several names are there on
 # some releases only.
 CLASSES: dict[str, tuple[str, ...]] = {
+    "agents.exceptions": ("ToolTimeoutError",),
     "agents.guardrail": ("InputGuardrail", "OutputGuardrail"),
     "agents.run": ("AgentRunner",),
     "agents.tool_guardrails": ("ToolInputGuardrail", "ToolOutputGuardrail"),
@@ -33,10 +34,14 @@ CLASSES: dict[str, tuple[str, ...]] = {
     "claude_agent_sdk._internal.client": ("InternalClient",),
     "claude_agent_sdk.client": ("ClaudeSDKClient",),
     "crewai.agent.core": ("Agent",),
+    "crewai.agents.agent_executor": ("AgentExecutor",),
+    "crewai.tools.base_tool": ("BaseTool", "Tool"),
     "google.adk.runners": ("Runner",),
     "google.genai._gaos.interactions": ("Interactions", "AsyncInteractions"),
     "google.genai.models": ("Models", "AsyncModels"),
+    "langchain_core.tools.base": ("BaseTool",),
     "langgraph.graph.state": ("StateGraph",),
+    "langgraph.prebuilt.tool_node": ("ToolNode",),
     "langgraph.pregel.main": ("Pregel",),
     "mcp.client.client": ("Client",),
     "mcp.client.session": ("ClientSession",),
@@ -50,6 +55,10 @@ CLASSES: dict[str, tuple[str, ...]] = {
 
 # Module -> the functions in it the sensor patches.
 FUNCTIONS: dict[str, tuple[str, ...]] = {
+    "agents.util._error_tracing": ("attach_error_to_current_span",),
+    "crewai.agents.step_executor": ("execute_single_native_tool_call",),
+    "crewai.utilities.agent_utils": ("execute_single_native_tool_call",),
+    "langchain_core.tools.base": ("_handle_tool_error", "_handle_validation_error"),
     "litellm": (
         "completion",
         "acompletion",

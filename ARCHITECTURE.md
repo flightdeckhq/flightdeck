@@ -292,6 +292,7 @@ flightdeck/
 │   │   │   ├── containers.py   # One-step copy of a dict other code may be writing into
 │   │   │   ├── faults.py       # The log line of a fault the sensor caught: class name and place, never its text
 │   │   │   ├── tool_capture.py # event_content envelope for a captured tool call (MCP, LLM-side, Agent SDK)
+│   │   │   ├── tool_runs.py   # Keeps a local tool's tool_call until the tool has run, and adds how it ended
 │   │   │   └── import_hook.py  # sys.meta_path finder: runs patch() for an SDK as the application imports it
 │   │   ├── transport/
 │   │   │   ├── client.py       # ControlPlaneClient + EventQueue (drain + directive threads; the drain thread ends the session for a signal)
@@ -311,7 +312,10 @@ flightdeck/
 │   │   │   ├── mcp_identity.py # MCP server identity: match and shown forms + SHA-256 fingerprint
 │   │   │   ├── tool_credentials.py # Keeps the credentials a request gives its hosted tools out of captured content
 │   │   │   ├── crewai.py       # CrewAI Agent.execute_task patch → one child session per agent turn
+│   │   │   ├── crewai_tools.py # How a tool a CrewAI agent ran ended, on its tool_call
+│   │   │   ├── _replaced.py    # Replaces a framework's function or method, and puts it back
 │   │   │   ├── langgraph.py    # LangGraph StateGraph.add_node and Pregel.stream/astream patches → one child session per run of a hand-built graph's node and per graph run started inside another
+│   │   │   ├── langgraph_tools.py # How a tool a ToolNode ran ended, on its tool_call
 │   │   │   ├── llama_index.py  # LlamaIndex instrumentation span handler → one child session per agent of an agent workflow run
 │   │   │   ├── openai_agents.py # OpenAI Agents SDK wrap → one child session per agent, hand-offs, guardrail tripwires
 │   │   │   ├── _double_count.py # Whether a framework's OpenTelemetry exporter reports to this sensor's server too (OpenAI Agents, ADK)
@@ -345,6 +349,7 @@ flightdeck/
 │           ├── test_containers_changed_while_read.py
 │           ├── test_context.py
 │           ├── test_credentials_in_later_content.py
+│           ├── test_crewai_tools.py
 │           ├── test_cross_agent_messages.py
 │           ├── test_custom_directives.py
 │           ├── test_deferred_stream_unread.py
@@ -362,6 +367,7 @@ flightdeck/
 │           ├── test_interceptor_langgraph.py
 │           ├── test_interceptor_litellm.py
 │           ├── test_interceptor_litellm_routes.py
+│           ├── test_langgraph_tools.py
 │           ├── test_lazy_patch.py
 │           ├── test_llm_event_enrichment.py
 │           ├── test_mcp_2x_paths.py
@@ -397,6 +403,7 @@ flightdeck/
 │           ├── test_subagent_calls.py
 │           ├── test_tool_capture_destination.py
 │           ├── test_tool_credentials.py
+│           ├── test_tool_runs.py
 │           └── test_transport.py
 │
 ├── ingestion/                  # Ingestion API (Go)
@@ -2579,11 +2586,11 @@ the run going to both (see Sub-agent framework coverage).
 | Framework | Native: LLM calls | Native: structure | OTLP GenAI | What each path gives |
 |---|---|---|---|---|
 | LangChain | yes | yes, for an agent run inside another graph run | no | Native: the `ChatAnthropic`, `ChatOpenAI`, `ChatGoogleGenerativeAI` and `OpenAIEmbeddings` calls (see LLM call paths below). An agent built with `create_agent` runs on LangGraph; its model, tool and middleware nodes are the agent's own steps, which the LangGraph wrap leaves alone, so a top-level agent run is the sensor's session alone. An agent run started inside another graph run or a child (an agent used as a tool, an agent used as a node) is one child session, named after the agent (see LangGraph graphs) |
-| LangGraph | yes | yes, for the nodes of a graph built by hand and for graph runs inside another | no | Native: a child session per run of each node of a graph the application builds (a function or a Runnable, its own `ToolNode` included), role from the node name, and per graph run started inside another graph run or a child (a compiled graph used as a node, a graph invoked from a node or a tool), role from the run's name; each nested under the child it runs in. `create_agent`'s steps and generator nodes open none, and a top-level graph run opens none (see LangGraph graphs) |
-| CrewAI 1.14+ | yes on its OpenAI, Anthropic and Gemini (`google.genai`; verified live on 1.15) providers and the litellm fallback; no on its Azure (`azure-ai-inference`) and Bedrock (boto3) providers | yes | no | Native: a child session per `Agent.execute_task`, role from `Agent.role` |
+| LangGraph | yes | yes, for the nodes of a graph built by hand and for graph runs inside another | no | Native: a child session per run of each node of a graph the application builds (a function or a Runnable, its own `ToolNode` included), role from the node name, and per graph run started inside another graph run or a child (a compiled graph used as a node, a graph invoked from a node or a tool), role from the run's name; each nested under the child it runs in. `create_agent`'s steps and generator nodes open none, and a top-level graph run opens none. Each tool a `ToolNode` runs with its time and its failure (see LangGraph graphs) |
+| CrewAI 1.14+ | yes on its OpenAI, Anthropic and Gemini (`google.genai`; verified live on 1.15) providers and the litellm fallback; no on its Azure (`azure-ai-inference`) and Bedrock (boto3) providers | yes | no | Native: a child session per `Agent.execute_task`, role from `Agent.role`; each tool its agents run with its time and its failure (see CrewAI tools) |
 | Claude Agent SDK (Python) | yes | its own session per run | no | Native: a `claude_agent_sdk` session per run, read from the SDK's message stream and its tool callbacks, with directives and the MCP policy applied through its hooks (see Claude Agent SDK). The TypeScript SDK reports through Claude Code's own OpenTelemetry (OTLP ingest > Dialects) |
 | Google ADK 2.13+ | yes on its default `Gemini` model (google-genai) in either of its modes (`generateContent`, or the Interactions API with `use_interactions_api`), on `LiteLlm` and on its `Claude` / `AnthropicLlm` models (Anthropic SDK) | yes | yes | Native: a child session per sub-agent run (an agent reached by transfer, a workflow agent's sub-agent, an `AgentTool`'s agent), with its hand-offs, enforced per session; the root agent is the sensor's session (see Google ADK). OTLP: agents, model calls and tool calls, observe only |
-| OpenAI Agents SDK 0.6+ | yes (Responses tool items become `tool_call` events); not over the Responses WebSocket transport | yes | yes, through `opentelemetry-instrumentation-openai-agents-v2` | Native: a child session per agent and per agent used as a tool, hand-offs and guardrail tripwires, enforced per session (see Sub-agent framework coverage). OTLP: agents, hand-offs, model and tool calls, observe only |
+| OpenAI Agents SDK 0.6+ | yes (Responses tool items become `tool_call` events); not over the Responses WebSocket transport | yes | yes, through `opentelemetry-instrumentation-openai-agents-v2` | Native: a child session per agent and per agent used as a tool, hand-offs and guardrail tripwires, each function tool with its time and its failure, enforced per session (see Sub-agent framework coverage). OTLP: agents, hand-offs, model and tool calls, observe only |
 | Microsoft Agent Framework | yes through its OpenAI and Azure OpenAI chat clients (`agent-framework-openai`), its Foundry chat clients (`FoundryChatClient`, `FoundryAgentChatClient`, `AzureAIClient`, on the OpenAI client `azure-ai-projects` returns) and its Anthropic client (`agent-framework-anthropic`); not on `AzureAIAgentClient`, whose model calls the Azure AI Agent Service makes server-side, or on the `azure-ai-inference` embedding clients | planned | no: its GenAI spans are not mapped | Native (planned): a child session per agent run and workflow hand-off |
 | LlamaIndex | yes (`llama-index-llms-anthropic`, `llama-index-llms-openai`) | yes, on llama-index-core 0.14+ | no | Native: a child session per agent of an agent workflow run (`FunctionAgent`, `ReActAgent`, `CodeActAgent`, `AgentWorkflow`), role from the agent's name, with its hand-offs; its LLM and tool calls stay on the sensor's session, as for CrewAI and LangGraph (see LlamaIndex agent workflows) |
 | Deep Agents | yes through LangChain | yes | no | Native: a child session per sub-agent run its `task` tool starts (a declared sub-agent, a `CompiledSubAgent`, parallel calls included), named after the sub-agent, through the LangGraph wrap; the main agent is the sensor's session, as for any top-level `create_agent` run (see LangGraph graphs) |
@@ -2912,6 +2919,32 @@ a Stop on its root, so the calls stay on the sensor's session. A child
 that carries no calls says `supports_directives=false` in its context:
 its start's response is discarded, and a Stop on it would do nothing.
 
+#### CrewAI tools
+
+CrewAI gives the model its agent's tools as functions, and the agent's
+executor runs the ones the response asks for. During `Agent.execute_task`
+and `aexecute_task` the wrap keeps each such call's `tool_call` until the
+tool has run, and adds how long it took and, when it failed, with which
+exception (see `tool_call` > How a local tool ended); a co-worker's tools
+and the delegation that reached it are each followed. Patched with the
+wrap are the executor's `_execute_single_native_tool_call` and the
+function `execute_single_native_tool_call` a planning agent's steps use,
+which run one call and know its id, and `BaseTool.run` and `Tool.run`,
+which run the tool itself. The time is that of the tool alone: the hooks
+an application puts before and after a tool call are not in it. CrewAI
+turns what a tool raises into text for the model and goes on, so the
+exception is read where it leaves the tool. A tool that returns a
+`ToolFailure`, CrewAI's way to report that it did not do its work, has
+failed too, with `CrewAIToolError`.
+
+Sent as the model asked for it, without an outcome: a call whose tool does
+not run (a hook blocked it, CrewAI's cache answered, its arguments did not
+parse, its usage limit was reached), and a call of an MCP server's tool,
+whose `mcp_tool_call` has the outcome. An agent run outside a task
+(`Agent.kickoff`) is not followed: its calls are sent with the response. A
+model without tool calling asks for its tools in text, which gives rise to
+no `tool_call`.
+
 #### LangGraph graphs
 
 `patch()` (`Provider.LANGGRAPH`) wraps `StateGraph.add_node`, so each
@@ -3107,6 +3140,28 @@ inside another graph run:
   waits for the start. The
   model, tool and MCP calls of a node or a run stay on the sensor's
   session (see Which session a sub-agent's calls land on above).
+- **Tools.** A graph with a `ToolNode` (the `tools` node of a
+  `create_agent` or Deep Agents graph, or one the application adds) runs
+  the tools its model asks for, and each one's `tool_call` says how long
+  the tool ran and, when it failed, with which exception (see `tool_call`
+  > How a local tool ended); a top-level run's too, though it opens no
+  child. `ToolNode._run_one` and `_arun_one` are patched on the first run
+  of such a graph: they run one call, a middleware's `wrap_tool_call` and
+  its retries included, so a tool run again with success did not fail and
+  its time covers every attempt, as it does when the node's own retry
+  policy runs it again. A call failed when the node answers the model with
+  an error message or when its exception leaves the node. Which exception
+  it was is read where the tool raises it (`BaseTool.run` and `arun`) or
+  answers for it itself (`handle_tool_error`, `handle_validation_error`);
+  an error message with no exception behind it is named
+  `LangGraphToolError`. An `interrupt()` in a tool is neither: the call is
+  sent without an outcome when the run stops for it, and the resumed run
+  adds no second one. Sent with the response, without an outcome: a call
+  that no `ToolNode` of the running graph, or of the graph it runs in,
+  executes (a node function that runs tools itself, a `ToolNode` inside a
+  pipe or called from a function), and a tool of an MCP server, from
+  `langchain-mcp-adapters` or from LangChain's own adapter
+  (`langchain.mcp`), whose `mcp_tool_call` has the outcome already.
 
 The wrap fails open: when a node cannot be wrapped it is registered as
 given, a run whose child cannot be opened runs as it would unpatched,
@@ -3217,8 +3272,40 @@ go through them), and the `run` method of `InputGuardrail`,
   `run_config.group_id`, else that of the run it is nested in.
 - **Model, tool and MCP calls** go through the patched OpenAI client and
   the MCP patch and stay on the sensor's own session, as the CrewAI and
-  LangGraph wraps leave them. A function tool adds no event of its own:
-  the model's `function_call` item is already its `tool_call`.
+  LangGraph wraps leave them.
+- **Function tools.** A function tool adds no event of its own: the
+  model's `function_call` item is already its `tool_call`. The wrap keeps
+  that event until the tool has run and adds how long it took and, when
+  it raised, the exception's class (see `tool_call` > How a local tool
+  ended). This covers the calls of a tool in the agent's `tools` that is
+  a `FunctionTool`: a decorated function, one built by hand, an agent
+  used as a tool. It does not cover a tool of an agent's MCP server,
+  whose `mcp_tool_call` has both already, a hand-off, or a tool the
+  provider hosts. The time runs from the SDK's `on_tool_start` hook, once
+  the application's own run hooks have returned, to its `on_tool_end`
+  hook, so the tool's output guardrails are in it, or to the moment the
+  tool raised. The time the agent's own hooks (`Agent.hooks`) take in
+  `on_tool_start` is in it too: the SDK runs them beside the run's hooks
+  and starts the tool when both are done. A
+  failure is read where the SDK
+  puts it on the tool's trace span (`attach_error_to_current_span`, called
+  while the exception is being handled, whether tracing is on or off),
+  since a tool's `failure_error_function` turns the exception into a
+  string for the model before any hook sees it; a tool that ran into its
+  own `timeout` has failed with `ToolTimeoutError`. A guardrail that
+  refuses a tool's output is not a failure of the tool. An exception that
+  the agent's own `on_tool_start` or an output guardrail itself raises is
+  put on the same span and ends the run, so the call is marked as failed
+  with it, though the tool did not run or did not raise. So is the call of
+  a function tool that calls another `FunctionTool` and recovers from its
+  failure: the SDK puts the inner tool's exception on the outer one's
+  span. In the oldest
+  releases (0.6) a tool whose `failure_error_function` is a coroutine
+  function is reported with its time but not as failed: the SDK tells
+  nobody. In 0.6.0 a sync tool runs on the event loop, so the times of
+  sync tools that run in parallel include each other: two of 300 ms each
+  read about 600 ms. A call that waits for an approval is sent when the
+  run stops for it, so it has no outcome even if a later run executes it.
 - **Enforcement** is per session. A model call's `pre_call` raises
   `DirectiveError` or `BudgetExceededError` out of `Runner.run` (or out
   of a streamed result's `stream_events()`). Once a shutdown directive
@@ -4936,7 +5023,8 @@ and an MCP call that errored thus land as the same row shape as a
 success with one extra field.
 
 A failed `tool_call` (one whose `payload.error` is an object, from the
-plugin's hook, from the Claude Agent SDK interceptor or from Claude
+plugin's hook, from the Claude Agent SDK interceptor, from a framework
+wrap that follows its local tools or from Claude
 Code's OTLP `tool_result`) counts as an
 error on every per-session and per-agent error count: in the session
 listing's `error_types[]` and `error_count` aggregates and its
@@ -4958,7 +5046,9 @@ OTLP is stored as a `tool_call` named `mcp_tool`, so it
 does count in `errors`. In the session drawer a
 failed `tool_call` row carries the same red error indicator as a failed
 MCP row, its detail reads `<tool> · failed`, and the expanded row lists
-the error's type, class and message.
+the error's type, class and message. A `tool_call` that carries
+`duration_ms` shows it in the detail (`<tool> · 1240ms`, `<tool> · failed
+· 1240ms`) and as the expanded row's Duration, as an MCP call does.
 
 A tool event carries an id derived from its `tool_use_id`
 (`uuid5(NAMESPACE_FLIGHTDECK,
@@ -10252,7 +10342,7 @@ would serve it or remove it.
 | `response` | model response | `{}` | `{}` | `{}` | `{}` | resource body (overflow) |
 | `input` | Responses `input`, a legacy completion's `prompt`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
 | `tool_input` | NULL | NULL | tool args | prompt args | tool input | NULL |
-| `tool_output` | NULL | NULL | tool result | rendered messages | NULL (the result is in the next call's messages) | NULL |
+| `tool_output` | NULL | NULL | tool result | rendered messages | what the framework gave the model, for a tool a framework wrap follows; else NULL (the result is in the next call's messages) | NULL |
 | `embedding_output` | NULL | output vectors, or the marker string that replaced them to fit the event size limit | NULL | NULL | NULL | NULL |
 
 The JSON type of the content's `system` picks its column: a string is
@@ -11108,7 +11198,7 @@ failed stream was billed for tokens (see `llm_error`): the provider-billed
 tokens the session and agent totals and `estimated_cost` count, so every
 server-side total of tokens agrees. The latency metrics (`latency_avg`, `latency_p50`,
 `latency_p95`) aggregate `post_call` events only; the `latency_ms` a
-plugin `tool_call` carries (the tool's own duration) is not included. An
+`tool_call` carries (the tool's own duration) is not included. An
 Agent SDK run's calls are timed from its message stream (see Sensor >
 Claude Agent SDK); its `unlisted` calls have no latency and are not
 included.
@@ -15060,6 +15150,42 @@ capture its input travels in the `event_content` envelope as
 gives a call (a chat tool call's `id`, a Responses function call's
 `call_id`, a hosted or MCP item's id) stays in-process on
 `ToolInvocation.tool_id` and is not part of the event.
+
+**How a local tool ended.** A model's response asks for a tool before the
+tool runs. When the agent's framework runs it in the same process, and
+the framework's wrap follows its tools (the OpenAI Agents SDK's,
+LangGraph's and CrewAI's: see Sub-agent framework coverage), the sensor
+keeps the call's `tool_call` until the tool has run (`core/tool_runs.py`)
+and then sends it, once, with:
+
+- `duration_ms` (integer, milliseconds) and `latency_ms` (the same
+  value): how long the tool ran;
+- `error` (object, when the tool raised, or told its framework that it
+  failed): `error_type` (`other`),
+  `error_class` (the exception's class name) and `message` (its text, cut
+  at 1000 characters plus an ellipsis, without the credentials a request
+  gave a hosted tool; `<redacted>` with `capture_prompts` off). The
+  framework usually hands the error to the model and the run goes on, so
+  the run itself has not failed;
+- under `capture_prompts`, the tool's output as `tool_output` beside the
+  `tool_input`: what the framework gave the model, for a failed tool the
+  error text it made of the exception.
+
+Its `timestamp` is then the time the tool ended, as an `mcp_tool_call`'s
+is, and `originating_event_id` still names the `post_call` whose response
+asked for it. A call whose tool has not ended is sent without these
+fields and with the time the model asked: when the run ends, fails or is
+cancelled first, and when the session ends, a SIGTERM or SIGINT
+included. A call whose tool the framework does not run after all is sent
+the same way, as soon as the wrap knows: at the agent's next model call
+when a guardrail of the OpenAI Agents SDK refused it, at once when CrewAI
+answered it without the tool. A kept call appears in the live feed when
+its tool ends, not when the model asks for it, and a process that is
+killed outright loses the call it keeps, as it loses whatever else it has
+not sent. A tool a model's response asks for that no wrap follows is
+reported as soon as the response is read, without these fields; so is a
+call the provider gives no id (a Gemini response can come without one),
+which cannot be matched to the tool that runs.
 
 For a chat completion the invocations are `choices[0].message.tool_calls`
 (`tool_name` is the function name). For the Responses API

@@ -1291,3 +1291,662 @@ def test_the_warning_names_the_instrumentation_distribution(
     with caplog.at_level(logging.WARNING):
         wrap._check_double_count(session, None)
     assert "opentelemetry-instrumentation-openai-agents-v2" in caplog.text
+
+
+# ----------------------------------------------------------------------
+# How a function tool ended, on its tool_call
+# ----------------------------------------------------------------------
+
+SECRET = "sesame"
+
+
+class _Clock:
+    """Stands in for ``time`` where tools are timed: a tool takes as long
+    as the test says."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    from flightdeck_sensor.core import tool_runs
+
+    clock = _Clock()
+    monkeypatch.setattr(tool_runs, "time", clock)
+    return clock
+
+
+@pytest.fixture
+def patched_capture_off(
+    sdk: Any, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Session, MagicMock]]:
+    from flightdeck_sensor.interceptor.openai import patch_openai_classes, unpatch_openai_classes
+
+    session, client = _session(capture_prompts=False)
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    patch_openai_classes(quiet=True)
+    wrap.patch_openai_agents(quiet=True)
+    try:
+        yield session, client
+    finally:
+        wrap.unpatch_openai_agents()
+        unpatch_openai_classes()
+
+
+def _tool(sdk: Any, name: str, body: Any, *, is_async: bool, **kwargs: Any) -> Any:
+    """A function tool running ``body``, sync or async."""
+    if is_async:
+
+        async def tool() -> str:
+            """A tool."""
+            return str(body())
+    else:
+
+        def tool() -> str:
+            """A tool."""
+            return str(body())
+
+    return sdk.function_tool(tool, name_override=name, **kwargs)
+
+
+def _run_either(sdk: Any, agent: Any, *, streamed: bool) -> Any:
+    if streamed:
+        return asyncio.run(_stream(sdk, agent))
+    return _run(sdk, agent)
+
+
+def _raises(error: BaseException) -> Any:
+    def body() -> str:
+        raise error
+
+    return body
+
+
+_BOTH_KINDS = pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+_BOTH_RUNS = pytest.mark.parametrize("streamed", [False, True], ids=["run", "run_streamed"])
+
+
+@_BOTH_KINDS
+@_BOTH_RUNS
+def test_a_tools_call_says_how_long_it_ran(
+    sdk: Any,
+    patched: tuple[Session, MagicMock],
+    responses: Any,
+    clock: _Clock,
+    is_async: bool,
+    streamed: bool,
+) -> None:
+    session, _ = patched
+
+    def slow() -> str:
+        clock.now += 30.5
+        return "done"
+
+    agent = _agent(
+        sdk,
+        "assistant",
+        tools=[
+            _tool(sdk, "quick", lambda: "here", is_async=is_async),
+            _tool(sdk, "slow", slow, is_async=is_async),
+        ],
+    )
+    _script(
+        responses,
+        [_call_item("quick", {}, "c1")],
+        [_call_item("slow", {}, "c2")],
+        [_message_item("ok")],
+    )
+    _run_either(sdk, agent, streamed=streamed)
+
+    quick, slow_call = _queued(session, "tool_call")
+    assert quick["tool_name"] == "quick"
+    assert quick["duration_ms"] == quick["latency_ms"] == 0
+    assert quick["content"]["tool_output"] == "here"
+    assert slow_call["tool_name"] == "slow"
+    assert slow_call["duration_ms"] == slow_call["latency_ms"] == 30_500
+    assert slow_call["content"]["tool_output"] == "done"
+    for call, post in zip((quick, slow_call), _queued(session, "post_call"), strict=False):
+        assert "error" not in call
+        assert call["originating_event_id"] == post["id"]
+
+
+@_BOTH_KINDS
+@_BOTH_RUNS
+@pytest.mark.parametrize("formatter", ["default", "custom", "custom_async"])
+def test_a_tool_that_raised_is_a_failed_call(
+    sdk: Any,
+    patched: tuple[Session, MagicMock],
+    responses: Any,
+    clock: _Clock,
+    is_async: bool,
+    streamed: bool,
+    formatter: str,
+) -> None:
+    """Whatever the tool's error function makes of the exception for the
+    model, the run goes on and the call says what the tool raised."""
+    session, client = patched
+
+    def custom(_ctx: Any, error: Exception) -> str:
+        return f"sorry: {error}"
+
+    async def custom_async(_ctx: Any, error: Exception) -> str:
+        return f"sorry: {error}"
+
+    kwargs = {
+        "default": {},
+        "custom": {"failure_error_function": custom},
+        "custom_async": {"failure_error_function": custom_async},
+    }[formatter]
+
+    def broken() -> str:
+        clock.now += 2
+        raise LookupError(f"no row for {SECRET}")
+
+    _script(responses, [_call_item("broken", {}, "c1")], [_message_item("I could not.")])
+    tool = _tool(sdk, "broken", broken, is_async=is_async, **kwargs)
+    _run_either(sdk, _agent(sdk, "assistant", tools=[tool]), streamed=streamed)
+
+    (call,) = _queued(session, "tool_call")
+    assert call["duration_ms"] == call["latency_ms"] == 2000
+    # What the model got: the newest releases' own wording leaves the
+    # exception's text out.
+    given = call["content"]["tool_output"]
+    if formatter == "default":
+        assert given.startswith("An error occurred")
+    else:
+        assert given == f"sorry: {LookupError(f'no row for {SECRET}')}"
+    if formatter == "custom_async" and not _tells_of_every_failure():
+        assert "error" not in call
+    else:
+        assert call["error"] == {
+            "error_type": "other",
+            "error_class": "LookupError",
+            "message": f"no row for {SECRET}",
+        }
+    # The run itself did not fail.
+    assert "state" not in _ends(client)[0]
+
+
+def _tells_of_every_failure() -> bool:
+    """Whether this release records the failure of a tool whose error
+    function is a coroutine function: the oldest ones return before."""
+    import agents.tool
+
+    return hasattr(agents.tool, "maybe_invoke_function_tool_failure_error_function")
+
+
+@_BOTH_RUNS
+def test_capture_off_sends_a_failed_tools_class_without_its_text(
+    sdk: Any, patched_capture_off: tuple[Session, MagicMock], responses: Any, streamed: bool
+) -> None:
+    session, client = patched_capture_off
+    agent = _agent(
+        sdk,
+        "assistant",
+        tools=[
+            _tool(sdk, "broken", _raises(ValueError(f"bad {SECRET}")), is_async=True),
+            _tool(sdk, "fine", lambda: f"the word is {SECRET}", is_async=False),
+        ],
+    )
+    _script(
+        responses,
+        [_call_item("broken", {}, "c1"), _call_item("fine", {}, "c2")],
+        [_message_item("ok")],
+    )
+    _run_either(sdk, agent, streamed=streamed)
+
+    calls = {c["tool_name"]: c for c in _queued(session, "tool_call")}
+    assert set(calls) == {"broken", "fine"}
+    assert calls["broken"]["error"] == {
+        "error_type": "other",
+        "error_class": "ValueError",
+        "message": "<redacted>",
+    }
+    assert "error" not in calls["fine"]
+    for call in calls.values():
+        assert isinstance(call["duration_ms"], int)
+        assert call["content"] is None
+        assert call["has_content"] is False
+    queue = session.event_queue
+    assert isinstance(queue, MagicMock)
+    sent = [c.args[0] for c in queue.enqueue.call_args_list] + _posted(client)
+    assert SECRET not in json.dumps(sent)
+
+
+@_BOTH_KINDS
+def test_parallel_tools_end_each_on_its_own(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any, is_async: bool
+) -> None:
+    """Two calls of one tool in one response, and a third that fails."""
+    session, _ = patched
+    answers = iter(["first", "second"])
+    agent = _agent(
+        sdk,
+        "assistant",
+        tools=[
+            _tool(sdk, "lookup", lambda: next(answers), is_async=is_async),
+            _tool(sdk, "broken", _raises(ValueError("boom")), is_async=is_async),
+        ],
+    )
+    _script(
+        responses,
+        [
+            _call_item("lookup", {}, "c1"),
+            _call_item("broken", {}, "c2"),
+            _call_item("lookup", {}, "c3"),
+        ],
+        [_message_item("ok")],
+    )
+    _run(sdk, agent)
+
+    calls = _queued(session, "tool_call")
+    assert sorted(c["tool_name"] for c in calls) == ["broken", "lookup", "lookup"]
+    for call in calls:
+        assert isinstance(call["duration_ms"], int)
+        assert ("error" in call) is (call["tool_name"] == "broken")
+    assert {c["content"]["tool_output"] for c in calls if c["tool_name"] == "lookup"} == {
+        "first",
+        "second",
+    }
+
+
+def _hand_built(sdk: Any) -> Any:
+    """A FunctionTool whose own code raises: no error function is asked."""
+
+    async def invoke(_ctx: Any, _arguments: str) -> str:
+        raise LookupError("gone")
+
+    return sdk.FunctionTool(
+        name="broken",
+        description="A tool.",
+        params_json_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        on_invoke_tool=invoke,
+    )
+
+
+@_BOTH_RUNS
+@pytest.mark.parametrize("kind", ["no_error_function", "hand_built"])
+def test_a_tool_whose_exception_ends_the_run_is_a_failed_call(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any, kind: str, streamed: bool
+) -> None:
+    session, client = patched
+    tool = (
+        _hand_built(sdk)
+        if kind == "hand_built"
+        else _tool(
+            sdk, "broken", _raises(LookupError("gone")), is_async=True, failure_error_function=None
+        )
+    )
+    _script(responses, [_call_item("broken", {}, "c1")])
+    with pytest.raises(sdk.UserError):
+        _run_either(sdk, _agent(sdk, "assistant", tools=[tool]), streamed=streamed)
+    if streamed:
+        assert session.wait_child_posts(timeout=5)
+
+    (call,) = _queued(session, "tool_call")
+    assert call["error"]["error_class"] == "LookupError"
+    assert call["error"]["message"] == "gone"
+    assert isinstance(call["duration_ms"], int)
+    assert call["content"]["tool_output"] is None
+    assert _ends(client)[0]["state"] == "error"
+
+
+@_BOTH_RUNS
+def test_cancelling_a_run_leaves_the_call_the_model_asked_for(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any, streamed: bool
+) -> None:
+    session, _ = patched
+    _script(responses, [_call_item("wait_forever", {}, "c1")])
+
+    async def go() -> None:
+        started = asyncio.Event()
+        agent = _agent(sdk, "waiter", tools=[_waiting_tool(sdk, started)])
+        if streamed:
+            result = sdk.Runner.run_streamed(agent, "go")
+            task: Any = wrap._run_loop_task(result)
+        else:
+            task = asyncio.create_task(sdk.Runner.run(agent, "go"))
+        await started.wait()
+        # The tool is running: its call waits for it.
+        assert _queued(session, "tool_call") == []
+        task.cancel()
+        await asyncio.wait([task])
+        await asyncio.sleep(0)
+
+    asyncio.run(go())
+    assert session.wait_child_posts(timeout=5)
+    (call,) = _queued(session, "tool_call")
+    assert call["tool_name"] == "wait_forever"
+    assert "duration_ms" not in call
+    assert "error" not in call
+    assert call["content"]["tool_input"] == {}
+
+
+def test_the_sessions_end_leaves_the_call_of_a_running_tool(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any
+) -> None:
+    session, _ = patched
+    _script(responses, [_call_item("ends_the_session", {}, "c1")], [_message_item("ok")])
+    tool = _tool(sdk, "ends_the_session", session.end, is_async=True)
+    _run(sdk, _agent(sdk, "assistant", tools=[tool]))
+    (call,) = _queued(session, "tool_call")
+    assert "duration_ms" not in call
+
+
+def test_an_agent_used_as_a_tool_and_its_own_tools_have_their_outcomes(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any, clock: _Clock
+) -> None:
+    session, _ = patched
+
+    def dig() -> str:
+        clock.now += 1
+        raise ValueError("nothing there")
+
+    expert = _agent(sdk, "expert", tools=[_tool(sdk, "dig", dig, is_async=False)])
+    lead = _agent(
+        sdk, "lead", tools=[expert.as_tool(tool_name="ask_expert", tool_description="Ask.")]
+    )
+    _script(
+        responses,
+        [_call_item("ask_expert", {"input": "why?"}, "c1")],
+        [_call_item("dig", {}, "c2")],
+        [_message_item("unknown")],
+        [_message_item("nobody knows")],
+    )
+    _run(sdk, lead)
+
+    dig_call, ask_call = _queued(session, "tool_call")
+    assert (dig_call["tool_name"], ask_call["tool_name"]) == ("dig", "ask_expert")
+    assert dig_call["error"]["error_class"] == "ValueError"
+    assert dig_call["duration_ms"] == 1000
+    assert "error" not in ask_call
+    assert ask_call["duration_ms"] == 1000
+    assert ask_call["content"]["tool_output"] == "unknown"
+
+
+def test_an_agent_used_as_a_tool_that_fails_is_a_failed_call(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any
+) -> None:
+    """The nested run trips a guardrail of its own: for the lead agent its
+    tool failed."""
+    session, _ = patched
+    guard = sdk.InputGuardrail(guardrail_function=_tripwire(sdk, True), name="no")
+    expert = _agent(sdk, "expert", input_guardrails=[guard])
+    lead = _agent(
+        sdk, "lead", tools=[expert.as_tool(tool_name="ask_expert", tool_description="Ask.")]
+    )
+    _script(
+        responses,
+        [_call_item("ask_expert", {"input": "why?"}, "c1")],
+        [_message_item("unused or the lead's")],
+        [_message_item("the lead's")],
+    )
+    _run(sdk, lead)
+    (call,) = _queued(session, "tool_call")
+    assert call["tool_name"] == "ask_expert"
+    assert call["error"]["error_class"] == "InputGuardrailTripwireTriggered"
+
+
+def test_a_call_the_guardrail_refused_is_sent_before_the_next_model_call(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any
+) -> None:
+    tg = _tool_guardrails(sdk)
+    session, _ = patched
+
+    @tg.tool_input_guardrail
+    def refuse(data: Any) -> Any:
+        return tg.ToolGuardrailFunctionOutput.reject_content("no")
+
+    tool = _tool(sdk, "read_file", _raises(AssertionError("must not run")), is_async=True)
+    tool.tool_input_guardrails = [refuse]
+    _script(responses, [_call_item("read_file", {}, "c1")], [_message_item("I cannot.")])
+    _run(sdk, _agent(sdk, "reader", tools=[tool]))
+
+    (call,) = _queued(session, "tool_call")
+    assert "duration_ms" not in call
+    assert "error" not in call
+    queue = session.event_queue
+    assert isinstance(queue, MagicMock)
+    kinds = [c.args[0]["event_type"] for c in queue.enqueue.call_args_list]
+    assert kinds == ["pre_call", "post_call", "tool_call", "pre_call", "post_call"]
+
+
+def test_a_guardrail_that_refuses_the_output_does_not_fail_the_tool(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any
+) -> None:
+    tg = _tool_guardrails(sdk)
+    session, _ = patched
+
+    @tg.tool_output_guardrail
+    def no_leaks(data: Any) -> Any:
+        return tg.ToolGuardrailFunctionOutput.raise_exception(output_info="leak")
+
+    tool = _tool(sdk, "lookup", lambda: SECRET, is_async=True)
+    tool.tool_output_guardrails = [no_leaks]
+    _script(responses, [_call_item("lookup", {}, "c1")])
+    with pytest.raises(sdk.ToolOutputGuardrailTripwireTriggered):
+        _run(sdk, _agent(sdk, "looker", tools=[tool]))
+
+    (call,) = _queued(session, "tool_call")
+    assert isinstance(call["duration_ms"], int)
+    assert "error" not in call
+    assert SECRET not in json.dumps(call)
+
+
+@pytest.mark.parametrize("formatter", ["default", "custom"])
+def test_a_tool_past_its_timeout_is_a_failed_call(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any, formatter: str
+) -> None:
+    if not hasattr(sdk, "ToolTimeoutError"):
+        pytest.skip("this openai-agents release has no tool timeouts")
+    session, _ = patched
+
+    async def never() -> str:
+        """Never answers."""
+        await asyncio.Event().wait()
+        return "never"
+
+    kwargs = {} if formatter == "default" else {"timeout_error_function": lambda _c, _e: "late"}
+    tool = sdk.function_tool(never, timeout=0.01, **kwargs)
+    _script(responses, [_call_item("never", {}, "c1")], [_message_item("it took too long")])
+    _run(sdk, _agent(sdk, "waiter", tools=[tool]))
+
+    (call,) = _queued(session, "tool_call")
+    assert call["error"]["error_class"] == "ToolTimeoutError"
+    assert call["duration_ms"] >= 10
+    assert (call["content"]["tool_output"] == "late") is (formatter == "custom")
+
+
+def test_a_hand_off_and_a_hosted_tool_are_sent_with_the_response(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any
+) -> None:
+    session, _ = patched
+    seen: list[str] = []
+    weather = _agent(sdk, "weather")
+    triage = _agent(
+        sdk,
+        "triage",
+        handoffs=[weather],
+        tools=[_tool(sdk, "note", lambda: "noted", is_async=True)],
+    )
+    search = {
+        "id": "ws_1",
+        "type": "web_search_call",
+        "status": "completed",
+        "action": {"type": "search", "query": "paris"},
+    }
+
+    class Watch(sdk.RunHooks):  # type: ignore[misc,name-defined]
+        async def on_llm_end(self, *_args: Any) -> None:
+            seen.append(",".join(c["tool_name"] for c in _queued(session, "tool_call")))
+
+    _script(
+        responses,
+        [search, _call_item("transfer_to_weather", {}, "c1")],
+        [_message_item("sunny")],
+    )
+    _run(sdk, triage, hooks=Watch())
+    assert seen[0] == "web_search_call,transfer_to_weather"
+    for call in _queued(session, "tool_call"):
+        assert "duration_ms" not in call
+
+
+def test_the_callers_slow_start_hook_is_not_the_tools_time(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any, clock: _Clock
+) -> None:
+    session, _ = patched
+    ended: list[int] = []
+
+    class Slow(sdk.RunHooks):  # type: ignore[misc,name-defined]
+        async def on_tool_start(self, *_args: Any) -> None:
+            clock.now += 60
+
+        async def on_tool_end(self, _context: Any, _agent: Any, _tool: Any, result: Any) -> None:
+            ended.append(len(_queued(session, "tool_call")))
+            assert result == "ok"
+
+    _script(responses, [_call_item("quick", {}, "c1")], [_message_item("done")])
+    tool = _tool(sdk, "quick", lambda: "ok", is_async=True)
+    _run(sdk, _agent(sdk, "assistant", tools=[tool]), hooks=Slow())
+    (call,) = _queued(session, "tool_call")
+    assert call["duration_ms"] == 0
+    assert ended == [1]
+
+
+def test_tools_are_followed_with_the_sdks_tracing_on(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any
+) -> None:
+    from agents.tracing import get_trace_provider
+
+    provider = get_trace_provider()
+    processors = provider._multi_processor._processors
+    provider.set_processors([])
+    sdk.set_tracing_disabled(False)
+    try:
+        session, _ = patched
+        tool = _tool(sdk, "broken", _raises(ValueError("boom")), is_async=False)
+        _script(responses, [_call_item("broken", {}, "c1")], [_message_item("ok")])
+        _run(sdk, _agent(sdk, "assistant", tools=[tool]))
+    finally:
+        provider.set_processors(list(processors))
+        sdk.set_tracing_disabled(True)
+    (call,) = _queued(session, "tool_call")
+    assert call["error"]["error_class"] == "ValueError"
+
+
+def test_an_error_outside_a_tool_reaches_no_call(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any
+) -> None:
+    """The SDK records other failures on spans too, in and out of a run."""
+    from agents.util import _error_tracing
+
+    session, _ = patched
+
+    def inner() -> str:
+        from agents.tracing import custom_span
+
+        # A failure the tool itself handles, on a span of its own.
+        with custom_span("mine"):
+            try:
+                raise RuntimeError("handled")
+            except RuntimeError:
+                _error_tracing.attach_error_to_current_span({"message": "x", "data": None})
+        return "fine"
+
+    try:
+        raise RuntimeError("outside")
+    except RuntimeError:
+        _error_tracing.attach_error_to_current_span({"message": "x", "data": None})
+    _script(responses, [_call_item("careful", {}, "c1")], [_message_item("ok")])
+    _run(sdk, _agent(sdk, "assistant", tools=[_tool(sdk, "careful", inner, is_async=True)]))
+    (call,) = _queued(session, "tool_call")
+    assert "error" not in call
+
+
+def test_a_chat_completions_models_tools_are_followed(
+    sdk: Any, patched: tuple[Session, MagicMock], responses: Any
+) -> None:
+    """The agent on the chat completions API: the call's id is the one the
+    SDK gives the tool."""
+    import httpx
+    import openai
+    from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
+
+    session, _ = patched
+
+    def completion(message: dict[str, Any], finish: str) -> Any:
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 1,
+                "model": MODEL,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": finish,
+                        "message": {"role": "assistant", **message},
+                    }
+                ],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+            },
+        )
+
+    function = {"name": "broken", "arguments": "{}"}
+    responses.post("/chat/completions").mock(
+        side_effect=[
+            completion(
+                {
+                    "content": None,
+                    "tool_calls": [{"id": "call_1", "type": "function", "function": function}],
+                },
+                "tool_calls",
+            ),
+            completion({"content": "ok"}, "stop"),
+        ]
+    )
+    model = OpenAIChatCompletionsModel(
+        model=MODEL, openai_client=openai.AsyncOpenAI(api_key="sk-test", max_retries=0)
+    )
+    tool = _tool(sdk, "broken", _raises(ValueError("boom")), is_async=True)
+    _run(sdk, sdk.Agent(name="assistant", model=model, tools=[tool]))
+    (call,) = _queued(session, "tool_call")
+    assert call["error"]["error_class"] == "ValueError"
+
+
+def test_unpatch_restores_the_two_places_that_see_a_tool_fail(sdk: Any) -> None:
+    from agents.util import _error_tracing
+
+    original = _error_tracing.attach_error_to_current_span
+    timeout_error = getattr(sdk, "ToolTimeoutError", None)
+    init = timeout_error.__init__ if timeout_error is not None else None
+    wrap.patch_openai_agents(quiet=True)
+    try:
+        assert _error_tracing.attach_error_to_current_span is not original
+        if timeout_error is not None:
+            assert timeout_error.__init__ is not init
+            error = timeout_error(tool_name="t", timeout_seconds=1.0)
+            assert error.timeout_seconds == 1.0
+    finally:
+        wrap.unpatch_openai_agents()
+    assert _error_tracing.attach_error_to_current_span is original
+    if timeout_error is not None:
+        assert timeout_error.__init__ is init
+
+
+def test_canary_the_sdk_reports_a_failed_tool_where_the_wrap_looks(sdk: Any) -> None:
+    """A release that renames one of these leaves a failed tool unseen."""
+    import agents.tool
+    from agents.lifecycle import RunHooksBase
+    from agents.util import _error_tracing
+
+    assert callable(_error_tracing.attach_error_to_current_span)
+    assert agents.tool._error_tracing is _error_tracing
+    assert {"on_llm_start", "on_tool_start", "on_tool_end"} <= set(dir(RunHooksBase))
+    if hasattr(sdk, "ToolTimeoutError"):
+        assert "__init__" in sdk.ToolTimeoutError.__dict__

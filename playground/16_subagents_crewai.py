@@ -24,6 +24,11 @@ Assertions cover the sub-agent contract:
 * ``incoming_message.body`` round-trips the CrewAI Task description.
 * ``outgoing_message.body`` carries the Agent's return value as the
   framework produced it.
+
+A second crew, one Clerk on a session of its own, has a tool that raises
+and a tool that takes a second and a half: each ``tool_call`` lands once,
+with how long its tool ran; the failed one has the exception's class and
+text, and the crew goes on and answers.
 """
 
 from __future__ import annotations
@@ -33,12 +38,102 @@ import time
 import uuid
 
 from _helpers import (
+    MS_PER_S,
+    events_landed,
+    fetch_event_content,
     fetch_events_for_session,
     init_sensor,
     print_result,
     require_env,
     wait_for_dev_stack,
 )
+
+# The Clerk's crew: room for two tool calls and a sentence, and how long
+# its slow tool takes.
+CLERK_MAX_TOKENS = 300
+SLOW_TOOL_S = 1.5
+
+
+def _check(label: str, ok: bool, detail: object = "") -> None:
+    print_result(label, ok, 0, "" if ok else str(detail))
+    if not ok:
+        raise AssertionError(f"{label}: {detail}")
+
+
+def _run_tool_outcomes(model: str) -> None:
+    """A tool that raises and a slow one (see the module docstring), on
+    ``model``."""
+    import flightdeck_sensor
+    from crewai import LLM, Agent, Crew, Task
+    from crewai.tools import tool
+    from flightdeck_sensor import Provider
+
+    @tool("look_up_order")
+    def look_up_order(order_id: str) -> str:
+        """Look up an order by its id."""
+        raise LookupError(f"order {order_id} is not in the database")
+
+    @tool("count_stock")
+    def count_stock(item: str) -> str:
+        """Count how many of an item are in stock."""
+        time.sleep(SLOW_TOOL_S)
+        return f"12 {item} in stock"
+
+    session_id = str(uuid.uuid4())
+    init_sensor(session_id, flavor="playground-subagents-crewai")
+    flightdeck_sensor.patch(
+        providers=[Provider.CREWAI, Provider.ANTHROPIC, Provider.OPENAI], quiet=True
+    )
+    print(f"[playground:16_subagents_crewai] tool outcomes on {model}: session_id={session_id}")
+    clerk = Agent(
+        role="Clerk",
+        goal="Use each of your tools exactly once, then report",
+        backstory="A shop clerk who never calls a tool twice.",
+        tools=[look_up_order, count_stock],
+        llm=LLM(model=model, max_tokens=CLERK_MAX_TOKENS),
+        max_iter=4,
+        allow_delegation=False,
+        verbose=False,
+    )
+    task = Task(
+        description=(
+            "Call look_up_order with order_id A-17 and count_stock with item lamps, both in "
+            "your first reply and each only once, also when one fails. Then say in one "
+            "sentence what you found and what did not work."
+        ),
+        expected_output="One sentence.",
+        agent=clerk,
+    )
+    try:
+        answer = str(Crew(agents=[clerk], tasks=[task], verbose=False).kickoff())
+    finally:
+        flightdeck_sensor.teardown()
+    _check("the crew went on after its tool failed", bool(answer), answer)
+
+    calls = {e["tool_name"]: e for e in events_landed(session_id, "tool_call", 2)}
+    _check("a call of each tool", set(calls) == {"look_up_order", "count_stock"}, calls)
+    failed, slow = calls["look_up_order"], calls["count_stock"]
+    error = failed["payload"].get("error") or {}
+    _check(
+        "the failed call names the exception and its text",
+        error.get("error_class") == "LookupError"
+        and "is not in the database" in error.get("message", ""),
+        failed,
+    )
+    _check("the slow call did not fail", "error" not in slow["payload"], slow)
+    _check(
+        "each call says how long its tool ran",
+        failed["latency_ms"] < SLOW_TOOL_S * MS_PER_S <= slow["latency_ms"]
+        and all(c["payload"]["duration_ms"] == c["latency_ms"] for c in (failed, slow)),
+        (failed, slow),
+    )
+    content = fetch_event_content(slow["id"])
+    _check(
+        "the call's content has the tool's input and output",
+        content.get("tool_input") == {"item": "lamps"}
+        and content.get("tool_output") == "12 lamps in stock",
+        content,
+    )
 
 
 def main() -> None:
@@ -321,6 +416,9 @@ def main() -> None:
         )
 
     flightdeck_sensor.teardown()
+
+    for model in ("anthropic/claude-haiku-4-5-20251001", "openai/gpt-4o-mini"):
+        _run_tool_outcomes(model)
 
 
 if __name__ == "__main__":

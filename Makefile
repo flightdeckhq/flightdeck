@@ -227,7 +227,7 @@ playground-agent-handoff: ## Rule 40a playground: the sensor's agent_handoff sig
 playground-llamaindex-agents: ## Rule 40d playground: LlamaIndex FunctionAgent, AgentWorkflow hand-off and ReActAgent runs land as one child session per agent with the hand-off signal, their model and tool calls on the sensor's session. Requires OPENAI_API_KEY.
 	$(PYTHON) playground/39_llamaindex_agents.py
 
-playground-openai-agents: ## Rule 40d playground: the sensor's OpenAI Agents SDK wrap (hand-off, function tool and agent as a tool, streamed run, guardrails) against a real model. Requires OPENAI_API_KEY.
+playground-openai-agents: ## Rule 40d playground: the sensor's OpenAI Agents SDK wrap (hand-off, function tool and agent as a tool, streamed run, guardrails, a tool that fails and a slow one) against a real model. Requires OPENAI_API_KEY.
 	$(PYTHON) playground/40_openai_agents.py
 
 playground-genai-pydantic-ai: ## Rule 40a playground: Pydantic AI over OpenTelemetry, an agent running a sub-agent as a tool lands as two otlp sessions. Requires the GenAI venv + ANTHROPIC_API_KEY.

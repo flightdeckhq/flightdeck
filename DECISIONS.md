@@ -2561,3 +2561,21 @@ cloud platform's price list.
 it splits, and the sensor's `llm_error` already sends that pair as 0); the worker taking the
 platform from the session's latest `post_call`, as it does an older event's billing mode
 (wrong when a session's clients differ, and there is none when its first call fails).
+
+## D362 -- A framework tool's tool_call is sent when the tool has ended, with its outcome
+
+**Date:** 2027-01-02
+**Decision:** extends D189: still one event per call, but the `tool_call` of a tool the
+agent's framework runs in the process (OpenAI Agents SDK function tools, a LangGraph
+`ToolNode`'s tools, a CrewAI agent's tools) is kept in the sensor until the tool has run,
+then sent with `duration_ms`, `latency_ms`, the failure in `error` and, under capture, the
+output. A call whose tool does not run or does not end is sent as the model asked for it,
+when the run or the session ends at the latest.
+**Why:** sent before the tool ran, the event said neither that it raised nor how long it
+took. `mcp_tool_call` and the plugin's and the Claude Agent SDK's `tool_call` also wait for
+the outcome, and no message that arrives later amends a stored event.
+**Cost accepted:** such a call appears in the live feed when the tool ends, not when the
+model asks, and a process killed with SIGKILL during the tool loses it.
+**Rejected alternative:** sending the event at once and the outcome in a second message,
+folded in by call id (a new wire message, an update in both databases, an answer for an
+outcome that arrives first, a feed that replaces rows); a second event per run (breaks D189).

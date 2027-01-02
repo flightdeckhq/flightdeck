@@ -16,7 +16,10 @@ rows:
   under the enclosing node's child, and its node's child nests under
   the run's;
 * an interrupted node: its child closes normally, and the resumed run
-  opens a second child.
+  opens a second child;
+* a ``ToolNode``'s tools: each ``tool_call`` stored once, with how long
+  its tool ran and, for one that raised, with the exception's class, the
+  texts only with capture on.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import asyncio
 import contextlib
 import json
 import os
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -150,13 +154,13 @@ def lang() -> dict[str, Any]:
     }
 
 
-def _init(root: str) -> None:
+def _init(root: str, *, capture_prompts: bool = True) -> None:
     flightdeck_sensor.init(
         server=INGESTION_URL,
         token=TOKEN,
         session_id=root,
         agent_type="coding",
-        capture_prompts=True,
+        capture_prompts=capture_prompts,
         quiet=True,
     )
     flightdeck_sensor.patch(
@@ -325,3 +329,81 @@ def test_interrupted_node_closes_its_child_and_resume_opens_another(
     ]
     assert len(ends) == 2
     assert all("state" not in e["payload"] and "error" not in e["payload"] for e in ends)
+
+
+@pytest.mark.parametrize("capture_prompts", [True, False], ids=["capture", "no_capture"])
+def test_a_tool_nodes_tools_store_their_time_and_their_failure(
+    flavor: str, lang: dict[str, Any], capture_prompts: bool
+) -> None:
+    root = str(uuid.uuid4())
+    _init(root, capture_prompts=capture_prompts)
+
+    def find_order(order: str) -> str:
+        """Find an order."""
+        raise LookupError(f"no order {order}")
+
+    def count_orders() -> str:
+        """Count the orders."""
+        time.sleep(0.05)
+        return "forty-two"
+
+    find_order.__annotations__ = {"order": str, "return": str}
+    count_orders.__annotations__ = {"return": str}
+    tools = [lang["tool"](find_order), lang["tool"](count_orders)]
+    llm = _llm(lang).bind_tools(tools)
+    graph = lang["StateGraph"](lang["MessagesState"])
+    graph.add_node("model", lambda state: {"messages": [llm.invoke(state["messages"])]})
+    graph.add_node("tools", lang["ToolNode"](tools, handle_tool_errors=True))
+    graph.add_edge(lang["START"], "model")
+    graph.add_conditional_edges("model", lang["tools_condition"])
+    graph.add_edge("tools", "model")
+    asked = [
+        {"id": "call_1", "type": "function", "function": {"name": name, "arguments": arguments}}
+        for name, arguments in (
+            ("find_order", json.dumps({"order": "A-17"})),
+            ("count_orders", "{}"),
+        )
+    ]
+    asked[1]["id"] = "call_2"
+    with respx.mock(assert_all_called=False) as router:
+        router.post(OPENAI_CHAT_URL).mock(
+            side_effect=[_completion(tool_calls=asked), _completion(content="There is none.")]
+        )
+        result = graph.compile().invoke({"messages": [("user", "Find A-17.")]})
+    assert result["messages"][-1].content == "There is none."
+    flightdeck_sensor.teardown()
+    _ended(flavor, 4)
+
+    def stored() -> list[dict[str, Any]]:
+        return query_rows(
+            "SELECT e.id::text, e.session_id::text, e.tool_name, e.latency_ms, e.has_content,"
+            " e.payload, c.tool_output"
+            " FROM events e LEFT JOIN event_content c ON c.event_id = e.id"
+            " WHERE e.flavor = :'flavor' AND e.event_type = 'tool_call'",
+            flavor=flavor,
+        )
+
+    def landed() -> bool:
+        rows = stored()
+        return len(rows) >= 2 and all(r["tool_output"] for r in rows if r["has_content"])
+
+    wait_until(landed, timeout=STORED_TIMEOUT_SECS, msg="both tool calls stored")
+    rows = stored()
+    assert len(rows) == 2
+    calls = {r["tool_name"]: r for r in rows}
+    for call in rows:
+        assert call["session_id"] == root
+        assert call["payload"]["duration_ms"] == call["latency_ms"] >= 0
+        assert call["has_content"] is capture_prompts
+    assert calls["count_orders"]["latency_ms"] >= 50
+    assert "error" not in calls["count_orders"]["payload"]
+    assert calls["find_order"]["payload"]["error"] == {
+        "error_type": "other",
+        "error_class": "LookupError",
+        "message": "no order A-17" if capture_prompts else "<redacted>",
+    }
+    if capture_prompts:
+        assert calls["count_orders"]["tool_output"] == "forty-two"
+        assert "no order A-17" in calls["find_order"]["tool_output"]
+    else:
+        assert "A-17" not in json.dumps(_events(flavor))

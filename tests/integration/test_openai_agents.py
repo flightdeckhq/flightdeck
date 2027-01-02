@@ -217,13 +217,13 @@ def flavor() -> Iterator[str]:
         delete_flavor_data(name)
 
 
-def _init(root: str) -> None:
+def _init(root: str, *, capture_prompts: bool = True) -> None:
     flightdeck_sensor.init(
         server=INGESTION_URL,
         token=TOKEN,
         session_id=root,
         agent_type="coding",
-        capture_prompts=True,
+        capture_prompts=capture_prompts,
         quiet=True,
     )
     flightdeck_sensor.patch(
@@ -524,3 +524,112 @@ def test_a_chat_completions_agent_with_no_tools_keeps_its_model_call(flavor: str
         stored = json.loads(resp.read())
     assert stored.get("tools") is None
     assert stored["messages"]
+
+
+def _stored_content(event_id: str) -> dict[str, Any]:
+    req = urllib.request.Request(f"{API_URL}/v1/events/{event_id}/content", headers=auth_headers())
+    with urllib.request.urlopen(req, timeout=CONTENT_FETCH_TIMEOUT_SECS) as resp:
+        stored: dict[str, Any] = json.loads(resp.read())
+    return stored
+
+
+def _listed_run(flavor: str, root: str) -> dict[str, Any]:
+    """The run as ``GET /v1/sessions`` lists it."""
+    req = urllib.request.Request(
+        f"{API_URL}/v1/sessions?flavor={flavor}&limit=100", headers=auth_headers()
+    )
+    with urllib.request.urlopen(req, timeout=CONTENT_FETCH_TIMEOUT_SECS) as resp:
+        rows = json.loads(resp.read())["sessions"]
+    (row,) = [r for r in rows if r["session_id"] == root]
+    return dict(row)
+
+
+@pytest.mark.parametrize("capture_prompts", [True, False], ids=["capture", "no_capture"])
+def test_function_tools_store_their_time_and_their_failure(
+    flavor: str, capture_prompts: bool
+) -> None:
+    """One ``tool_call`` per call the model asked for, each with how its tool
+    ended: the time on the event's columns and payload, the failure where
+    every failed tool call keeps it, the texts only with capture on."""
+    root = str(uuid.uuid4())
+    _init(root, capture_prompts=capture_prompts)
+
+    @agents.function_tool
+    def find_order(order: str) -> str:
+        """Find an order."""
+        raise LookupError(f"no order {order}")
+
+    @agents.function_tool
+    async def count_orders() -> str:
+        """Count the orders."""
+        await asyncio.sleep(0.05)
+        return "forty-two"
+
+    with respx.mock(base_url=BASE_URL, assert_all_called=False) as router:
+        _serve(
+            router,
+            first={
+                "clerk_agent": [
+                    _call("find_order", {"order": "A-17"}, "c1"),
+                    _call("count_orders", {}, "c2"),
+                ]
+            },
+            after_tool={"clerk_agent": [_message("There is none.")]},
+        )
+        result = agents.Runner.run_sync(
+            _agent("clerk_agent", tools=[find_order, count_orders]), "find A-17"
+        )
+    assert result.final_output == "There is none."
+    flightdeck_sensor.teardown()
+    _ended(flavor, 2)
+
+    def stored() -> list[dict[str, Any]]:
+        return query_rows(
+            "SELECT id::text, session_id::text, tool_name, latency_ms, has_content, payload"
+            " FROM events WHERE flavor = :'flavor' AND event_type = 'tool_call'",
+            flavor=flavor,
+        )
+
+    wait_until(
+        lambda: len(stored()) >= 2, timeout=STORED_TIMEOUT_SECS, msg="both tool calls stored"
+    )
+    rows = stored()
+    assert len(rows) == 2
+    calls = {r["tool_name"]: r for r in rows}
+    failed, counted = calls["find_order"], calls["count_orders"]
+    (post,) = [
+        e
+        for e in _events(flavor)
+        if e["event_type"] == "post_call" and e["id"] == failed["payload"]["originating_event_id"]
+    ]
+    assert post["session_id"] == root
+    for call in rows:
+        assert call["session_id"] == root
+        assert call["payload"]["duration_ms"] == call["latency_ms"] >= 0
+        assert call["payload"]["originating_event_id"] == post["id"]
+    assert counted["latency_ms"] >= 50
+    assert "error" not in counted["payload"]
+    assert failed["payload"]["error"] == {
+        "error_type": "other",
+        "error_class": "LookupError",
+        "message": "no order A-17" if capture_prompts else "<redacted>",
+    }
+    # It counts as every failed tool call does.
+    assert _listed_run(flavor, root)["error_types"] == ["other"]
+
+    if capture_prompts:
+        wait_until(
+            lambda: {_content_status(r["id"]) for r in rows} == {CONTENT_FOUND},
+            timeout=STORED_TIMEOUT_SECS,
+            msg="the tool calls' content stored",
+        )
+        content = _stored_content(counted["id"])
+        assert content["tool_input"] == {}
+        assert content["tool_output"] == "forty-two"
+        content = _stored_content(failed["id"])
+        assert content["tool_input"] == {"order": "A-17"}
+        assert content["tool_output"].startswith("An error occurred")
+    else:
+        assert not any(r["has_content"] for r in rows)
+        assert _content_rows([r["id"] for r in rows]) == 0
+        assert "A-17" not in json.dumps(_events(flavor))

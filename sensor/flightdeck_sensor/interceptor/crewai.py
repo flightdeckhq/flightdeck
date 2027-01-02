@@ -19,6 +19,10 @@ where execution could be wrapped:
   the public per-task method with stable signature since 1.14.
   This is the patch point.
 
+The tools the agent runs during the task are followed: their ``tool_call``
+says how long each ran and whether it failed
+(:mod:`flightdeck_sensor.interceptor.crewai_tools`).
+
 The patch wraps both sync (``execute_task``) and async
 (``aexecute_task``) variants so both ``Crew.kickoff()``-driven
 sequential flows and ``crew.kickoff_async()``-driven concurrent
@@ -50,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import SUBAGENT_STATE_ERROR, subagent_error
 from flightdeck_sensor.core.types import SubagentMessage
+from flightdeck_sensor.interceptor import crewai_tools
 
 if TYPE_CHECKING:
     from flightdeck_sensor.core.session import Session
@@ -196,6 +201,10 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
     if getattr(_CrewAIAgent, _PATCHED_SENTINEL, False):
         return
 
+    try:
+        crewai_tools.patch()
+    except Exception as fault:  # noqa: BLE001 — fail-open per Rule 28
+        log_fault(_log, "follow the tools CrewAI agents run; their calls say no outcome", fault)
     original_sync = _CrewAIAgent.execute_task
     original_async = getattr(_CrewAIAgent, "aexecute_task", None)
 
@@ -226,7 +235,8 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
             log_fault(_log, "report the session_start of a CrewAI agent", fault)
 
         try:
-            result = original_sync(self, task, context=context, tools=tools)
+            with crewai_tools.followed(session, self):
+                result = original_sync(self, task, context=context, tools=tools)
         except Exception as exc:
             try:
                 session.emit_subagent_session_end(
@@ -281,7 +291,8 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
             log_fault(_log, "report the session_start of a CrewAI agent", fault)
 
         try:
-            result = await original_async(self, task, context=context, tools=tools)
+            with crewai_tools.followed(session, self):
+                result = await original_async(self, task, context=context, tools=tools)
         except Exception as exc:
             try:
                 session.emit_subagent_session_end(
@@ -331,6 +342,7 @@ def unpatch_crewai_classes() -> None:
     assert _CrewAIAgent is not None
     if not getattr(_CrewAIAgent, _PATCHED_SENTINEL, False):
         return
+    crewai_tools.unpatch()
     orig_sync = getattr(_CrewAIAgent, f"{_PATCHED_SENTINEL}_orig_sync", None)
     if orig_sync is not None:
         _CrewAIAgent.execute_task = orig_sync

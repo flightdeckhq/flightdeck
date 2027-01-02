@@ -273,6 +273,17 @@ def test_sigterm_ends_the_process_after_session_end() -> None:
 
 
 @posix_only
+def test_sigterm_while_a_tool_runs_sends_the_call_before_session_end() -> None:
+    with CaptureServer() as capture:
+        proc, session_id = _start(capture, "tool")
+        proc.send_signal(signal.SIGTERM)
+        code, out, err = finish(proc)
+        events = capture.event_types(session_id)
+    assert code == -signal.SIGTERM, (code, out, err)
+    assert events == ["session_start", "tool_call", "session_end"], events
+
+
+@posix_only
 def test_sigterm_with_a_hanging_control_plane_ends_within_the_shutdown_deadline() -> None:
     with CaptureServer(hang_after_start=True) as capture:
         proc, session_id = _start(capture, "idle")

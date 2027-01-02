@@ -14390,7 +14390,7 @@ element gives it to text:
 each use of it and fails on one that is not on its list. It reaches text
 in one way, through a legend that draws its labels in their series'
 colours: in Token Usage Over Time and Estimated Cost, grouped by
-anything but the provider, the sixth series has this hue. The search
+anything but the provider, every sixth series has this hue. The search
 palette's chip of an active run has the run drawer's state badge's tint
 and label colour.
 

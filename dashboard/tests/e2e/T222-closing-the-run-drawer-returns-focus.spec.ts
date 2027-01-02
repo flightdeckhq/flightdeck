@@ -26,16 +26,8 @@ import {
 } from "./_fixtures";
 
 test.describe("T222 — closing the run drawer", () => {
-  let agent: PrivateAgent;
-  let run: string;
-  let call: string;
-
-  test.beforeEach(async ({ page }) => {
-    agent = createPrivateAgent("t222-close", 1);
-    run = agent.sessionIds[0]!;
-    await startPrivateAgent(page, agent);
-    call = await postPrivateToolCall(page, agent, run, "t222_tool", 0);
-  });
+  const agent: PrivateAgent = createPrivateAgent("t222-close", 1);
+  const run = agent.sessionIds[0]!;
 
   test.afterEach(async ({ page }) => {
     await endPrivateAgent(page, agent);
@@ -57,37 +49,41 @@ test.describe("T222 — closing the run drawer", () => {
     await expect(runDrawerOf(page, run)).toHaveCount(0);
   }
 
-  test("returns focus to the Events row's run badge", async ({ page }) => {
-    await page.goto(`/events?agent_id=${agent.agentId}`);
-    const badge = page.locator(`[data-event-id="${call}"]`).getByTestId("events-row-run-badge");
-    await badge.click();
-    await closeDrawer(page);
-    await expect(badge).toBeFocused();
-  });
+  test("returns focus to what opened it, from each place that opens it", async ({ page }) => {
+    await startPrivateAgent(page, agent);
+    const call = await postPrivateToolCall(page, agent, run, "t222_tool", 0);
 
-  test("returns focus to the row behind the event drawer it was opened from", async ({ page }) => {
-    await page.goto(`/events?agent_id=${agent.agentId}`);
-    const row = page.locator(`[data-testid="events-row"][data-event-id="${call}"]`);
-    await row.focus();
-    await page.keyboard.press("Enter");
-    await openAndClose(page, page.getByTestId("event-detail-view-run"));
-    await expect(row).toBeFocused();
-  });
+    await test.step("an Events row's run badge", async () => {
+      await page.goto(`/events?agent_id=${agent.agentId}`);
+      const badge = page.locator(`[data-event-id="${call}"]`).getByTestId("events-row-run-badge");
+      await badge.click();
+      await closeDrawer(page);
+      await expect(badge).toBeFocused();
+    });
 
-  test("returns focus to the run glyph on Fleet", async ({ page }) => {
-    await page.goto("/");
-    await waitForFleetReady(page);
-    const row = await bringSwimlaneRowIntoView(page, agent.agentName);
-    const glyph = row.getByTestId(`swimlane-run-bracket-start-${run.slice(0, 8)}`);
-    await openAndClose(page, glyph);
-    await expect(glyph).toBeFocused();
-  });
+    await test.step("the event drawer's link, which goes with that drawer: the row behind it", async () => {
+      const row = page.locator(`[data-testid="events-row"][data-event-id="${call}"]`);
+      await row.focus();
+      await page.keyboard.press("Enter");
+      await openAndClose(page, page.getByTestId("event-detail-view-run"));
+      await expect(row).toBeFocused();
+    });
 
-  test("returns focus to the row of the agent drawer's Runs tab", async ({ page }) => {
-    await page.goto(`/agents?agent_drawer=${agent.agentId}`);
-    await page.getByTestId("agent-drawer-tab-runs").click();
-    const row = page.getByTestId(`agent-drawer-run-row-${run}`);
-    await openAndClose(page, row);
-    await expect(row).toBeFocused();
+    await test.step("a row of the agent drawer's Runs tab", async () => {
+      await page.goto(`/agents?agent_drawer=${agent.agentId}`);
+      await page.getByTestId("agent-drawer-tab-runs").click();
+      const row = page.getByTestId(`agent-drawer-run-row-${run}`);
+      await openAndClose(page, row);
+      await expect(row).toBeFocused();
+    });
+
+    await test.step("a run glyph on Fleet", async () => {
+      await page.goto("/");
+      await waitForFleetReady(page);
+      const row = await bringSwimlaneRowIntoView(page, agent.agentName);
+      const glyph = row.getByTestId(`swimlane-run-bracket-start-${run.slice(0, 8)}`);
+      await openAndClose(page, glyph);
+      await expect(glyph).toBeFocused();
+    });
   });
 });

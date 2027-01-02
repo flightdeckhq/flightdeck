@@ -3,10 +3,10 @@
  * 1280 px one, where the Detail column is narrower than the line: in that
  * column of the Events table and in the run drawer's Timeline.
  *
- * Fixture: an agent of this spec run's own with one Claude Agent SDK run
- * and the longest line such a run commonly has: a turn that ended, with
- * its time, its model turns and the cost the SDK reported, whose last
- * word says where the figure comes from.
+ * Fixture: an agent of this spec run's own with one run and the longest
+ * line a signal commonly has, which a Claude Agent SDK run's turns send:
+ * a turn that ended, with its time, its model turns and the cost the
+ * client reported, whose last word says where the figure comes from.
  *
  * Theme-agnostic: text and geometry only, so it runs under both the
  * neon-dark and clean-light theme projects.
@@ -23,7 +23,6 @@ import {
 
 const WIDTHS = [1440, 1280];
 const HEIGHT = 900;
-const SDK_RUN = { client_type: "claude_agent_sdk", framework: "claude-agent-sdk", agent_type: "production" };
 const TURN = { outcome: "success", duration_ms: 765_000, model_turns: 28, cost_reported: 1.23 };
 const LINE = "turn ended · 12m 45s · 28 model turns · $1.23 reported";
 
@@ -46,8 +45,8 @@ test.describe("T219 — a signal's line", () => {
   test("is whole in the Events table and in the run drawer", async ({ page }) => {
     agent = createPrivateAgent("t219-signal", 1);
     const run = agent.sessionIds[0]!;
-    await startPrivateAgent(page, agent, { fields: SDK_RUN });
-    const signal = await postPrivateSignal(page, agent, run, "turn_ended", TURN, SDK_RUN);
+    await startPrivateAgent(page, agent);
+    const signal = await postPrivateSignal(page, agent, run, "turn_ended", TURN);
 
     await page.goto(`/events?agent_id=${agent.agentId}`);
     const row = page.locator(`[data-testid="events-row"][data-event-id="${signal}"]`);

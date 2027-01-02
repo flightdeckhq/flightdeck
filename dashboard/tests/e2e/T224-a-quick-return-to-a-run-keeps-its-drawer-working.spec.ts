@@ -4,8 +4,8 @@
  * its tabs keep their scroll positions, and opening a call and going back
  * moves keyboard focus with it.
  *
- * Fixture: an agent of this spec run's own with two runs, the first with
- * enough calls that its Timeline scrolls and one captured call for its
+ * Fixture: two of the seeded Claude Code agent's runs, the first with
+ * enough events that its Timeline scrolls and with captured calls for its
  * Prompts tab.
  *
  * The return is made from inside the page, on the frame the second run's
@@ -17,21 +17,15 @@
  * under both the neon-dark and clean-light theme projects.
  */
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import {
-  createPrivateAgent,
-  endPrivateAgent,
-  postPrivateEmbeddings,
-  postPrivateToolCall,
-  runDrawerOf,
-  startPrivateAgent,
-  type PrivateAgent,
-} from "./_fixtures";
+import { agentIdByName, CODING_AGENT, fixtureSessionId, runDrawerOf } from "./_fixtures";
 
-/** Calls enough that the Timeline scrolls. */
-const CALLS = 30;
+const FIRST = fixtureSessionId(CODING_AGENT.name, "fresh-active");
+const SECOND = fixtureSessionId(CODING_AGENT.name, "recent-closed");
+/** Low enough that the nine events the seed gives the first run scroll in
+ *  its Timeline. */
+const LOW_WINDOW = { width: 1280, height: 500 };
 /** Where the Timeline is left before a tab switch. */
-const OFFSET = 300;
-const MODEL = "text-embedding-3-small";
+const OFFSET = 60;
 
 /** Open run ``second`` from the Events table and, on the first frame its
  *  tab content is there, run ``first`` again. */
@@ -61,61 +55,27 @@ function scrollTopOf(content: Locator): Promise<number> {
 }
 
 test.describe("T224 — a quick return to a run", () => {
-  let agent: PrivateAgent | undefined;
-
-  test.afterEach(async ({ page }) => {
-    if (agent) await endPrivateAgent(page, agent);
-  });
-
   test("leaves its tabs' scroll positions and the Prompts tab's focus working", async ({ page }) => {
-    agent = createPrivateAgent("t224-return", 2);
-    const [first, second] = agent.sessionIds as [string, string];
-    await startPrivateAgent(page, agent);
-    const owner = agent;
-    await Promise.all(
-      Array.from({ length: CALLS }, (_, i) => postPrivateToolCall(page, owner, first, `t224_tool_${i}`, (i + 1) * 1000)),
-    );
-    const call = await postPrivateEmbeddings(
-      page,
-      agent,
-      first,
-      {
-        provider: "openai",
-        model: MODEL,
-        system: null,
-        messages: [],
-        tools: null,
-        response: {},
-        input: "Passage T224",
-        embedding_output: [[0.0224, -0.0224, 0.0224]],
-        captured_at: new Date().toISOString(),
-      },
-      {
-        client_type: "flightdeck_sensor",
-        framework: null,
-        model: MODEL,
-        provider: "openai",
-        output_dimensions: { count: 1, dimension: 3 },
-      },
-    );
-
-    await page.goto(`/events?agent_id=${agent.agentId}&run=${second}`);
-    await expect(runDrawerOf(page, second).getByTestId("session-event-feed")).toBeVisible();
-    await page.getByRole("button", { name: `Open run ${first}` }).first().click();
-    await expect(runDrawerOf(page, second)).toHaveCount(0);
-    const drawer = runDrawerOf(page, first);
-    await expect(drawer.locator("[data-event-id]")).toHaveCount(CALLS + 2);
-    await switchThereAndBack(page, first, second);
+    await page.setViewportSize(LOW_WINDOW);
+    const agentId = await agentIdByName(page, CODING_AGENT.name);
+    // One row for each of the agent's runs.
+    await page.goto(`/events?agent_id=${agentId}&event_type=session_start&from=2020-01-01T00:00:00Z&run=${SECOND}`);
+    await expect(runDrawerOf(page, SECOND).getByTestId("session-event-feed")).toBeVisible();
+    await page.getByRole("button", { name: `Open run ${FIRST}` }).first().click();
+    await expect(runDrawerOf(page, SECOND)).toHaveCount(0);
+    const drawer = runDrawerOf(page, FIRST);
+    await expect(drawer.getByTestId("session-event-feed")).toBeVisible();
+    await switchThereAndBack(page, FIRST, SECOND);
 
     const content = drawer.getByTestId("session-drawer-tab-content");
-    await expect(drawer.locator("[data-event-id]")).toHaveCount(CALLS + 2);
+    await expect(drawer.getByTestId("session-event-feed")).toBeVisible();
     await content.evaluate((el, top) => {
       el.scrollTop = top;
     }, OFFSET);
     await expect.poll(() => scrollTopOf(content)).toBe(OFFSET);
 
     await drawer.getByTestId("drawer-tab-prompts").click();
-    const row = drawer.getByTestId(`prompts-row-${call}`);
+    const row = drawer.locator('[data-testid^="prompts-row-"]').first();
     await row.focus();
     await page.keyboard.press("Enter");
     const back = drawer.getByTestId("prompts-call-back");

@@ -12,12 +12,15 @@
 //
 // A server's address may hold references to environment variables, and
 // their values can be secrets. The match form has them expanded and is
-// for deciding, in memory. The shown form leaves them as ${NAME} and is
-// the one that may leave the process.
+// for deciding, in memory. The shown form leaves them as ${NAME}, has
+// <redacted> for a credential among a command's arguments (mcp_command.mjs)
+// and is the one that may leave the process.
 //
 // Uses only Node built-ins, like the rest of the plugin.
 
 import { createHash } from "node:crypto";
+
+import { REDACTED, REF, withoutCredentials } from "./mcp_command.mjs";
 
 const NAMED_PREFIX = "named://";
 const STDIO_PREFIX = "stdio://";
@@ -30,10 +33,8 @@ const UNNAMED_SERVER = "unnamed";
 const WHITESPACE_RUN_RE = /[ \t\n\v\f\r]+/g;
 const WHITESPACE_ENDS_RE = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
 
-// A reference to an environment variable: ${NAME} or ${NAME:-default}.
 // The global forms are for replace(); a global RegExp keeps a position
 // between test() calls.
-const REF = String.raw`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}`;
 const HAS_REF_RE = new RegExp(REF);
 const REF_RE = new RegExp(REF, "g");
 // What a command expands: a reference, or a bare $NAME.
@@ -77,10 +78,12 @@ const IPV6_GROUPS = 8;
  * form would name another server: it is no server's address and matches no
  * entry.
  *
- * The result can hold the value of a secret variable. It must not be
- * sent, logged or stored; {@link shownForm} is for that.
+ * The result can hold the value of a secret variable, or a credential that a
+ * command was given. It must not be sent, logged or stored;
+ * {@link shownForm} is for that.
  *
- * @param {string} text
+ * @param {string|string[]} text - an array is a command and its arguments,
+ *   which say where an argument with a space in it ends
  * @param {"url"|"command"|"entry"} kind - `url` came from a field that
  *   holds a server's URL, `command` is a stdio server's command line,
  *   `entry` is a policy entry or a text whose caller does not know. A
@@ -90,7 +93,7 @@ const IPV6_GROUPS = 8;
  * @returns {string|null}
  */
 export function matchForm(text, kind, env) {
-  let address = trim(text);
+  let address = trim(Array.isArray(text) ? text.join(" ") : text);
   if (kind === "entry") {
     if (hasPrefix(address, NAMED_PREFIX)) return canonicalNamed(address);
     ({ address } = entryAddress(address));
@@ -102,15 +105,34 @@ export function matchForm(text, kind, env) {
       return shownAsAnother(address, form, env) ? null : form;
     }
   }
-  return canonicalCommand(expand(COMMAND_VAR_RE, address, env));
+  const form = canonicalCommand(expand(COMMAND_VAR_RE, address, env));
+  // An entry without its credentials names a server by its replaced form.
+  return kind === "entry" && form.includes(REDACTED) ? replacedForm(form, {}) ?? form : form;
+}
+
+/**
+ * The match form of a command with `<redacted>` for each credential in it, also
+ * for one that a reference stands for. Null for a command that holds none.
+ *
+ * @param {string|string[]} command - see {@link matchForm}
+ * @param {Record<string, string|undefined>} env
+ * @returns {string|null}
+ */
+export function replacedForm(command, env) {
+  const read = Array.isArray(command)
+    ? command.map((argument) => expand(COMMAND_VAR_RE, argument, env))
+    : dropStdioPrefix(trim(expand(COMMAND_VAR_RE, command, env)));
+  const line = withoutCredentials(read, { references: false });
+  return line === null ? null : canonicalCommand(line);
 }
 
 /**
  * The form that may leave the process. A reference stays `${NAME}`, its
  * default left out. A URL that cannot be read becomes
- * `named://unreadable/<serverName>`, since its text may hold a password.
+ * `named://unreadable/<serverName>`, since its text may hold a password. In a
+ * command `<redacted>` stands for each credential.
  *
- * @param {string} text
+ * @param {string|string[]} text - see {@link matchForm}
  * @param {"url"|"command"|"entry"} kind - see {@link matchForm}
  * @param {string} serverName
  * @param {Record<string, string|undefined>} [env] - what the references
@@ -121,6 +143,7 @@ export function matchForm(text, kind, env) {
  * @returns {string}
  */
 export function shownForm(text, kind, serverName, env) {
+  if (Array.isArray(text)) return shownCommand(text.map(hideDefaults));
   const unreadable = () => UNREADABLE_PREFIX + (collapse(serverName) || UNNAMED_SERVER);
   let address = trim(text);
   if (kind === "entry") {
@@ -138,7 +161,7 @@ export function shownForm(text, kind, serverName, env) {
     }
     return hideDefaults(form);
   }
-  return canonicalCommand(hideDefaults(address));
+  return shownCommand(dropStdioPrefix(hideDefaults(address)));
 }
 
 /**
@@ -307,6 +330,11 @@ function canonicalNamed(text) {
 
 function canonicalCommand(text) {
   return STDIO_PREFIX + collapse(dropStdioPrefix(trim(text)));
+}
+
+function shownCommand(command) {
+  const line = withoutCredentials(command, { references: true });
+  return canonicalCommand(line ?? (Array.isArray(command) ? command.join(" ") : command));
 }
 
 // ----- URLs -----------------------------------------------------------

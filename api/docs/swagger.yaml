@@ -882,6 +882,12 @@ definitions:
       scope:
         description: '"global" | "flavor:<value>"'
         type: string
+      server_url:
+        description: |-
+          ServerURL is the address that was asked about in its shown form, as an
+          event of a server with it has it: with <redacted> for a credential in a
+          command, and without one in a URL.
+        type: string
     type: object
   store.Policy:
     properties:
@@ -3266,9 +3272,13 @@ paths:
         algorithm the sensor and the plugin use; ${VAR} references are never expanded,
         and an entry with a reference matches a query with the same one, whether or
         not either gives the reference a default (${BASE}/mcp also matches the entry
-        ${BASE:-https://h.example}/mcp). A URL that cannot be read for certain matches
-        no entry: it gets the strictest of the mode default and what the policies''
-        URL entries decide, allow entries counting for nothing.'
+        ${BASE:-https://h.example}/mcp). In a command <redacted> stands for a credential
+        among the arguments, in the query as in the entries; an entry that was stored
+        with its credential by version 0.12.2 or earlier is found for a command with
+        any other in its place, where a client finds it for that credential only.
+        server_url in the answer is the address as events show it. A URL that cannot
+        be read for certain matches no entry: it gets the strictest of the mode default
+        and what the policies'' URL entries decide, allow entries counting for nothing.'
       parameters:
       - description: Agent flavor; omit to resolve against global only
         in: query

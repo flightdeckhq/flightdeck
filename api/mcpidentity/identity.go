@@ -139,13 +139,40 @@ func MatchForm(text string, kind Kind, env LookupEnv) (form string, ok bool) {
 			return form, true
 		}
 	}
-	return canonicalCommand(expand(commandVarRE, text, env)), true
+	form = canonicalCommand(expand(commandVarRE, text, env))
+	if kind == KindEntry && IsForAnyCredential(form) {
+		form, _ = ReplacedForm(form)
+	}
+	return form, true
+}
+
+// ReplacedForm returns the match form of a command, of which text is the match
+// or the shown form, with <redacted> for each credential in it, also for one
+// that is given by reference. ok is false for a command without a credential,
+// and for an address that is no command.
+func ReplacedForm(text string) (form string, ok bool) {
+	if !hasPrefixFold(text, stdioPrefix) {
+		return "", false
+	}
+	line, ok := withoutCredentials(dropStdioPrefix(text), false)
+	if !ok {
+		line = text
+	}
+	return canonicalCommand(line), strings.Contains(line, redacted)
+}
+
+// IsForAnyCredential reports whether a policy entry is for a command in its
+// replaced form, whatever credential the command is started with. One that
+// version 0.12.2 or earlier stored has the credential it was typed with.
+func IsForAnyCredential(storedForm string) bool {
+	return strings.Contains(storedForm, redacted)
 }
 
 // ShownForm returns the form that may leave the process. It is computed
 // without an environment: a reference stays ${NAME}, its default left out.
 // A URL that cannot be read becomes named://unreadable/<serverName>, since
-// its text may hold a password.
+// its text may hold a password. In a command <redacted> stands for each
+// credential.
 func ShownForm(text string, kind Kind, serverName string) string {
 	text = trim(text)
 	if kind == KindEntry {
@@ -165,11 +192,16 @@ func ShownForm(text string, kind Kind, serverName string) string {
 		}
 		return hideDefaults(form)
 	}
-	return canonicalCommand(hideDefaults(text))
+	command := dropStdioPrefix(hideDefaults(text))
+	if line, ok := withoutCredentials(command, true); ok {
+		command = line
+	}
+	return canonicalCommand(command)
 }
 
 // StoredForm returns the text the API keeps for a policy entry: references
-// stay as typed, because the environment that counts is the agent's.
+// stay as typed, because the environment that counts is the agent's. In a
+// command <redacted> stands for each credential.
 func StoredForm(text string) (string, error) {
 	text = trim(text)
 	if hasPrefixFold(text, namedPrefix) {
@@ -188,10 +220,17 @@ func StoredForm(text string) (string, error) {
 		}
 		return form, nil
 	}
-	if refRE.MatchString(text) {
-		return text, nil
+	line, replaced := withoutCredentials(address, true)
+	if !replaced {
+		line = address
 	}
-	return canonicalCommand(address), nil
+	if !refRE.MatchString(line) {
+		return canonicalCommand(line), nil
+	}
+	if replaced {
+		return collapse(line), nil
+	}
+	return text, nil
 }
 
 // EntryTexts returns the texts a stored policy entry is read as, one for each

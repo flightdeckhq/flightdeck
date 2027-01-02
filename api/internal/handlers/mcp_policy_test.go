@@ -664,6 +664,7 @@ func TestResolveMCPPolicyHandlerSendsTheStoreTheShownForm(t *testing.T) {
 		"https://${MCP_HOST:-mcp.example.com}/mcp?key=1": "https://${MCP_HOST}/mcp",
 		"https://u:p@exämple.com/mcp":                    "named://unreadable/maps",
 		"npx  srv":                                       "stdio://npx srv",
+		"npx srv --token sk-planted":                     "stdio://npx srv --token <redacted>",
 	} {
 		q := &stubQuerier{}
 		target := "/v1/mcp-policies/resolve?" + url.Values{"server_url": {address}, "server_name": {"maps"}}.Encode()
@@ -674,6 +675,10 @@ func TestResolveMCPPolicyHandlerSendsTheStoreTheShownForm(t *testing.T) {
 		}
 		if q.resolvedURL != want {
 			t.Errorf("%q: store received %q, want %q", address, q.resolvedURL, want)
+		}
+		var body store.MCPPolicyResolveResult
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil || body.ServerURL != want {
+			t.Errorf("%q: answered with the address %q, %v, want %q", address, body.ServerURL, err, want)
 		}
 	}
 }

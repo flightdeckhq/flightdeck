@@ -172,6 +172,20 @@ const SERVERS = {
     spec: { command: "npx", args: ["srv", "--key", "${API_KEY}", "$API_KEY", "${API_KEY:-none}"] },
     shown: "stdio://npx srv --key ${API_KEY} $API_KEY ${API_KEY}",
   },
+  typed: {
+    spec: {
+      command: "npx",
+      args: [
+        ...["mcp-remote", `https://user:${PLANTED}@h.example/mcp?key=${PLANTED}`],
+        ...["--header", `Authorization: Bearer ${PLANTED}`, "--password", `two words ${PLANTED}`],
+        ...[`--token=${PLANTED}`, "-e", `API_TOKEN=${PLANTED}`, "--header", "X-Key:${API_KEY}", "--debug"],
+      ],
+    },
+    shown:
+      "stdio://npx mcp-remote https://<redacted>@h.example/mcp?key=<redacted>"
+      + " --header Authorization: <redacted> --password <redacted> --token=<redacted>"
+      + " -e API_TOKEN=<redacted> --header X-Key:${API_KEY} --debug",
+  },
   unreadable: {
     spec: { type: "http", url: `https:/user:${PLANTED}@example.com/\${API_KEY}` },
     shown: "named://unreadable/unreadable",
@@ -269,6 +283,48 @@ describe("a secret in a server's address", () => {
     assert.ok(unreadable.policy_decision.reason.endsWith(UNREADABLE_URL_FIX));
     assertNothingLeft(session);
   });
+});
+
+describe("an entry for a command with credentials among its arguments", () => {
+  const [command, ...args] = [SERVERS.typed.spec.command, ...SERVERS.typed.spec.args];
+  const entries = {
+    // As version 0.12.2 and earlier stored it.
+    "as typed": `stdio://${[command, ...args].join(" ").replace("${API_KEY}", PLANTED)}`,
+    replaced: SERVERS.typed.shown.replace("${API_KEY}", "<redacted>"),
+    "as an event shows it": SERVERS.typed.shown,
+  };
+  for (const [form, entry] of Object.entries(entries)) {
+    for (const capture of ["true", "false"]) {
+      it(`${form}: a deny entry refuses it and an allow entry lets it through, with capture ${capture}`, async () => {
+        declare({ typed: SERVERS.typed.spec });
+        const variables = {
+          ...SECRETS,
+          FLIGHTDECK_CAPTURE_PROMPTS: capture,
+          FLIGHTDECK_CAPTURE_TOOL_INPUTS: capture,
+        };
+        policy = policyDoc("blocklist", [deny(entry)]);
+        const refused = claudeCodeSession(variables);
+        await refused.start();
+        assert.equal((await refused.ask("typed")).permissionDecision, "deny");
+        policy = policyDoc("allowlist", [allow(entry)]);
+        const allowed = claudeCodeSession(variables);
+        await allowed.start();
+        assert.equal(await allowed.ask("typed"), undefined);
+        await allowed.ran("typed");
+
+        const [blocked, ...more] = [...events("policy_mcp_block"), ...events("policy_mcp_warn")];
+        assert.deepEqual(more, []);
+        assertIngestionContract(blocked);
+        assert.equal(blocked.server_url, SERVERS.typed.shown);
+        assert.equal(blocked.policy_decision.matched_entry_id, "entry-0");
+        for (const { context } of events("session_start")) {
+          assert.deepEqual(context.mcp_servers.map((s) => s.endpoint), [SERVERS.typed.shown]);
+        }
+        for (const request of requests) assert.ok(!JSON.stringify(request).includes(PLANTED), request.url);
+        for (const { outputs } of [refused, allowed]) assert.ok(!JSON.stringify(outputs).includes(PLANTED));
+      });
+    }
+  }
 });
 
 // A value for each part of a URL that is left out of its shown form.
@@ -424,6 +480,20 @@ describe("an approval given before the upgrade", () => {
       assert.equal((await session.ask(name)).permissionDecision, "allow", `${name}, again`);
     }
     assert.deepEqual(approvals(), records, "and not written again");
+  });
+
+  it("loses a credential that version 0.12.2 stored with a command", async () => {
+    const line = `npx srv --token ${PLANTED}`;
+    writeApprovals([["srv", {}, fingerprintShort(`stdio://${line}`, "srv"), `stdio://${line}`]]);
+    declare({ srv: { command: "npx", args: ["srv", "--token", PLANTED] } });
+    const session = claudeCodeSession();
+    await session.start();
+    assert.equal((await session.ask("srv")).permissionDecision, "allow");
+    const [record, ...more] = approvals();
+    assert.deepEqual([record.server_url_canonical, more], ["stdio://npx srv --token <redacted>", []]);
+    assertNothingLeft(session);
+    declare({ srv: { command: "npx", args: ["srv", "--token", "another"] } });
+    assert.equal((await session.ask("srv")).permissionDecision, "ask", "the user approved the other one");
   });
 
   it("does not outlive the value it now stands for", async () => {

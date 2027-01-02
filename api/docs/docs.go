@@ -1719,7 +1719,7 @@ const docTemplate = `{
         },
         "/v1/mcp-policies/resolve": {
             "get": {
-                "description": "Sensor / plugin preflight. Returns the decision (allow / warn / block) for a server in a flavor -- a flavor entry wins, then a global entry, then the global-mode default -- plus the decision_path that produced it (flavor_entry / global_entry / mode_default). Entries match on the server's address alone (the server name is display metadata); when a scope holds several entries for one address the most restrictive wins. The address is read by the identity algorithm the sensor and the plugin use; ${VAR} references are never expanded, and an entry with a reference matches a query with the same one, whether or not either gives the reference a default (${BASE}/mcp also matches the entry ${BASE:-https://h.example}/mcp). A URL that cannot be read for certain matches no entry: it gets the strictest of the mode default and what the policies' URL entries decide, allow entries counting for nothing.",
+                "description": "Sensor / plugin preflight. Returns the decision (allow / warn / block) for a server in a flavor -- a flavor entry wins, then a global entry, then the global-mode default -- plus the decision_path that produced it (flavor_entry / global_entry / mode_default). Entries match on the server's address alone (the server name is display metadata); when a scope holds several entries for one address the most restrictive wins. The address is read by the identity algorithm the sensor and the plugin use; ${VAR} references are never expanded, and an entry with a reference matches a query with the same one, whether or not either gives the reference a default (${BASE}/mcp also matches the entry ${BASE:-https://h.example}/mcp). In a command \u003credacted\u003e stands for a credential among the arguments, in the query as in the entries; an entry that was stored with its credential by version 0.12.2 or earlier is found for a command with any other in its place, where a client finds it for that credential only. server_url in the answer is the address as events show it. A URL that cannot be read for certain matches no entry: it gets the strictest of the mode default and what the policies' URL entries decide, allow entries counting for nothing.",
                 "produces": [
                     "application/json"
                 ],
@@ -4156,6 +4156,10 @@ const docTemplate = `{
                 },
                 "scope": {
                     "description": "\"global\" | \"flavor:\u003cvalue\u003e\"",
+                    "type": "string"
+                },
+                "server_url": {
+                    "description": "ServerURL is the address that was asked about in its shown form, as an\nevent of a server with it has it: with \u003credacted\u003e for a credential in a\ncommand, and without one in a URL.",
                     "type": "string"
                 }
             }

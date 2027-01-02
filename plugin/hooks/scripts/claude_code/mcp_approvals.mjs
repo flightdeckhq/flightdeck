@@ -15,7 +15,7 @@ import { definitionEnv } from "./mcp.mjs";
  * user's variables, is written again in today's.
  *
  * @param {string} token
- * @param {{name: string, address: string, kind: "url"|"command"}} server -
+ * @param {{name: string, address: string|string[], kind: "url"|"command"}} server -
  *   see `loadMcpServers` (mcp.mjs)
  * @returns {boolean}
  */
@@ -83,7 +83,7 @@ function approvalKey({ name, address, kind }) {
 
 /** The record those versions wrote for a server, or null. */
 function lookupReleased(token, { name, address }) {
-  const form = releasedForm(address);
+  const form = releasedForm(Array.isArray(address) ? address.join(" ") : address);
   if (form === null) return null;
   const record = lookupRemembered(token, fingerprintShort(form, name));
   // Those versions stored the form itself. A record of today under this key

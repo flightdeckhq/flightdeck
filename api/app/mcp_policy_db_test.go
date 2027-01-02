@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -169,6 +170,97 @@ func TestAPolicyWithOlderEntriesCanBeChangedEntryByEntry(t *testing.T) {
 			if got := len(c.addresses()); got != 4 {
 				t.Errorf("policy %q: %d entries after a refusal, want the 4 it had", c.flavor, got)
 			}
+		}
+	})
+}
+
+// An entry that version 0.12.2 stored has the credential that was typed among a
+// command's arguments. It is kept until it is typed again; what is typed now is
+// stored without one, and the preview knows both.
+func TestAnEntryForACommandIsStoredWithoutTheCredentialInItsArguments(t *testing.T) {
+	const (
+		secret = "planted-SECRET-4c1f"
+		older  = "stdio://npx mcp-remote https://h.example/mcp --header Authorization: Bearer " + secret
+		typed  = `npx mcp-remote https://h.example/mcp --header "Authorization: Bearer ` + secret + `"`
+		stored = "stdio://npx mcp-remote https://h.example/mcp --header Authorization: <redacted>"
+	)
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		bus := storage.NewBus(db)
+		t.Cleanup(func() { _ = bus.Close() })
+		s := store.New(db, bus)
+		if err := s.EnsureGlobalMCPPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		const flavor = "mcp-command-credentials"
+		held := []store.MCPPolicyEntry{{
+			ServerURLCanonical: older, ServerName: "srv", EntryKind: "deny",
+			Fingerprint: mcpidentity.FingerprintShort(older, "srv"),
+		}}
+		if _, err := s.CreateMCPPolicy(ctx, flavor, store.MCPPolicyMutation{}, held, nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.DeleteMCPPolicy(ctx, flavor, nil) })
+		c := policyClient{t: t, flavor: flavor, store: s}
+		resolve := func(address string) store.MCPPolicyResolveResult {
+			t.Helper()
+			query := url.Values{"flavor": {flavor}, "server_name": {"srv"}, "server_url": {address}}
+			req := httptest.NewRequest(http.MethodGet, "/v1/mcp-policies/resolve?"+query.Encode(), nil)
+			rec := httptest.NewRecorder()
+			handlers.ResolveMCPPolicyHandler(s)(rec, req)
+			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), secret) {
+				t.Fatalf("resolve %q: %d %s", address, rec.Code, rec.Body)
+			}
+			var result store.MCPPolicyResolveResult
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			return result
+		}
+		// The address as it is typed, and as a session shows it.
+		blocked := func(what string) {
+			t.Helper()
+			for _, address := range []string{older, typed, stored} {
+				if r := resolve(address); r.Decision != "block" || r.DecisionPath != "flavor_entry" || r.ServerURL != stored {
+					t.Errorf("%s, %q: %+v", what, address, r)
+				}
+			}
+		}
+		add := func(address, name string) func([]store.MCPPolicyEntryMutation) []store.MCPPolicyEntryMutation {
+			return func(e []store.MCPPolicyEntryMutation) []store.MCPPolicyEntryMutation {
+				return append(e, store.MCPPolicyEntryMutation{ServerURL: address, ServerName: name, EntryKind: "deny"})
+			}
+		}
+
+		blocked("the older entry")
+		if code, body := c.put(add("https://new.example/mcp", "new")); code != http.StatusOK {
+			t.Fatalf("add another entry: %d %s", code, body)
+		}
+		if got := c.addresses(); !slices.Equal(got, []string{"https://new.example/mcp", older}) {
+			t.Fatalf("the policy holds %q, want the older entry as it was", got)
+		}
+		if code, body := c.put(add(typed, "srv")); code != http.StatusBadRequest || !strings.Contains(body, "the same server and name as entry[") {
+			t.Errorf("the same server typed beside the older entry: %d %s", code, body)
+		}
+		if code, body := c.put(add(typed, "other")); code != http.StatusOK || !strings.Contains(body, `"server_url":`) {
+			t.Fatalf("the same server under another name: %d %s", code, body)
+		}
+		blocked("both entries")
+
+		code, body := c.put(func(e []store.MCPPolicyEntryMutation) []store.MCPPolicyEntryMutation {
+			at := slices.IndexFunc(e, func(e store.MCPPolicyEntryMutation) bool { return e.ServerURL == older })
+			e[at].ServerURL = typed
+			return e
+		})
+		if code != http.StatusOK || strings.Contains(body, secret) {
+			t.Fatalf("type the older entry again: %d %s", code, body)
+		}
+		if got := c.addresses(); !slices.Equal(got, []string{"https://new.example/mcp", stored, stored}) {
+			t.Errorf("the policy holds %q", got)
+		}
+		blocked("the entry typed again")
+		if r := resolve(strings.ReplaceAll(stored, "h.example", "other.example")); r.Decision != "allow" {
+			t.Errorf("another server: %+v", r)
 		}
 	})
 }

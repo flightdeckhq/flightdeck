@@ -39,6 +39,10 @@ vi.mock("@/components/agents/PerAgentSwimlaneModal", () => ({
   usePerAgentModalTarget: () => ({ agent: h.modalAgent, open: () => {}, close: () => {} }),
 }));
 vi.mock("@/hooks/useFleet", () => ({ useFleet: () => {} }));
+vi.mock("@/hooks/useAgentFamilies", () => ({
+  useAgentFamilies: () => ({ listing: null, loading: false, error: null, outdated: false, update: () => {} }),
+  useDrawerAgent: () => {},
+}));
 vi.mock("@/components/agents/AgentFacetSidebar", () => ({ AgentFacetSidebar: () => "the facets" }));
 vi.mock("@/components/agents/AgentTable", () => ({
   AgentTable: ({ onOpenSwimlaneModal }: { onOpenSwimlaneModal: (agent: unknown) => void }) => (

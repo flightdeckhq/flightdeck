@@ -296,12 +296,42 @@ func TestStreamingFields_OtherErrorTaxonomiesPublishedAsSent(t *testing.T) {
 }
 
 func TestStreamingFields_PartialCounts(t *testing.T) {
-	for _, key := range []string{"partial_chunks", "partial_tokens_input", "partial_tokens_output"} {
+	for _, key := range []string{
+		"partial_chunks", "partial_tokens_input", "partial_tokens_output",
+		"partial_tokens_cache_read", "partial_tokens_cache_creation", "partial_tokens_cache_creation_1h",
+	} {
 		runStreamCases(t,
 			streamField{base: failedStreamError, path: []string{"error", key}},
 			countCases(240, "error."+key+" must be a non-negative integer"),
 		)
 	}
+}
+
+// The one-hour share of a failed stream's cache writes fits in them, as a
+// post_call's does; a share sent without its total is accepted.
+func TestStreamingFields_PartialCacheWriteShare(t *testing.T) {
+	withCacheWrites := func() map[string]any {
+		payload := failedStreamError()
+		errObj := payload["error"].(map[string]any)
+		errObj["partial_tokens_cache_read"] = 800
+		errObj["partial_tokens_cache_creation"] = 600
+		payload["billing_mode"] = "metered"
+		payload["provider_metadata"] = map[string]any{"platform": "bedrock"}
+		return payload
+	}
+	runStreamCases(t,
+		streamField{base: withCacheWrites, path: []string{"error", "partial_tokens_cache_creation_1h"}},
+		[]streamCase{
+			{name: "part of the writes", value: 400, wantStatus: http.StatusOK, wantStored: 400},
+			{name: "all of the writes", value: 600, wantStatus: http.StatusOK, wantStored: 600},
+			{
+				name: "more than the writes refused", value: 601, wantStatus: http.StatusBadRequest,
+				wantError: "error.partial_tokens_cache_creation_1h must not exceed partial_tokens_cache_creation",
+			},
+			{name: "null passes", value: nil, wantStatus: http.StatusOK, wantStored: nil},
+			{name: "absent passes", absent: true, wantStatus: http.StatusOK, wantGone: true},
+		},
+	)
 }
 
 func TestStreamingFields_ChunkCount(t *testing.T) {

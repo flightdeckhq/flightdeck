@@ -115,6 +115,15 @@ func agentSummaryPeriodToDuration(period string) (time.Duration, bool) {
 	return 0, false
 }
 
+// agentSummaryWindow is the window a summary of period covers now: from
+// period ago until clientClockLead ahead. The listing of agents sorts its
+// _7d columns over it too, so that its order is that of the cells.
+func agentSummaryWindow(period string) (start, end time.Time, ok bool) {
+	dur, ok := agentSummaryPeriodToDuration(period)
+	now := time.Now().UTC()
+	return now.Add(-dur), now.Add(clientClockLead), ok
+}
+
 // truncUnit maps a validated bucket / granularity name onto the
 // dialect's truncation unit.
 func truncUnit(name string) (storage.TruncUnit, bool) {
@@ -211,7 +220,7 @@ func (s *Store) existingAgents(ctx context.Context, agentIDs []string) ([]string
 func (s *Store) agentSummaries(
 	ctx context.Context, agentIDs []string, period, bucketName string,
 ) ([]AgentSummaryResponse, error) {
-	dur, ok := agentSummaryPeriodToDuration(period)
+	start, end, ok := agentSummaryWindow(period)
 	if !ok {
 		return nil, fmt.Errorf("invalid period: %s", period)
 	}
@@ -220,8 +229,6 @@ func (s *Store) agentSummaries(
 		return nil, fmt.Errorf("invalid bucket: %s", bucketName)
 	}
 
-	now := time.Now().UTC()
-	start, end := now.Add(-dur), now.Add(clientClockLead)
 	d := s.d
 
 	// An agent the queries return no row for had no activity.

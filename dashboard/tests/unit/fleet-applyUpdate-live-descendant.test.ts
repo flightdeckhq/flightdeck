@@ -1,28 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Regression test for the live sub-agent indent gap on /agents.
+// A sub-agent that appears live is linked to its parent at once.
 //
-// Guarded regression: applyUpdate's agents[] mirror at the WS-event hot path only
-// patched the existing agent's `total_sessions / last_seen_at / state`
-// fields — `recent_sessions` was left untouched. Brand-new agents were
-// not inserted at all; the store relied on the async `load()`
-// refetch kicked off above to bring them in. That broke
-// `deriveFamilyDescendantSet` (which resolves parent/child by walking
-// `recent_sessions[*].parent_session_id`) for any sub-agent appearing
-// live — the linkage didn't land until the next full browser refresh.
+// Guarded regression: applyUpdate's agents[] mirror at the WS-event hot
+// path only patched the existing agent's `total_sessions / last_seen_at /
+// state` fields, left `recent_sessions` untouched, and did not insert a
+// brand-new agent at all; the store relied on the async `load()` refetch.
+// The parent / child linkage of a sub-agent appearing live, which its
+// topology pill reads from `recent_sessions`, was then missing until the
+// next full browser refresh.
 //
 // The fix:
 //   1. Existing-agent session_start: head-prepend the new session into
 //      `recent_sessions` so its `parent_session_id` is queryable
 //      immediately.
 //   2. Brand-new-agent session_start: synthesise an `AgentSummary`
-//      row in `agents[]` with `recent_sessions = [new session]` so
-//      the descendant resolver sees the agent on the very tick the
-//      WS event arrives.
+//      row in `agents[]` with `recent_sessions = [new session]`.
 //
-// Both branches are asserted below; the test also verifies that
-// `deriveFamilyDescendantSet` actually marks the new sub-agent as a
-// descendant after the WS event lands.
+// Both branches are asserted below.
 
 // `applyUpdate`'s `session_start`-on-a-new-agent branch fires a
 // best-effort `load()` that hits the network unless `@/lib/api` is
@@ -40,7 +35,6 @@ vi.mock("@/lib/api", () => ({
 }));
 
 import { useFleetStore } from "@/store/fleet";
-import { deriveFamilyDescendantSet } from "@/lib/agents-sort";
 import type {
   AgentSummary,
   FleetUpdate,
@@ -218,22 +212,11 @@ describe("fleet store applyUpdate — live sub-agent indent (regression guard)",
     }
   });
 
-  it("deriveFamilyDescendantSet resolves the linkage on the same tick the WS event lands", () => {
-    // Pre-event: child not present, descendant set empty.
-    expect(deriveFamilyDescendantSet(useFleetStore.getState().agents).size).toBe(
-      0,
-    );
-
+  it("names the parent's agent on the new run on the same tick the WS event lands", () => {
     useFleetStore.getState().applyUpdate(childSessionStart());
-
-    const descendants = deriveFamilyDescendantSet(
-      useFleetStore.getState().agents,
-    );
-    // The child's parent_session_id resolves to the parent's
-    // session_id in the parent's recent_sessions → child is marked
-    // as a family descendant immediately, no full refetch required.
-    expect(descendants.has(CHILD_AGENT_ID)).toBe(true);
-    expect(descendants.has(PARENT_AGENT_ID)).toBe(false);
+    const child = useFleetStore.getState().agents.find((a) => a.agent_id === CHILD_AGENT_ID);
+    // The topology pill and the agent drawer read the linkage from here.
+    expect(child?.recent_sessions?.[0]?.parent_agent_id).toBe(PARENT_AGENT_ID);
   });
 
   it("existing-agent session_start head-prepends the new session into recent_sessions", () => {

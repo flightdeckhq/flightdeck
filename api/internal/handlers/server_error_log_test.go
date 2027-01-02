@@ -54,6 +54,10 @@ func (f failingStore) ListAgents(context.Context, store.AgentListParams) (*store
 	return nil, f.err("ListAgents")
 }
 
+func (f failingStore) ListAgentFamilies(context.Context, store.AgentFamiliesParams) (*store.AgentFamiliesResponse, error) {
+	return nil, f.err("ListAgentFamilies")
+}
+
 func (f failingStore) GetAgentByID(context.Context, string) (*store.AgentSummary, error) {
 	return &store.AgentSummary{}, f.err("GetAgentByID")
 }
@@ -249,6 +253,7 @@ var failingCalls = []struct {
 	{"GET /v1/fleet", "/v1/fleet", "", FleetHandler, "GetAgentFleet", "get fleet error", false},
 	{"GET /v1/fleet", "/v1/fleet", "", FleetHandler, "GetContextFacets", "get context facets error", true},
 	{"GET /v1/agents", "/v1/agents", "", AgentsListHandler, "ListAgents", "list agents error", false},
+	{"GET /v1/agents/families", "/v1/agents/families", "", AgentFamiliesHandler, "ListAgentFamilies", "list agent families error", false},
 	{"GET /v1/agents/{id}/summary", "/v1/agents/" + anID + "/summary", "", AgentSummaryHandler, "GetAgentByID", "agent summary lookup error", false},
 	{"GET /v1/agents/{id}/summary", "/v1/agents/" + anID + "/summary", "", AgentSummaryHandler, "AgentSummary", "agent summary query error", false},
 	{"GET /v1/agents/summaries", "/v1/agents/summaries?agent_id=" + anID, "", AgentSummariesHandler, "AgentSummaries", "agent summaries query error", false},

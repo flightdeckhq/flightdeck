@@ -153,6 +153,85 @@ func TestApplyFailedStreamTokensWarnsWhenItDropsACount(t *testing.T) {
 	}
 }
 
+// The cache split of a failed stream's input tokens becomes the event's
+// own cache fields, where a call's are; counts the event does not report
+// stay unset, and a split the columns cannot hold is left out whole
+// without losing the tokens.
+func TestApplyFailedStreamTokensTakesTheCacheSplit(t *testing.T) {
+	const in, out = 1500, 240
+	count := func(v int64) *int64 { return &v }
+	cases := []struct {
+		name                          string
+		split                         map[string]any
+		wantRead, wantWrite, wantHour *int64
+	}{
+		{
+			name:     "reads, writes and the one-hour share",
+			split:    map[string]any{"partial_tokens_cache_read": 800, "partial_tokens_cache_creation": 600, "partial_tokens_cache_creation_1h": 400},
+			wantRead: count(800), wantWrite: count(600), wantHour: count(400),
+		},
+		{
+			name:     "zeros are stored as zeros",
+			split:    map[string]any{"partial_tokens_cache_read": 0, "partial_tokens_cache_creation": 0},
+			wantRead: count(0), wantWrite: count(0),
+		},
+		{
+			name:     "only what is reported is set",
+			split:    map[string]any{"partial_tokens_cache_read": 800, "partial_tokens_cache_creation": nil},
+			wantRead: count(800),
+		},
+		{name: "none (an older sensor)"},
+		{
+			name:  "a malformed count leaves the split out",
+			split: map[string]any{"partial_tokens_cache_read": 800, "partial_tokens_cache_creation": -1},
+		},
+		{
+			name:  "a string count leaves the split out",
+			split: map[string]any{"partial_tokens_cache_read": "800"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			partials := map[string]any{"partial_tokens_input": in, "partial_tokens_output": out}
+			for k, v := range tc.split {
+				partials[k] = v
+			}
+			e := consumer.EventPayload{EventType: "llm_error", Error: streamError(partials)}
+			if !applyFailedStreamTokens(&e) {
+				t.Fatal("the tokens were not applied")
+			}
+			if *e.TokensInput != in || *e.TokensOutput != out || *e.TokensTotal != in+out {
+				t.Errorf("tokens = %d / %d / %d, want %d / %d / %d",
+					*e.TokensInput, *e.TokensOutput, *e.TokensTotal, in, out, in+out)
+			}
+			for field, pair := range map[string][2]*int64{
+				"tokens_cache_read":        {e.TokensCacheRead, tc.wantRead},
+				"tokens_cache_creation":    {e.TokensCacheCreation, tc.wantWrite},
+				"tokens_cache_creation_1h": {e.TokensCacheCreation1h, tc.wantHour},
+			} {
+				got, want := pair[0], pair[1]
+				if (got == nil) != (want == nil) || got != nil && *got != *want {
+					t.Errorf("%s = %s, want %s", field, derefInt64(got), derefInt64(want))
+				}
+			}
+		})
+	}
+}
+
+// An event that keeps its own top-level counts keeps its own cache fields
+// too.
+func TestApplyFailedStreamTokensLeavesAnEventsOwnSplitAlone(t *testing.T) {
+	own := int64(5)
+	e := consumer.EventPayload{
+		EventType: "llm_error", TokensTotal: intPtr(10), TokensCacheRead: &own,
+		Error: streamError(map[string]any{"partial_tokens_input": 100, "partial_tokens_cache_read": 90}),
+	}
+	if applyFailedStreamTokens(&e) || *e.TokensCacheRead != 5 || e.TokensCacheCreation != nil {
+		t.Errorf("cache read = %s, creation = %s; want the event's own 5 and none",
+			derefInt64(e.TokensCacheRead), derefInt64(e.TokensCacheCreation))
+	}
+}
+
 // failedStreamFixture is a session of a flightdeck_sensor agent, started
 // through Process, for the DB-backed tests.
 type failedStreamFixture struct {
@@ -224,6 +303,41 @@ func derefInt(p *int) string {
 	return strconv.Itoa(*p)
 }
 
+func derefInt64(p *int64) string {
+	if p == nil {
+		return "NULL"
+	}
+	return strconv.FormatInt(*p, 10)
+}
+
+// pricedColumns is what of an event's row the cost query reads.
+type pricedColumns struct {
+	in, out, total, cacheRead, cacheCreation, cacheCreation1h int64
+	billing, platform, provider, model                        string
+}
+
+func (f failedStreamFixture) pricedColumns(t *testing.T, id string) pricedColumns {
+	t.Helper()
+	var c pricedColumns
+	var payload []byte
+	if err := f.db.Reader().QueryRowContext(context.Background(), `
+		SELECT tokens_input, tokens_output, tokens_total, tokens_cache_read, tokens_cache_creation,
+			COALESCE(billing_mode, ''), COALESCE(platform, ''), COALESCE(provider, ''), COALESCE(model, ''),
+			COALESCE(CAST(payload AS TEXT), '{}')
+		FROM events WHERE id = $1`, id).Scan(&c.in, &c.out, &c.total, &c.cacheRead, &c.cacheCreation,
+		&c.billing, &c.platform, &c.provider, &c.model, &payload); err != nil {
+		t.Fatalf("read event %s: %v", id, err)
+	}
+	var extra struct {
+		CacheCreation1h int64 `json:"tokens_cache_creation_1h"`
+	}
+	if err := json.Unmarshal(payload, &extra); err != nil {
+		t.Fatalf("payload of event %s: %v", id, err)
+	}
+	c.cacheCreation1h = extra.CacheCreation1h
+	return c
+}
+
 func (f failedStreamFixture) storedLLMError(t *testing.T, id string) storedError {
 	t.Helper()
 	var s storedError
@@ -263,6 +377,54 @@ func TestProcess_FailedStreamKeepsTheBillingModeItCarries(t *testing.T) {
 		}
 		if s, _ := f.totals(t); s != 50+100 {
 			t.Errorf("tokens_used = %d, want %d (the tokens still count)", s, 50+100)
+		}
+	})
+}
+
+// A failed stream that reports its cache split and its platform is stored
+// as a post_call of the same tokens is, in everything the cost query
+// reads; one without them (an older sensor) is stored with no cached
+// tokens and no platform.
+func TestProcess_FailedStreamIsStoredAsACallOfItsTokens(t *testing.T) {
+	each(t, func(t *testing.T, db *storage.DB) {
+		f := newFailedStreamFixture(t, db, "flightdeck_sensor")
+		const model = "claude-sonnet-4-5"
+		read, write, hour := int64(800), int64(600), int64(400)
+		call := f.event("post_call", "flightdeck_sensor", "production")
+		call.ID, call.Model, call.BillingMode = randomID(t), model, "metered"
+		call.TokensInput, call.TokensOutput, call.TokensTotal = intPtr(1500), intPtr(240), intPtr(1740)
+		call.TokensCacheRead, call.TokensCacheCreation, call.TokensCacheCreation1h = &read, &write, &hour
+		call.ProviderMetadata = map[string]interface{}{"platform": "bedrock"}
+		f.process(t, call)
+
+		failed := f.event("llm_error", "flightdeck_sensor", "production")
+		failed.ID, failed.Model, failed.BillingMode = randomID(t), model, "metered"
+		failed.ProviderMetadata = map[string]interface{}{"platform": "bedrock"}
+		failed.Error = streamError(map[string]any{
+			"partial_tokens_input": 1500, "partial_tokens_output": 240,
+			"partial_tokens_cache_read": read, "partial_tokens_cache_creation": write,
+			"partial_tokens_cache_creation_1h": hour,
+		})
+		f.process(t, failed)
+
+		want := pricedColumns{
+			in: 1500, out: 240, total: 1740, cacheRead: 800, cacheCreation: 600, cacheCreation1h: 400,
+			billing: "metered", platform: "bedrock", provider: "anthropic", model: model,
+		}
+		if got := f.pricedColumns(t, call.ID); got != want {
+			t.Errorf("post_call stored %+v, want %+v", got, want)
+		}
+		if got := f.pricedColumns(t, failed.ID); got != want {
+			t.Errorf("llm_error stored %+v, want the post_call's %+v", got, want)
+		}
+
+		old := f.event("llm_error", "flightdeck_sensor", "production")
+		old.ID, old.Model = randomID(t), model
+		old.Error = streamError(map[string]any{"partial_tokens_input": 1500, "partial_tokens_output": 240})
+		f.process(t, old)
+		want.cacheRead, want.cacheCreation, want.cacheCreation1h, want.platform = 0, 0, 0, ""
+		if got := f.pricedColumns(t, old.ID); got != want {
+			t.Errorf("an older sensor's llm_error stored %+v, want %+v", got, want)
 		}
 	})
 }

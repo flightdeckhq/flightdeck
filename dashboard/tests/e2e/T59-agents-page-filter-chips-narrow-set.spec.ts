@@ -7,9 +7,6 @@
  * reads those rows. The whole list would not do: a page of the table
  * holds at most 50 rows, so on a fleet where more agents than that match
  * the chip, the page is as full after the toggle as before it.
- *
- * The agents named are ones the seed's keep-alive refreshes, so they stay
- * among the 200 agents seen most recently, which are all the page loads.
  */
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { CODING_AGENT, LANE_FIXTURES } from "./_fixtures";
@@ -34,6 +31,9 @@ async function expectChipNarrows(
   { search, matching, others }: { search: string; matching: string; others: string[] },
 ): Promise<void> {
   await page.getByTestId("agents-search-input").fill(search);
+  // Until the API has answered the search, the whole list stays, and may
+  // hold these agents too: the count would be that of other rows.
+  await expect(page.getByTestId("agents-count")).toHaveText(/^\d+ of \d+ agents$/);
   for (const name of [matching, ...others]) {
     await expect(agentRow(page, name)).toBeVisible();
   }

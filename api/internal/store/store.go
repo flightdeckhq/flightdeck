@@ -115,6 +115,9 @@ type Querier interface {
 	// ListAgents powers GET /v1/agents. See store/agents.go for the
 	// full filter/sort/search contract.
 	ListAgents(ctx context.Context, params AgentListParams) (*AgentListResponse, error)
+	// ListAgentFamilies powers GET /v1/agents/families, the Agents page's
+	// listing. See store/agent_families.go.
+	ListAgentFamilies(ctx context.Context, params AgentFamiliesParams) (*AgentFamiliesResponse, error)
 	// GetAgentByID is the existence check behind GET
 	// /v1/agents/{id}/summary (see AgentSummaryHandler). Returns
 	// (nil, nil) for a missing row so the caller can distinguish

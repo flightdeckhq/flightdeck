@@ -3,45 +3,31 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import { AgentFacetSidebar } from "@/components/agents/AgentFacetSidebar";
 import { EMPTY_FILTER } from "@/lib/agents-filter";
 import { ClientType } from "@/lib/agent-identity";
-import type { AgentSummary, RecentSession } from "@/lib/types";
+import type { AgentFacet } from "@/lib/types";
 
-function mkRecentSession(framework: string | null): RecentSession {
-  return {
-    session_id: "s",
-    flavor: "f",
-    agent_type: "coding",
-    state: "closed",
-    started_at: "2026-05-14T00:00:00Z",
-    last_seen_at: "2026-05-14T00:00:00Z",
-    tokens_used: 0,
-    capture_enabled: false,
-    framework,
-  };
-}
-
-function mkAgent(over: Partial<AgentSummary> = {}): AgentSummary {
-  return {
-    agent_id: "a",
-    agent_name: "a",
-    agent_type: "coding",
-    client_type: ClientType.ClaudeCode,
-    user: "u",
-    hostname: "h",
-    first_seen_at: "2026-05-01T00:00:00Z",
-    last_seen_at: "2026-05-14T12:00:00Z",
-    total_sessions: 1,
-    total_tokens: 100,
-    state: "active",
-    topology: "lone",
-    ...over,
-  };
+/** The facets as the API sends them, by parameter name: ``[value, count]``. */
+function facetsOf(
+  values: Record<string, [string, number][]>,
+  more: Record<string, number> = {},
+): Record<string, AgentFacet> {
+  return Object.fromEntries(
+    Object.entries({ state: [["active", 1]], agent_type: [["coding", 1]], client_type: [["claude_code", 1]], ...values }).map(
+      ([key, entries]) => [
+        key,
+        {
+          values: (entries as [string, number][]).map(([value, count]) => ({ value, count })),
+          more: more[key] ?? 0,
+        },
+      ],
+    ),
+  );
 }
 
 describe("AgentFacetSidebar", () => {
   it("renders the sidebar container", () => {
     render(
       <AgentFacetSidebar
-        agents={[mkAgent()]}
+        facets={facetsOf({})}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -52,7 +38,7 @@ describe("AgentFacetSidebar", () => {
   it("renders the STATE, AGENT TYPE and CLIENT facet groups", () => {
     render(
       <AgentFacetSidebar
-        agents={[mkAgent()]}
+        facets={facetsOf({})}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -71,7 +57,7 @@ describe("AgentFacetSidebar", () => {
   it("renders every state entry", () => {
     render(
       <AgentFacetSidebar
-        agents={[mkAgent()]}
+        facets={facetsOf({})}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -86,7 +72,7 @@ describe("AgentFacetSidebar", () => {
   it("renders the agent-type and client-type entries", () => {
     render(
       <AgentFacetSidebar
-        agents={[mkAgent()]}
+        facets={facetsOf({})}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -109,12 +95,9 @@ describe("AgentFacetSidebar", () => {
   it("lists the client types present in the data, in registry order, and none reserved", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({ agent_id: "s", client_type: ClientType.FlightdeckSensor }),
-          mkAgent({ agent_id: "c", client_type: ClientType.ClaudeCode }),
-          mkAgent({ agent_id: "x", client_type: ClientType.Codex }),
-          mkAgent({ agent_id: "n", client_type: null }),
-        ]}
+        facets={facetsOf({
+          client_type: [["flightdeck_sensor", 3], ["codex", 1], ["claude_code", 1]],
+        })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -136,7 +119,7 @@ describe("AgentFacetSidebar", () => {
   it("keeps a selected client type listed when no agent carries it", () => {
     render(
       <AgentFacetSidebar
-        agents={[mkAgent({ client_type: ClientType.ClaudeCode })]}
+        facets={facetsOf({})}
         filter={{ ...EMPTY_FILTER, clientTypes: new Set([ClientType.FlightdeckSensor]) }}
         onChange={vi.fn()}
       />,
@@ -149,15 +132,7 @@ describe("AgentFacetSidebar", () => {
   it("renders a per-chip icon testid for every facet dimension", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({
-            agent_id: "a",
-            state: "active",
-            agent_type: "coding",
-            client_type: ClientType.ClaudeCode,
-            recent_sessions: [mkRecentSession("langchain")],
-          }),
-        ]}
+        facets={facetsOf({ framework: [["langchain", 1]] })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -183,11 +158,7 @@ describe("AgentFacetSidebar", () => {
   it("shows an absolute per-value count on each entry", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({ agent_id: "a", state: "active" }),
-          mkAgent({ agent_id: "b", state: "active" }),
-          mkAgent({ agent_id: "c", state: "closed" }),
-        ]}
+        facets={facetsOf({ state: [["active", 2], ["closed", 1]] })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -208,7 +179,7 @@ describe("AgentFacetSidebar", () => {
     const onChange = vi.fn();
     render(
       <AgentFacetSidebar
-        agents={[mkAgent()]}
+        facets={facetsOf({})}
         filter={EMPTY_FILTER}
         onChange={onChange}
       />,
@@ -222,7 +193,7 @@ describe("AgentFacetSidebar", () => {
   it("reflects the active selection via data-active", () => {
     render(
       <AgentFacetSidebar
-        agents={[mkAgent()]}
+        facets={facetsOf({})}
         filter={{ ...EMPTY_FILTER, states: new Set(["active"]) }}
         onChange={vi.fn()}
       />,
@@ -240,7 +211,7 @@ describe("AgentFacetSidebar", () => {
   it("hides the framework group when no agent declares a framework", () => {
     render(
       <AgentFacetSidebar
-        agents={[mkAgent()]}
+        facets={facetsOf({})}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -251,19 +222,7 @@ describe("AgentFacetSidebar", () => {
   it("renders a framework entry per distinct recent-session framework", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({
-            agent_id: "a",
-            recent_sessions: [mkRecentSession("langchain")],
-          }),
-          mkAgent({
-            agent_id: "b",
-            recent_sessions: [
-              mkRecentSession("crewai"),
-              mkRecentSession(null),
-            ],
-          }),
-        ]}
+        facets={facetsOf({ framework: [["crewai", 1], ["langchain", 1]] })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -283,12 +242,7 @@ describe("AgentFacetSidebar", () => {
     const onChange = vi.fn();
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({
-            agent_id: "a",
-            recent_sessions: [mkRecentSession("langgraph")],
-          }),
-        ]}
+        facets={facetsOf({ framework: [["langgraph", 1]] })}
         filter={EMPTY_FILTER}
         onChange={onChange}
       />,
@@ -299,31 +253,27 @@ describe("AgentFacetSidebar", () => {
     expect(next.frameworks.has("langgraph")).toBe(true);
   });
 
-  it("counts a framework once per agent that carries it", () => {
+  it("says how many values a group leaves out, and where to look for them", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({
-            agent_id: "a",
-            recent_sessions: [
-              mkRecentSession("langchain"),
-              mkRecentSession("langchain"),
-            ],
-          }),
-          mkAgent({
-            agent_id: "b",
-            recent_sessions: [mkRecentSession("langchain")],
-          }),
-        ]}
+        facets={facetsOf(
+          { framework: [["langchain", 9]], hostname: [["build-1", 4]], os: [["Linux", 9]] },
+          { framework: 2, hostname: 1200 },
+        )}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
     );
-    expect(
-      within(
-        screen.getByTestId("agent-filter-framework-langchain"),
-      ).getByText("2"),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("agent-filter-framework-more")).toHaveTextContent("2 more, use the search");
+    expect(screen.getByTestId("agent-filter-hostname-more")).toHaveTextContent("1200 more, use the search");
+    expect(screen.queryByTestId("agent-filter-os-more")).toBeNull();
+  });
+
+  it("offers the states and the agent types before the first answer", () => {
+    render(<AgentFacetSidebar facets={{}} filter={EMPTY_FILTER} onChange={vi.fn()} />);
+    expect(within(screen.getByTestId("agent-filter-state-active")).getByText("0")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-filter-agent-type-coding")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-filter-hostname-group")).toBeNull();
   });
 });
 
@@ -333,20 +283,17 @@ describe("AgentFacetSidebar — runtime-context groups", () => {
   it("renders the HOST / USER / OS / ARCH / GIT BRANCH / GIT REPO / ORCHESTRATION / PYTHON / PROCESS groups when at least one agent carries a value", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({
-            agent_id: "a",
-            hostname: "worker-1",
-            user: "alice",
-            os: "Linux",
-            arch: "arm64",
-            git_branch: "main",
-            git_repo: "flightdeck",
-            orchestration: "kubernetes",
-            python_version: "3.12",
-            process_name: "main.py",
-          }),
-        ]}
+        facets={facetsOf({
+          hostname: [["worker-1", 1]],
+          user: [["alice", 1]],
+          os: [["Linux", 1]],
+          arch: [["arm64", 1]],
+          git_branch: [["main", 1]],
+          git_repo: [["flightdeck", 1]],
+          orchestration: [["kubernetes", 1]],
+          python_version: [["3.12", 1]],
+          process_name: [["main.py", 1]],
+        })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -371,24 +318,30 @@ describe("AgentFacetSidebar — runtime-context groups", () => {
   it("hides runtime-context groups that no agent populates", () => {
     // Mirror the FRAMEWORK group's empty behaviour: a dimension
     // with no values across the roster collapses entirely instead
-    // of rendering an empty group header. The base mkAgent has
-    // hostname + user but no context fields, so the seven JSONB-
-    // derived groups must all hide.
+    // of rendering an empty group header.
     render(
       <AgentFacetSidebar
-        agents={[mkAgent({ agent_id: "a" })]}
+        facets={facetsOf({
+          hostname: [["h", 1]],
+          user: [["u", 1]],
+          os: [],
+          arch: [],
+          git_branch: [],
+          git_repo: [],
+          orchestration: [],
+          python_version: [],
+          process_name: [],
+        })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
     );
-    // hostname + user populated from agent columns, so present
     expect(
       screen.getByTestId("agent-filter-hostname-group"),
     ).toBeInTheDocument();
     expect(
       screen.getByTestId("agent-filter-user-group"),
     ).toBeInTheDocument();
-    // The seven JSONB-derived groups have no values and stay hidden
     for (const suffix of [
       "os",
       "arch",
@@ -407,12 +360,7 @@ describe("AgentFacetSidebar — runtime-context groups", () => {
   it("renders each unique value once per group with the correct count", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({ agent_id: "a", os: "Linux" }),
-          mkAgent({ agent_id: "b", os: "Linux" }),
-          mkAgent({ agent_id: "c", os: "Darwin" }),
-          mkAgent({ agent_id: "d", os: null }),
-        ]}
+        facets={facetsOf({ os: [["Linux", 2], ["Darwin", 1]] })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -423,17 +371,13 @@ describe("AgentFacetSidebar — runtime-context groups", () => {
     expect(
       within(screen.getByTestId("agent-filter-os-Darwin")).getByText("1"),
     ).toBeInTheDocument();
-    // Null OS agent never contributes a chip — no row for it
-    expect(
-      screen.queryByText((_, el) => el?.textContent === "—"),
-    ).toBeNull();
   });
 
   it("clicking an OS entry toggles oss in the filter via onChange", () => {
     const onChange = vi.fn();
     render(
       <AgentFacetSidebar
-        agents={[mkAgent({ agent_id: "a", os: "Linux" })]}
+        facets={facetsOf({ os: [["Linux", 1]] })}
         filter={EMPTY_FILTER}
         onChange={onChange}
       />,
@@ -448,7 +392,7 @@ describe("AgentFacetSidebar — runtime-context groups", () => {
     const onChange = vi.fn();
     render(
       <AgentFacetSidebar
-        agents={[mkAgent({ agent_id: "a", git_branch: "main" })]}
+        facets={facetsOf({ git_branch: [["main", 1]] })}
         filter={EMPTY_FILTER}
         onChange={onChange}
       />,
@@ -462,20 +406,17 @@ describe("AgentFacetSidebar — runtime-context groups", () => {
   it("uses the shared FacetIcon (same icons as /events) for each runtime-context dimension", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({
-            agent_id: "a",
-            hostname: "worker-1",
-            user: "alice",
-            os: "Linux",
-            arch: "arm64",
-            git_branch: "main",
-            git_repo: "flightdeck",
-            orchestration: "kubernetes",
-            python_version: "3.12",
-            process_name: "main.py",
-          }),
-        ]}
+        facets={facetsOf({
+          hostname: [["worker-1", 1]],
+          user: [["alice", 1]],
+          os: [["Linux", 1]],
+          arch: [["arm64", 1]],
+          git_branch: [["main", 1]],
+          git_repo: [["flightdeck", 1]],
+          orchestration: [["kubernetes", 1]],
+          python_version: [["3.12", 1]],
+          process_name: [["main.py", 1]],
+        })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
@@ -510,20 +451,14 @@ describe("AgentFacetSidebar — runtime-context groups", () => {
     ).toBeInTheDocument();
   });
 
-  it("sorts runtime-context values by descending count then ascending value", () => {
+  it("lists the values in the order the API sends them", () => {
     render(
       <AgentFacetSidebar
-        agents={[
-          mkAgent({ agent_id: "a", git_branch: "main" }),
-          mkAgent({ agent_id: "b", git_branch: "main" }),
-          mkAgent({ agent_id: "c", git_branch: "feature-z" }),
-          mkAgent({ agent_id: "d", git_branch: "alpha" }),
-        ]}
+        facets={facetsOf({ git_branch: [["main", 2], ["alpha", 1], ["feature-z", 1]] })}
         filter={EMPTY_FILTER}
         onChange={vi.fn()}
       />,
     );
-    // main (2) first; alpha + feature-z tied at 1 → sorted by value asc.
     const group = screen.getByTestId("agent-filter-git_branch-group");
     const rows = within(group).getAllByRole("button");
     expect(rows[0]!.getAttribute("data-testid")).toBe(

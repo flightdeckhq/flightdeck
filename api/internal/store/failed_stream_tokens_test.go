@@ -136,6 +136,73 @@ func TestQueryAnalytics_EstimatedCostPricesFailedStreams(t *testing.T) {
 	})
 }
 
+// A failed stream's row that carries its cache split and platform costs
+// what a post_call of the same tokens costs: the platform's own rates, one
+// for the uncached input and one each for cache reads, five-minute and
+// one-hour cache writes. A row without them (an older sensor) costs the
+// direct input rate for all of its input.
+func TestQueryAnalytics_EstimatedCostPricesAFailedStreamsCacheSplitAndPlatform(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		model := "test-failed-split-" + randomUUID(t)[:8]
+		for _, price := range []struct {
+			platform                              string
+			input, output, read, write5m, write1h float64
+		}{
+			{"direct", 3, 15, 0.3, 3.75, 6},
+			{"bedrock", 4, 20, 0.5, 5, 8},
+		} {
+			if _, err := s.db.ExecContext(ctx, `
+				INSERT INTO model_pricing (model_id, platform, provider, input, output, cache_read,
+					cache_write_5m, cache_write_1h, source)
+				VALUES ($1, $2, 'other', $3, $4, $5, $6, $7, 'override')`,
+				model, price.platform, price.input, price.output, price.read, price.write5m, price.write1h); err != nil {
+				t.Fatalf("seed the %s price: %v", price.platform, err)
+			}
+		}
+		t.Cleanup(func() {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM model_pricing WHERE model_id = $1`, model)
+		})
+
+		cost := func(eventType string, read, write int, platform *string, payload string) float64 {
+			t.Helper()
+			agentID, sessionID, flavor := randomUUID(t), randomUUID(t), "test-failed-split-"+randomUUID(t)[:8]
+			seedAgent(t, s, agentID, now.Add(-2*time.Hour), now, 1, 0)
+			seedSessionRow(t, s, sessionID, agentID, flavor, nil, nil, `{}`, now.Add(-time.Hour), 1740)
+			if _, err := s.db.ExecContext(ctx, `
+				INSERT INTO events (session_id, flavor, event_type, model, tokens_input, tokens_output,
+					tokens_total, tokens_cache_read, tokens_cache_creation, billing_mode, provider,
+					platform, payload, occurred_at)
+				VALUES ($1, $2, $3, $4, 1500, 240, 1740, $5, $6, 'metered', 'other', $7, $8, $9)`,
+				sessionID, flavor, eventType, model, read, write, platform, payload, now.Add(-30*time.Minute)); err != nil {
+				t.Fatalf("seed %s: %v", eventType, err)
+			}
+			resp, err := s.QueryAnalytics(ctx, AnalyticsParams{
+				Metric: "estimated_cost", GroupBy: "model", Range: "custom", Granularity: "day",
+				From: now.Add(-time.Hour), To: now, FilterFlavor: flavor,
+			})
+			if err != nil {
+				t.Fatalf("%s: %v", eventType, err)
+			}
+			return resp.Totals.GrandTotal
+		}
+
+		bedrock := "bedrock"
+		const oneHour = `{"tokens_cache_creation_1h": 400}`
+		want := float64(100*4+800*0.5+200*5+400*8+240*20) / 1e6
+		for _, eventType := range []string{"post_call", "llm_error"} {
+			if got := cost(eventType, 800, 600, &bedrock, oneHour); math.Abs(got-want) > 1e-9 {
+				t.Errorf("%s with its split on bedrock costs %v, want %v", eventType, got, want)
+			}
+		}
+		want = float64(1500*3+240*15) / 1e6
+		if got := cost("llm_error", 0, 0, nil, `{}`); math.Abs(got-want) > 1e-9 {
+			t.Errorf("an llm_error without a split or a platform costs %v, want %v", got, want)
+		}
+	})
+}
+
 // The sub-agent token metrics read the session counter, which the worker
 // raises by a failed stream's tokens.
 func TestQueryAnalytics_SubagentTokenSumsFollowTheSessionCounter(t *testing.T) {

@@ -60,6 +60,8 @@ export const PRIVATE_FIXTURE_HOSTS = {
   t150: "e2e-t150-host",
   /** T164's run. */
   t164: "e2e-t164-host",
+  /** ``writeLargeFleet`` (_large-fleet.ts). */
+  largeFleet: "e2e-large-fleet-host",
 } as const;
 
 /** The prefix every agent of an E2E stack is named with: the seed's

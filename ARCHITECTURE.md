@@ -501,6 +501,7 @@ flightdeck/
 │   │   │   ├── sessions_list.go    # GET /v1/sessions (filters, sort, pagination)
 │   │   │   ├── turns.go            # GET /v1/sessions/:id/turns
 │   │   │   ├── agents.go           # GET /v1/agents, /v1/agents/:id/summary, /v1/agents/summaries
+│   │   │   ├── agent_families.go   # GET /v1/agents/families
 │   │   │   ├── content.go          # GET /v1/events/:id/content
 │   │   │   ├── search.go           # GET /v1/search
 │   │   │   ├── directives.go       # POST /v1/directives
@@ -523,10 +524,11 @@ flightdeck/
 │   │   │   ├── store.go            # Store on storage.DB; fleet, session detail, session events, token policies,
 │   │   │   │                       # directives, custom directives, event content, context facets (database/sql)
 │   │   │   ├── queries_postgres.go # The SQL fragments that differ per backend beyond the Dialect (price lookup,
-│   │   │   ├── queries_sqlite.go   # framework unnest, row lock), one implementation each
+│   │   │   ├── queries_sqlite.go   # framework unnest, row lock, newest runs per agent), one implementation each
 │   │   │   ├── sessions.go         # Listing + filters (framework, error_type)
 │   │   │   ├── events.go           # Bulk events query + event facets
 │   │   │   ├── agents.go           # Agents listing: filters, sort, search, pagination; agent by id
+│   │   │   ├── agent_families.go   # The Agents page's listing: families, filters, search, sort, paging, facets
 │   │   │   ├── agent_summary.go    # Windowed activity summary of one agent, or of several at once
 │   │   │   ├── turns.go            # A run's events, sub-agents and their spend, read for its turns
 │   │   │   ├── turns_build.go      # Arranges those rows into turns (pure, no database)
@@ -585,13 +587,13 @@ flightdeck/
 │   │   │                       # Pagination, TruncatedText, OSIcon, OrchestrationIcon, provider icons / logos,
 │   │   │                       # error-boundary (see Render errors)
 │   │   ├── hooks/              # useFleet, useFleetWindow, useSession, useSessionEvents, useAnalytics, useSearch,
-│   │   │                       # useWebSocket, useHistoricalEvents, useAgentSummary, useAgentEvents, useAgentRuns,
+│   │   │                       # useWebSocket, useHistoricalEvents, useAgentFamilies, useAgentSummary, useAgentEvents, useAgentRuns,
 │   │   │                       # useDebouncedValue, useTheme
 │   │   ├── store/
 │   │   │   ├── fleet.ts        # Zustand: fleet state, session map, WebSocket stream
 │   │   │   └── quickStart.ts   # Zustand: per-scope dismissal of the MCP quick-start template link (not persisted)
 │   │   ├── lib/                # api, time, types, utils, events, models, constants, directives, runtime-config,
-│   │   │                       # agent-identity, agent-status, agents-filter, agents-format, agents-sort,
+│   │   │                       # agent-identity, agent-listing, agent-status, agents-filter, agents-format, agents-sort,
 │   │   │                       # fleet-ordering, relationship, policy-scope-labels, swimlane-lost-sub-agent,
 │   │   │                       # swimlane-lanes, events-cache-epoch, useSwimlaneScroll, allRowCollapsed,
 │   │   │                       # discoveryEventsPref, leftPanelWidth, investigate-sidebar-width, cut-json
@@ -6834,8 +6836,10 @@ an element of an unexpected type.
 
 LLM events (`post_call`, `embeddings`) carry these fields; every one is
 optional on the wire, so an older client's events stay valid. The
-`llm_error` of a stream that fails also carries `billing_mode`. What each
-feeds is described under Cost estimation.
+`llm_error` of a stream that fails once open also carries `billing_mode`
+and, except through litellm, `provider_metadata.platform`, and its token
+counts in its `error` object (see `llm_error`). What each feeds is
+described under Cost estimation.
 
 | Field | Stored in | Meaning |
 |---|---|---|
@@ -6937,9 +6941,12 @@ The ingestion handler rejects events with 400 when:
   its `ttft_ms` or an `inter_chunk_ms` value (`p50`, `p95`, `max`, in an
   object) is not a non-negative number.
 - On `llm_error`, `error` is not an object, its `error_type` or
-  `abort_reason` is not a string, or its `partial_chunks`,
-  `partial_tokens_input` or `partial_tokens_output` is not an integer
-  from 0 to 2^53.
+  `abort_reason` is not a string, its `partial_chunks`,
+  `partial_tokens_input`, `partial_tokens_output`,
+  `partial_tokens_cache_read`, `partial_tokens_cache_creation` or
+  `partial_tokens_cache_creation_1h` is not an integer from 0 to 2^53, or
+  its `partial_tokens_cache_creation_1h` exceeds its
+  `partial_tokens_cache_creation` when both are present.
 
 A JSON null counts as absent for each of these.
 
@@ -7838,8 +7845,8 @@ with `request_status` when the reply did not arrive whole:
 | any other value | `other` | absent |
 
 Each stays a `post_call`, unlike a broken stream the sensor sees, which is
-an `llm_error` alone: the record carries the cache split and Claude Code's
-own cost, which an `llm_error` cannot, and when Claude Code gives up on the
+an `llm_error` alone: the record reports one attempt, with its tokens, their
+cache split and Claude Code's own cost, and when Claude Code gives up on the
 request it sends an `api_error` of its own, without tokens. So a billed
 token is on one event and a failure is counted once. On an aborted call
 `tokens_output` can be Claude Code's estimate.
@@ -10159,9 +10166,14 @@ tokens the provider billed for a stream that failed after delivering
 usage: the worker copies `error.partial_tokens_input` and
 `error.partial_tokens_output` into `tokens_input` and `tokens_output`,
 with their sum as `tokens_total`, when the event reports no top-level
-token counts of its own. The cache pair stays 0, since the partial
-counts carry no cache split, and the row takes a billing mode as an LLM
-call does (see Cost estimation). No migration fills these columns: an
+token counts of its own. With them it copies
+`error.partial_tokens_cache_read` and
+`error.partial_tokens_cache_creation` into the cache pair, and
+`error.partial_tokens_cache_creation_1h` into the payload's
+`tokens_cache_creation_1h`, where a call's are; the pair is 0 for an
+event without them (a client that sends no cache split). `platform` comes
+from `provider_metadata.platform` and the row takes a billing mode as an
+LLM call does (see Cost estimation). No migration fills these columns: an
 `llm_error` row whose token columns are NULL beside partial counts in
 its payload stays so, and its tokens count in no total. `model` holds
 the canonical model id and `model_requested` / `model_served` the
@@ -10694,6 +10706,7 @@ choose its session id, so the policy can be there before the session is.
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/sessions/:id/turns` | A run arranged into turns, newest first: each with its prompt, model calls, tools, sub-agents, errors, policy events and signals, their latency, tokens and cost, and no captured text; params `limit` (1 to 50, default 20), `before`, `turn` (see Turns of a run) |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
+| `GET` | `/v1/agents/families` | The Agents page's listing: every agent of the fleet in whole families, searched (`q`), filtered (thirteen dimensions and `agent_id`), sorted by any column of the table and paged, with the facets of the whole fleet (see Agents in families) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
 | `GET` | `/v1/agents/summaries` | The same summary for 1 to 100 agents at once; `agent_id` (required, multi-value), `period`, `bucket`. Returns `{period, bucket, summaries[]}` in the order asked for. |
 | `GET` | `/v1/events` | Bulk events query: `from` (required), `to` (omitted, no upper bound on `occurred_at`, the client's timestamp, which ingestion accepts up to five minutes ahead of its clock), `flavor`, `event_type`, `session_id`, `agent_id`, `model`, payload-JSONB facet filters (`error_type`, `close_reason`, `estimated_via`, `matched_entry_id`, `originating_call_context`, `mcp_server`, `terminal`), `framework` (`agent_id` + `framework` resolve via a `sessions` subquery), session-context facet filters (`os`, `arch`, `host`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — resolved via the sessions JOIN against partial expression indexes on `sessions((context->>'<key>'))` from migration 000024), `q` (free-text ILIKE search across event_type / model / session_id / agent_name / framework), `before` + optional `before_id` (keyset cursor on `occurred_at`, then `id`) + `order` (`asc`/`desc`) for newest-first drawer pagination, `facets=true` to return per-dimension chip counts over the filtered set instead of the event list, `limit` (default 500, max 2000), `offset` (max 100000) |
@@ -11185,6 +11198,73 @@ run the same statements, grouped by agent, one after another: the
 totals, the cost's coverage and the series. `models_unpriced` and its
 limit are each agent's own.
 
+### Agents in families
+
+`GET /v1/agents/families` is the listing of the dashboard's Agents page. It
+decides over every agent of the fleet, not over the 200 seen most recently
+that `GET /v1/fleet` returns at most, so an agent seen long ago is found,
+counted and paged to like any other. `GET /v1/agents` lists agents one by
+one, for callers that want a flat list: it pages without regard to
+families, its `search` reads the name and the host, and its `os` and
+`orchestration` match any run of an agent.
+
+Parameters, all optional:
+
+- `q`: agents whose name, type, client, framework, host, user, runtime
+  context or model contains the text, in any letter case of any alphabet.
+- `state`, `agent_type`, `client_type`, `framework`, `hostname`, `user`,
+  `os`, `arch`, `git_branch`, `git_repo`, `orchestration`,
+  `python_version`, `process_name`: repeatable; one value of a filter is
+  enough and all filters apply together. Values are taken whole, so one may
+  hold a comma. Each filter reads the value the row shows: the
+  runtime-context ones the agent's latest run, `framework` (and a model in
+  `q`) the runs in `recent_sessions`.
+- `agent_id`: only these agents, at most 100.
+- `sort`: `last_seen_at` (the default), `agent_name`, `state`, `topology`,
+  or `tokens_7d`, `latency_p95_7d`, `errors_7d`, `sessions_7d`,
+  `cost_usd_7d`, the totals of the 7-day activity summary. By cost, an agent
+  whose every call ran on a subscription comes below one that spent nothing.
+  `order` is `desc` (the default) or `asc`. Agents that tie are ordered by id.
+- `limit` (default 25, at most 100) and `offset`.
+
+An agent and the sub-agents under it, at any depth, form a family. An
+agent's parent is the agent whose run started the newest of its recent
+runs that has a parent. The families are ordered by their first agent, and
+the sub-agents within a family among themselves. A sub-agent whose parent
+does not match heads a family of its own, so a filter never hides it.
+
+A page holds whole families: as many as fit in `limit` agents, or one
+larger family alone. Pages therefore differ in length, and `offset` names
+a page by the place of any agent on it: the answer's `offset` is the place
+of the page's first agent, the next page is at that plus the number of
+`agents`, the one before it at that minus one, and an `offset` past the
+end gives the last page.
+
+The answer holds `agents`, each a row as on `GET /v1/fleet` with its
+`recent_sessions`, and `root_agent_id`, the agent that heads its family,
+unless it is that agent; `relatives`, the members of these families that the
+filters left out, so a client can name every row's parent and sub-agents;
+`total`, how many agents match, and `fleet_total`, how many there are;
+`limit`, `offset` and `has_more`; and `facets`. `facets` counts all agents of
+the fleet, whatever the filters, per value of each of the thirteen filters:
+the 50 highest counts, by count and then by value, and the values the
+request filters by, with the number of further values in `more`.
+
+`store.ListAgentFamilies` reads one light row per agent (its identity, its
+rolled-up state, its latest run's context) and the newest runs of each,
+and filters, groups, sorts, counts and cuts the page in Go. Every part of
+the answer but the rows needs the whole roster whatever page is asked for,
+the walk up a chain of parents has no plain SQL form, and letters beyond
+ASCII then compare alike on both databases. Only the page's rows and their
+relatives are read in full. A 7-day sort adds one aggregate over the
+window's events, grouped by agent. Both reads per agent use the index on
+`sessions(agent_id, started_at DESC)`, so deciding the list takes time in
+proportion to the number of agents and, but for two kinds of sort, not to
+their runs. A 7-day sort grows with the events of the week. The sort by
+topology reads each agent a third time and goes over its runs: on Postgres,
+with 60 agents, it takes 4 ms at 20 runs each and 422 ms at 1,000 each. The
+page's rows cost what the same agents cost on `GET /v1/fleet`.
+
 ### Cost estimation
 
 Cost answers one question: what did this LLM call cost the operator?
@@ -11261,9 +11341,19 @@ mode, else `local` for a loopback client and `metered` otherwise, so a
 `estimated_cost`. An `llm_error` that carries a failed stream's tokens
 without a billing mode (sent by a sensor that predates the field) gets
 the billing mode of the session's latest `post_call`, preferring one of
-the same model, else its client type's default. Such an event names no
-platform, so it is priced from the `direct` price list, and its input
-tokens, which carry no cache split, at the input rate.
+the same model, else its client type's default.
+
+The same event carries the cache split of its input tokens and the
+client's platform, so the formula below prices a failed stream's tokens
+as it prices the same tokens on a `post_call`: cache reads and writes at
+their own rates, from the platform's price list. One that carries no
+cache split (an older sensor, another client) has all its input tokens
+priced at the input rate, and one that names no platform is priced from
+the `direct` price list. A failed stream's event carries no
+`tokens_reasoning`, `service_tier`, `speed`, `inference_geo`,
+`inference_scope` or `server_tool_use`, so their multipliers, rates and
+fees do not apply to it, except the scope the worker reads from a Bedrock
+inference profile's prefix.
 
 #### Where a call's cost comes from
 
@@ -11931,8 +12021,8 @@ failing the entire `GET /v1/fleet` response.
 
 ### `AgentSummary.recent_sessions`
 
-Each `AgentSummary` row on the `/v1/fleet` response carries a
-`recent_sessions` field — a JSON array of up to
+Each `AgentSummary` row on the `/v1/fleet` and `/v1/agents/families`
+responses carries a `recent_sessions` field — a JSON array of up to
 `store.RecentSessionsPerAgent` sessions belonging to that agent,
 sorted by `started_at` descending. Populated by
 `store.GetRecentSessionsByAgentIDs` as a single batched query
@@ -12031,10 +12121,10 @@ sessions latest ON latest.session_id = (SELECT session_id … WHERE
 agent_id = a.agent_id ORDER BY started_at DESC LIMIT 1)`, each key read
 with `Dialect.JSONText(latest.context, key)`.
 
-The join attaches to all three agent-row projection paths —
-`GetAgentFleet`, `ListAgents`, `GetAgentByID` — so `/v1/fleet`
-and `/v1/agents` carry an identical agent-row shape on the
-new columns. The agents arm of `GET /v1/search` joins the same
+The join attaches to all the agent-row projection paths —
+`GetAgentFleet`, `ListAgents`, `ListAgentFamilies`, `GetAgentByID` — so
+`/v1/fleet`, `/v1/agents` and `/v1/agents/families` carry an identical
+agent-row shape on these columns. The agents arm of `GET /v1/search` joins the same
 lateral for `telemetry` alone, so a search hit names its source too. `/v1/agents/:id/summary` returns
 `AgentSummaryResponse` (totals + per-bucket series) rather
 than `AgentSummary`, and `/v1/agents/summaries` a list of them, so
@@ -12172,14 +12262,16 @@ the canonical contract every future table adoption inherits.
 
 ### Agents table
 
-`dashboard/src/pages/Agents.tsx` hosts the `/agents` route. The
-page is a one-row-per-agent sortable table backed by the same
-`GET /v1/fleet` roster the swimlane uses. It loads that roster
-through `useFleet`, as Fleet does: once when the page mounts (a direct
-visit included), then live. The page starts no load of its own, so an
-empty roster, or a load that failed, waits for the next load (a new
-agent's run, a reconnect, the next visit) instead of loading again at
-once. Each row carries
+`dashboard/src/pages/Agents.tsx` hosts the `/agents` route: a
+one-row-per-agent sortable table of every agent in the fleet. Search,
+filters, sort and paging are the API's (`GET /v1/agents/families`, see
+Agents in families), asked through `useAgentFamilies`; `AgentTable` renders
+the page it is given. Beside the search box stands how many agents match
+and how many there are (`12 of 3412 agents`).
+
+The page also calls `useFleet`, as Fleet does: it holds the page's live
+stream and loads the fleet once when the page mounts, whose runs of the
+last day the per-agent swimlane modal draws. Each row carries
 per-agent KPI sparklines fetched from
 `GET /v1/agents/:id/summary?period=7d&bucket=day` (one fetch per
 visible row each time the page is opened, cached module-level so a
@@ -12229,29 +12321,22 @@ covers both the sortable columns and the actions column.
 
 **Family grouping** — rows form families with the same visual
 contract as the Fleet swimlane: a parent row is immediately
-followed by its descendants. The active column sort orders
-FAMILIES by the parent's (or lone agent's) sort key +
-direction; within each family the descendants render directly
-under their root, sorted among themselves by the same key +
-direction. Holds for every sortable column. The linkage source
-is `AgentSummary.recent_sessions[].parent_session_id` —
-per-agent backfilled, so a child whose parent's sessions fall
-outside any wall-clock window still groups with its parent.
-Depth-2 chains (grandparent → parent → leaf) flatten to one
+followed by its descendants, in every sort. The API groups and orders
+them (see Agents in families), however long ago a sub-agent was seen. Depth-2
+chains (grandparent → parent → leaf) flatten to one
 indent level under the root family. Descendant rows carry an additional
 `data-topology="child"` attribute (distinct from
 `data-agent-topology` which mirrors the agent's structural
 topology on the wire); the row's first cell applies a 28-px
 `padding-left` to match the swimlane / Investigate sub-row
-indent. Orphan children — whose parent isn't in the current
-view (filtered out OR off the API window) — render as
-single-row families at their own sort position so a filtered
-view never silently hides a child. Pagination respects family
-boundaries: a family never splits across a page; an oversized
-family (rare — sub-agent fan-out is normally ≤ 10) lands on
-its own oversized page rather than splitting. Page-size is 50;
-displayed row counts reflect actual page slice sizes, not a
-fixed `PAGE_SIZE` multiplier.
+indent. A sub-agent whose parent the filters leave out renders as a
+single-row family at its own sort position; its topology pill and its
+drawer still name the parent, and a parent's its sub-agents, from the
+answer's `relatives`. A page holds at most 50 agents and never splits a
+family; an oversized family (rare — sub-agent fan-out is normally ≤ 10)
+is a page of its own. The footer says which agents the page holds
+(`51-98 of 3412`), and a change of the search, a filter or the sort starts
+on the first page.
 
 A left facet sidebar — the same visual pattern the `/events`
 page uses — carries thirteen filter dimensions, each chip
@@ -12271,28 +12356,21 @@ rendered with its dimension's visual:
   vocabulary `/events` uses), so the sidebar reads as one icon
   family across the two pages.
 
-Selections compose AND across dimensions and OR within. Every
-dynamic group (FRAMEWORK + the nine runtime-context dims) hides entirely
-when no visible agent carries a value in that dimension —
-parity with the FRAMEWORK group's empty behaviour. A full-width
-search bar above the sidebar + table filters the roster
-client-side by agent name, `agent_type`, `client_type`,
-framework, the runtime-context fields, and recent-session
-model; Escape clears it.
+Selections compose AND across dimensions and OR within. Each entry counts
+the agents of the whole fleet that carry its value, whatever the filters.
+Every dynamic group (FRAMEWORK + the nine runtime-context dims) hides
+entirely when no agent carries a value in that dimension. A group lists
+its 50 most common values and any selected one; when there are more it
+says how many, and that the search finds them. A full-width
+search bar above the sidebar + table searches by agent name,
+`agent_type`, `client_type`, framework, the runtime-context fields, and
+recent-session model, 300 ms after the last key; Escape clears it.
 
-Filtering is **fully client-side** over the loaded
-`useFleetStore().agents` slice. The page never re-fetches on
-chip toggle; `filterAgents()` runs in a `useMemo` over the
-roster and the `AgentTable` re-renders with the filtered slice.
-Runtime-context dimensions are sourced from `AgentSummary` fields the
-projection carries (delivered to the page via `/v1/fleet`; the
-same fields are also present on `/v1/agents` rows for callers
-that hit that endpoint directly): `hostname` and `user` are
-direct agents-table columns (single-valued per agent); the
-other seven (`os`, `arch`, `git_branch`, `git_repo`,
-`orchestration`, `python_version`, `process_name`) come from a
-correlated join to each agent's MOST RECENT session's
-`sessions.context` JSON. An agent that ran across multiple
+`hostname` and `user` are direct agents-table columns (single-valued per
+agent); the other seven runtime-context dimensions (`os`, `arch`,
+`git_branch`, `git_repo`, `orchestration`, `python_version`,
+`process_name`) come from a correlated join to each agent's MOST RECENT
+session's `sessions.context` JSON. An agent that ran across multiple
 hosts / branches facets by its latest run only — a single-row-
 per-agent facet model requires a single-valued projection.
 Agents whose latest session's context omits a key (or whose
@@ -12301,7 +12379,8 @@ chip count to the dimension.
 
 Sortable column headers on every column except the sparkline
 tiles themselves (sparklines are visual; the sort key is the
-column's numeric total). Pagination defaults to page size 50.
+column's numeric total over the seven days). The default is the status,
+most engaged first.
 
 Clicking anywhere on a row opens that agent's **agent drawer**
 (see below). The row's **status chip** in column 2 — the
@@ -12309,6 +12388,48 @@ labeled badge wrapped in a hover-affordance button — opens the
 per-agent swimlane modal; the actions cell on the right edge
 carries an **Events ↗** shortcut (deep-link to
 `/events?agent_id=…`).
+
+**The list while the page is open.** The fleet store holds the listed
+agents and their relatives for as long as the page lists them
+(`holdAgents`), whether or not they are among the 200 the fleet load
+brings, and keeps them over every later load. So a live update patches the
+row of any listed agent, and the agent drawer, the swimlane modal and the
+topology pill, which look agents up in the store, find them. The page holds
+the agent of the open drawer with its family too, asked for by
+`agent_id`: a link to an agent that is not on the page opens its drawer, and
+the drawer stays open when the user turns the page.
+
+Rows never move by themselves. Three things make the page ask for the same
+page of the same question again, without a loading state:
+
+- a run started of an agent that is not on screen;
+- a live update gives an agent, on screen or not, another state than the
+  last one known for it: that of its row in the fleet store, or, for an
+  agent the store lacks, the last one the stream reported. The first report
+  on such an agent counts as another state;
+- the stream opened late, or reconnected.
+
+It asks 300 ms after the change (`LIST_SETTLE_MS`), at most every five
+seconds (`LIST_REFRESH_MS`), since the answer is decided over the whole
+fleet. `mergeListing` then brings the list up to date around the rows on
+screen, which keep their order. A new sub-agent joins its family after the
+members already there. When all agents that match fit on one page, a new
+family comes in at its sorted place and an agent that no longer matches
+leaves. On one page of several a new family would push the others, and a
+missing one may only have moved to another page: the rows stay, and the
+numbers of agents and the facets are updated. With no row on screen there is
+nothing to keep in place, and the answer is shown as it is.
+
+When the rows of such an answer, their order or the place of the page are
+others than on screen, the page shows `List changed · Update`, which loads
+the page anew. Nothing else makes the page compare. A later last-seen time
+or another 7-day figure changes the cell of a listed agent, and may change
+the server's order, but the page does not ask for that and does not offer
+the update until one of the three happens.
+
+Nothing is asked for while the page's stream is still opening: the answer
+then holds everything stored before the stream opened. Updates that
+arrive while an answer is on its way are applied over it.
 
 Live update contract: the fleet store's `lastEvent` subscription
 patches the affected row's KPI cells and status chip in place;
@@ -12337,7 +12458,7 @@ reconnect the summaries that a mounted view shows are fetched again, each
 once; a cell keeps its value until its fetch lands, and when the fetch
 fails until the next open or reconnect. The others stay in the cache as
 they are, and the next view that shows one fetches it: a visit to
-`/agents` leaves up to a roster page of summaries behind, which another
+`/agents` leaves a summary per row it showed behind, which another
 page must not fetch again just when its stream opens or the server is
 back. The per-agent modal, mounted closed on every page with the agent
 drawer, shows none.
@@ -12962,12 +13083,12 @@ it restarts costs one refetch) and then `resync`s: it refetches the
 fleet as the first load does and then bumps `resyncSeq`, which tells the
 other views that the stream keeps current to refetch their own data: the
 Fleet page's window of events, an open run drawer, the per-agent summaries
-on screen and an open per-agent swimlane modal. The fleet is asked for
+on screen, the Agents page's list and an open per-agent swimlane modal. The fleet is asked for
 first, so the roster does not wait behind the summaries, one request each.
 A page's first open is not a reconnect: `useFleet` asked for the fleet when
 the page mounted, and moves the store's `liveStream` from `opening` to
-`open`, on which only the per-agent summaries on screen are fetched (see
-Agents table) and, on Fleet, the window's events.
+`open`, on which only the Agents page's list and the per-agent summaries
+on screen are fetched (see Agents table) and, on Fleet, the window's events.
 The agent drawer's Events and Runs tabs and its header panels do not follow
 the stream, so neither a broadcast nor a reconnect changes them. The server
 closes the stream
@@ -14425,7 +14546,9 @@ A shared `SimpleIconSvg` helper renders simple-icons paths at viewBox
 ### State management
 
 `dashboard/src/store/fleet.ts` is the Zustand store: fleet state,
-session map, WebSocket stream, customDirectives slice.
+session map, WebSocket stream, customDirectives slice. Besides the agents
+its load brings it keeps those a view holds (`holdAgents`, see Agents
+table).
 
 `dashboard/src/hooks/useWebSocket.ts` reconnects with exponential
 backoff: 1s → 2s → 4s, capped at 30s, starting over after every
@@ -15068,17 +15191,31 @@ data had arrived (a chunk through the guard, or usage accumulated by a
 helper the caller read through `get_final_message()`, which leaves
 `partial_chunks=0`) emits `error_type=stream_error` with `abort_reason`
 `error_mid_stream` (or `timeout`), `partial_chunks` (chunks read before
-the failure) and, when the stream had delivered usage,
-`partial_tokens_input` / `partial_tokens_output`, and the event carries
-the call's top-level `billing_mode` (see Cost estimation, Billing modes).
-Ingestion stores an `abort_reason` outside these values as `other` and
-refuses a `partial_*` count that is not an integer from 0 to 2^53 (see
-Validation rules).
+the failure) and, when the stream had delivered usage, the
+`partial_tokens_*` counts:
+
+| Under `payload.error` | The same count on a `post_call` |
+|---|---|
+| `partial_tokens_input` | `tokens_input`, cache reads and writes included |
+| `partial_tokens_output` | `tokens_output` |
+| `partial_tokens_cache_read` | `tokens_cache_read` (0 when the provider reported none) |
+| `partial_tokens_cache_creation` | `tokens_cache_creation` (0 when the provider reported none) |
+| `partial_tokens_cache_creation_1h` | `tokens_cache_creation_1h`, left out when the provider reported no such share, and for a call through litellm, whose `post_call` has none either |
+
+The event of a stream that failed under the sensor also carries what
+prices those tokens, in the fields a `post_call` uses: the call's
+top-level `billing_mode` and `provider_metadata` with the client's
+`platform` (see Cost estimation). `platform` is the only key of that
+object, and the object is left out for a call through litellm, which
+chooses the endpoint per call and whose `post_call` names no platform
+either. Ingestion stores an `abort_reason` outside these values as
+`other` and refuses a `partial_*` count that is not an integer from 0 to
+2^53 (see Validation rules).
 The provider bills those
 tokens. The sensor adds them to the in-process session counter that
-drives its local budget checks, and the worker stores them as the
-`llm_error` row's `tokens_input`, `tokens_output` and `tokens_total`
-(see Database, `events`), so they count in the session and agent
+drives its local budget checks, and the worker stores them in the
+`llm_error` row's own token columns (see Database, `events`), so they
+count in the session and agent
 totals, the `tokens` metric, `estimated_cost` and the per-agent summary
 as a completed call's tokens do. Each billed token is reported by one
 event: a stream that completes, or that the caller leaves early, is
@@ -20726,6 +20863,7 @@ on any box.
 | `make playground-google-interactions` | `playground/52_google_interactions.py` |
 | `make playground-tool-credentials` | `playground/53_tool_credentials.py` |
 | `make playground-openai-completions` | `playground/54_openai_completions.py` |
+| `make playground-failed-streams` | `playground/55_failed_streams.py` |
 | `make playground-langchain` | `playground/03_langchain.py` |
 | `make playground-langgraph` | `playground/04_langgraph.py` |
 | `make playground-llamaindex` | `playground/05_llamaindex.py` |

@@ -16,8 +16,11 @@ import (
 // had delivered, and the provider billed, before it failed
 // (ARCHITECTURE.md, llm_error).
 const (
-	partialTokensInputKey  = "partial_tokens_input"
-	partialTokensOutputKey = "partial_tokens_output"
+	partialTokensInputKey           = "partial_tokens_input"
+	partialTokensOutputKey          = "partial_tokens_output"
+	partialTokensCacheReadKey       = "partial_tokens_cache_read"
+	partialTokensCacheCreationKey   = "partial_tokens_cache_creation"
+	partialTokensCacheCreation1hKey = "partial_tokens_cache_creation_1h"
 )
 
 // maxStoredTokens is the largest count the events token columns hold:
@@ -26,7 +29,8 @@ const (
 const maxStoredTokens = math.MaxInt32
 
 // applyFailedStreamTokens gives an llm_error that reports a failed
-// stream's partial tokens those tokens as its own token fields, so the
+// stream's partial tokens those tokens as its own token fields, with the
+// cache split it reports of them (an older sensor's reports none), so the
 // session and agent counters, analytics and cost count them like a
 // call's. An event that sends top-level token counts keeps them (one
 // report of the same tokens); every other event is left alone. It
@@ -58,7 +62,44 @@ func applyFailedStreamTokens(e *consumer.EventPayload) bool {
 	}
 	total := in + out
 	e.TokensInput, e.TokensOutput, e.TokensTotal = &in, &out, &total
+	applyFailedStreamCacheSplit(e, fields)
 	return total > 0
+}
+
+// applyFailedStreamCacheSplit gives the event the cache share of its
+// partial input tokens, in the fields a post_call carries it in, so the
+// cost query prices cache reads and writes at their own rates. A count the
+// event does not report stays unset. A split with a malformed count is
+// left out whole: the tokens still count, all at the input rate.
+func applyFailedStreamCacheSplit(e *consumer.EventPayload, fields map[string]json.RawMessage) {
+	split := []struct {
+		key   string
+		field **int64
+	}{
+		{partialTokensCacheReadKey, &e.TokensCacheRead},
+		{partialTokensCacheCreationKey, &e.TokensCacheCreation},
+		{partialTokensCacheCreation1hKey, &e.TokensCacheCreation1h},
+	}
+	counts := make([]*int64, len(split))
+	for i, part := range split {
+		raw := fields[part.key]
+		if isAbsent(raw) {
+			continue
+		}
+		n, ok := storedTokenCount(raw)
+		if !ok {
+			slog.Warn("llm_error partial cache tokens not a count; stored without the cache split",
+				"session_id", e.SessionID, "event_id", logcap.ID(e.ID), "field", part.key)
+			return
+		}
+		count := int64(n)
+		counts[i] = &count
+	}
+	for i, part := range split {
+		if counts[i] != nil {
+			*part.field = counts[i]
+		}
+	}
 }
 
 // isAbsent reports whether an error-object field is missing or JSON null.

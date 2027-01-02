@@ -256,6 +256,23 @@ def test_malformed_stream_fields_are_refused_and_stored_nowhere() -> None:
             _failed_stream(sid, flavor, partial_tokens_output=2.5),
             "error.partial_tokens_output",
         ),
+        (
+            _failed_stream(sid, flavor, partial_tokens_cache_read=-1),
+            "error.partial_tokens_cache_read",
+        ),
+        (
+            _failed_stream(sid, flavor, partial_tokens_cache_creation="600"),
+            "error.partial_tokens_cache_creation",
+        ),
+        (
+            _failed_stream(
+                sid,
+                flavor,
+                partial_tokens_cache_creation=600,
+                partial_tokens_cache_creation_1h=601,
+            ),
+            "error.partial_tokens_cache_creation_1h must not exceed",
+        ),
         (_failed_stream(sid, flavor, partial_chunks=-3), "error.partial_chunks"),
         (_failed_stream(sid, flavor, abort_reason=7), "error.abort_reason"),
         (_failed_stream(sid, flavor, error_type=429), "error.error_type"),

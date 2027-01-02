@@ -1,5 +1,6 @@
 import type {
   FleetResponse,
+  AgentFamiliesResponse,
   AgentSummaryBucket,
   AgentSummaryPeriod,
   AgentSummaryResponse,
@@ -133,6 +134,35 @@ export function fetchFleet(page = 1, perPage = 50, agentType?: string): Promise<
   let url = `/v1/fleet?page=${page}&per_page=${perPage}`;
   if (agentType) url += `&agent_type=${agentType}`;
   return fetchJson<FleetResponse>(url);
+}
+
+/** What GET /v1/agents/families is asked: ``filters`` by parameter name. */
+export interface AgentFamiliesParams {
+  filters?: Record<string, string[]>;
+  agentIds?: string[];
+  q?: string;
+  sort?: string;
+  order?: "asc" | "desc";
+  limit?: number;
+  offset?: number;
+}
+
+/** A page of the fleet's agents in families: the Agents page's listing. */
+export function fetchAgentFamilies(
+  params: AgentFamiliesParams,
+  signal?: AbortSignal,
+): Promise<AgentFamiliesResponse> {
+  const sp = new URLSearchParams();
+  for (const id of params.agentIds ?? []) sp.append("agent_id", id);
+  for (const [name, values] of Object.entries(params.filters ?? {})) {
+    for (const v of values) sp.append(name, v);
+  }
+  if (params.q) sp.set("q", params.q);
+  if (params.sort) sp.set("sort", params.sort);
+  if (params.order) sp.set("order", params.order);
+  if (params.limit !== undefined) sp.set("limit", String(params.limit));
+  if (params.offset) sp.set("offset", String(params.offset));
+  return fetchJson<AgentFamiliesResponse>(`/v1/agents/families?${sp.toString()}`, { signal });
 }
 
 /** Minimal projection of /v1/agents needed for the search palette's

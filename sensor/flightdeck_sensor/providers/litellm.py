@@ -215,6 +215,11 @@ class LitellmProvider:
         return None
 
     @property
+    def platform(self) -> str | None:
+        # Chosen per call inside litellm, as the base URL below is.
+        return None
+
+    @property
     def local(self) -> bool:
         # The base URL a call goes to is chosen per call inside litellm
         # and is not visible here; a self-hosted model reports a zero

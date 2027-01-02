@@ -127,6 +127,7 @@ func newServer(addr string, s store.Querier, hub *ws.Hub, validator *auth.Valida
 	mux.Handle("GET /v1/agents/{agent_id}/summary",
 		gate(handlers.AgentSummaryHandler(s)))
 	mux.Handle("GET /v1/agents/summaries", gate(handlers.AgentSummariesHandler(s)))
+	mux.Handle("GET /v1/agents/families", gate(handlers.AgentFamiliesHandler(s)))
 	mux.Handle("GET /v1/sessions", gate(handlers.SessionsListHandler(s)))
 	mux.Handle("GET /v1/sessions/", gate(handlers.SessionsHandler(s)))
 	mux.Handle("GET /v1/sessions/{id}/turns", gate(handlers.SessionTurnsHandler(s)))

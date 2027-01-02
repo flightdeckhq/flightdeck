@@ -664,6 +664,7 @@ func TestResolveMCPPolicyHandlerSendsTheStoreTheShownForm(t *testing.T) {
 		"https://${MCP_HOST:-mcp.example.com}/mcp?key=1": "https://${MCP_HOST}/mcp",
 		"https://u:p@exämple.com/mcp":                    "named://unreadable/maps",
 		"npx  srv":                                       "stdio://npx srv",
+		"npx srv --token sk-planted":                     "stdio://npx srv --token <redacted>",
 	} {
 		q := &stubQuerier{}
 		target := "/v1/mcp-policies/resolve?" + url.Values{"server_url": {address}, "server_name": {"maps"}}.Encode()

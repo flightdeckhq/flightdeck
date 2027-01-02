@@ -427,6 +427,64 @@ def test_an_entry_decides_about_the_servers_the_shared_cases_name(
     assert applying == case["applies"]
 
 
+def _entries(scope: str, entries: list[list[str]]) -> list[dict[str, Any]]:
+    """Entries of the shared cases, each named by its address."""
+    return [
+        {
+            "id": f"{scope} {address}",
+            "fingerprint": f"{scope} {n}",
+            "server_url": address,
+            "server_name": address,
+            "entry_kind": "allow" if says == "allow" else "deny",
+            "enforcement": None if says == "allow" else says,
+        }
+        for n, (address, says) in enumerate(entries)
+    ]
+
+
+@pytest.mark.parametrize("case", _VECTORS["decisions"], ids=lambda case: case["id"])
+def test_a_command_with_a_credential_meets_the_entries_of_both_its_forms(
+    case: dict[str, Any],
+) -> None:
+    """The plugin's suite (mcp_policy.test.mjs) and the API's have the same
+    cases."""
+    cache = MCPPolicyCache()
+    _populate_cache(
+        cache,
+        global_doc=_global_doc(mode=case["mode"], entries=_entries("global", case["global"])),
+        flavor_doc=_flavor_doc(entries=_entries("flavor", case["flavor"])),
+    )
+    made = cache.evaluate(tuple(case["text"].split()), "srv", "command")
+    assert made == cache.evaluate(case["text"], "srv", "command"), "the command as one text"
+    assert (made.decision, made.decision_path) == (case["decision"], case["path"])
+    decides = case["decides"]
+    assert made.matched_entry_label == decides
+    scope = case["path"].removesuffix("_entry")
+    assert made.matched_entry_id == (None if decides is None else f"{scope} {decides}")
+    assert made.fingerprint == fingerprint_short(shown_form(case["text"], "command", "srv"), "srv")
+
+
+def test_an_entry_in_either_form_gives_a_command_the_name_it_knows() -> None:
+    for address in ("npx srv --token one", "stdio://npx srv --token <redacted>"):
+        cache = MCPPolicyCache()
+        _populate_cache(cache, global_doc=_global_doc(entries=[{**_DENY, "server_url": address}]))
+        command = ("npx", "srv", "--token", "one")
+        assert cache.lookup_known_name(command, "command") == "b", address
+        assert cache.lookup_known_name(("npx", "srv"), "command") is None
+
+
+def test_an_entry_for_a_reported_name_counts_beside_both_forms_of_a_command() -> None:
+    allowed = {**_DENY, "entry_kind": "allow", "enforcement": None}
+    by_name = {**_DENY, "id": "n", "fingerprint": "n", "server_url": "named://unidentified/srv"}
+    cache = MCPPolicyCache()
+    entry = {**allowed, "server_url": "npx srv --token <redacted>"}
+    _populate_cache(cache, global_doc=_global_doc(mode="allowlist", entries=[entry, by_name]))
+    command = ("npx", "srv", "--token", "one")
+    assert cache.evaluate(command, "srv", "command").decision == "allow"
+    made = cache.evaluate(command, "srv", "command", reported=True)
+    assert (made.decision, made.matched_entry_id) == ("block", "n")
+
+
 def test_an_older_entry_names_the_server_that_reports_another_name() -> None:
     cache = MCPPolicyCache()
     entry = {**_DENY, "server_url": "https://::1:8080/mcp"}
@@ -999,7 +1057,7 @@ def test_extract_server_url_stdio_with_args() -> None:
         args = ["-y", "@scope/server-x", "/data"]
 
     out = _extract_server_url("stdio", (FakeParams(),), {})
-    assert out == "npx -y @scope/server-x /data"
+    assert out == ("npx", "-y", "@scope/server-x", "/data")
 
 
 def test_extract_server_url_unknown_transport_returns_empty() -> None:

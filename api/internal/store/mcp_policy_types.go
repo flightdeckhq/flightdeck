@@ -61,6 +61,11 @@ type MCPPolicyResolveResult struct {
 	PolicyID     string `json:"policy_id"`
 	Scope        string `json:"scope"` // "global" | "flavor:<value>"
 	Fingerprint  string `json:"fingerprint"`
+	// ServerURL is the address that was asked about in its shown form, as an
+	// event of a server with it has it: with <redacted> for a credential in a
+	// command, or for all arguments of one that cannot be read, and without a
+	// credential in a URL.
+	ServerURL string `json:"server_url"`
 }
 
 // MCPPolicyMetrics is the response shape for GET /:flavor/metrics.

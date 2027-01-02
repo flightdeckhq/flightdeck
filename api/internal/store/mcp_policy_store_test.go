@@ -681,28 +681,31 @@ type matchingCase struct {
 	Preview []string         `json:"preview"`
 }
 
-func loadMatchingCases(t *testing.T) []matchingCase {
+type sharedCases struct {
+	Matching  []matchingCase `json:"matching"`
+	Decisions []decisionCase `json:"decisions"`
+}
+
+func loadSharedCases(t *testing.T) sharedCases {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contracts", "mcp_identity_vectors.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var file struct {
-		Matching []matchingCase `json:"matching"`
-	}
+	var file sharedCases
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Matching) == 0 {
-		t.Fatal("contracts/mcp_identity_vectors.json holds no matching cases")
+	if len(file.Matching) == 0 || len(file.Decisions) == 0 {
+		t.Fatal("contracts/mcp_identity_vectors.json holds no matching cases or no decisions")
 	}
-	return file.Matching
+	return file
 }
 
 // A client decides on the server's address and the agent's environment. The
 // API is given the shown form alone, so it answers some cases otherwise.
 func TestResolveMCPPolicyAnswersTheSharedCases(t *testing.T) {
-	cases := loadMatchingCases(t)
+	cases := loadSharedCases(t).Matching
 	eachStore(t, func(t *testing.T, store *Store) {
 		ctx := context.Background()
 		setGlobalPolicy(t, store, "blocklist", nil)
@@ -729,6 +732,57 @@ func TestResolveMCPPolicyAnswersTheSharedCases(t *testing.T) {
 			slices.Sort(got)
 			if !slices.Equal(got, want) {
 				t.Errorf("%s: entry %q for %q: applies to %q, want %q", tc.ID, tc.Entry, shown, got, want)
+			}
+		}
+	})
+}
+
+// decisionCase is a command with a credential, and entries for both of its
+// forms, which the sensor and the plugin decide too. Entries are an address and
+// what it says: allow, warn or block.
+type decisionCase struct {
+	ID              string      `json:"id"`
+	Mode            string      `json:"mode"`
+	Flavor          [][2]string `json:"flavor"`
+	Global          [][2]string `json:"global"`
+	Text            string      `json:"text"`
+	Decision        string      `json:"decision"`
+	Path            string      `json:"path"`
+	PreviewDecision string      `json:"preview_decision"`
+	PreviewPath     string      `json:"preview_path"`
+}
+
+func TestResolveMCPPolicyDecidesAboutACommandWithACredentialAsAClientDoes(t *testing.T) {
+	cases := loadSharedCases(t).Decisions
+	entries := func(pairs [][2]string) []MCPPolicyEntry {
+		var out []MCPPolicyEntry
+		for _, pair := range pairs {
+			if pair[1] == "allow" {
+				out = append(out, policyEntry(pair[0], "allow", ""))
+			} else {
+				out = append(out, policyEntry(pair[0], "deny", pair[1]))
+			}
+		}
+		return out
+	}
+	eachStore(t, func(t *testing.T, store *Store) {
+		ctx := context.Background()
+		for _, tc := range cases {
+			setGlobalPolicy(t, store, tc.Mode, entries(tc.Global))
+			flavor := uniqueFlavor(t)
+			t.Cleanup(func() { cleanupMCPPolicyByFlavor(t, store, flavor) })
+			if _, err := store.CreateMCPPolicy(ctx, flavor, MCPPolicyMutation{}, entries(tc.Flavor), nil); err != nil {
+				t.Fatalf("%s: create flavor: %v", tc.ID, err)
+			}
+			if tc.PreviewDecision == "" {
+				tc.PreviewDecision, tc.PreviewPath = tc.Decision, tc.Path
+			}
+			r, err := store.ResolveMCPPolicy(ctx, flavor, mcpidentity.ShownForm(tc.Text, mcpidentity.KindCommand, "srv"), "fp")
+			if err != nil {
+				t.Fatalf("%s: resolve: %v", tc.ID, err)
+			}
+			if r.Decision != tc.PreviewDecision || r.DecisionPath != tc.PreviewPath {
+				t.Errorf("%s: %s / %s, want %s / %s", tc.ID, r.Decision, r.DecisionPath, tc.PreviewDecision, tc.PreviewPath)
 			}
 		}
 	})

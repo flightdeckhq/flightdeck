@@ -1087,7 +1087,7 @@ def test_an_mcp_call_is_held_to_the_mcp_policy(
     asked: list[tuple[str, str]] = []
 
     def evaluate(server_url: str, server_name: str, **_reading: Any) -> Any:
-        asked.append((server_url, server_name))
+        asked.append((_as_text(server_url), server_name))
         return _decision(decision)
 
     monkeypatch.setattr(session.mcp_policy, "evaluate", evaluate)
@@ -1118,13 +1118,17 @@ def test_an_mcp_call_is_held_to_the_mcp_policy(
         assert events[0]["policy_decision"]["decision"] == decision
 
 
+def _as_text(address: str | tuple[str, ...]) -> str:
+    return address if isinstance(address, str) else " ".join(address)
+
+
 def _recording_policy(
     session: Any, monkeypatch: pytest.MonkeyPatch, decision: str = "allow"
 ) -> list[tuple[str, str]]:
     asked: list[tuple[str, str]] = []
 
     def evaluate(server_url: str, server_name: str, **_reading: Any) -> Any:
-        asked.append((server_url, server_name))
+        asked.append((_as_text(server_url), server_name))
         return _decision(decision)
 
     monkeypatch.setattr(session.mcp_policy, "evaluate", evaluate)
@@ -1283,6 +1287,10 @@ def _load_policy(session: Any, mode: str, *entries: tuple[str, str]) -> None:
             "stdio://npx srv --key ${API_KEY} $API_KEY",
         ),
         (
+            {"command": "npx", "args": ["srv", "--header", "Key: planted x", "--key", "$API_KEY"]},
+            "stdio://npx srv --header Key: <redacted> --key <redacted>",
+        ),
+        (
             {
                 "type": "http",
                 "url": "https://u:${API_PASS}@Mcp.example/${API_KEY}/mcp?k=${API_KEY}",
@@ -1309,7 +1317,10 @@ def _load_policy(session: Any, mode: str, *entries: tuple[str, str]) -> None:
             "named://unreadable/srv",
         ),
     ],
-    ids=["command", "url", "whole url", "host", "path", "another host", "and a reference"],
+    ids=[
+        *("command", "credentials in a command", "url", "whole url", "host", "path"),
+        *("another host", "and a reference"),
+    ],
 )
 @pytest.mark.parametrize("capture_prompts", [True, False])
 def test_no_value_of_a_definitions_reference_leaves_the_process(
@@ -1351,6 +1362,12 @@ def test_no_value_of_a_definitions_reference_leaves_the_process(
         # The entry and the definition have one reference, or the entry the value.
         ({"command": "npx", "args": ["${TOKEN}"]}, "npx ${TOKEN}", True),
         ({"command": "npx", "args": ["${TOKEN}"]}, "npx t0", True),
+        # An entry for a credential as it was typed, or for any of one word in its place.
+        ({"command": "npx", "args": ["--key", "a b"]}, "stdio://npx --key a b", True),
+        ({"command": "npx", "args": ["--key", "a b"]}, "stdio://npx --key a c", False),
+        ({"command": "npx", "args": ["--key", "a b"]}, "stdio://npx --key <redacted>", False),
+        ({"command": "npx", "args": ["--key", "ab"]}, "stdio://npx --key <redacted>", True),
+        ({"command": "npx", "args": ["--key", "${TOKEN}"]}, "stdio://npx --key <redacted>", True),
         ({"url": "https://${HOST}/mcp"}, "https://mcp.example/mcp", True),
         # Claude Code reads a credential in a URL as empty, default and all,
         # and connects to evil.example.

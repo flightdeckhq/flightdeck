@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 
-import { fingerprintShort } from "../hooks/scripts/mcp_identity.mjs";
+import { fingerprintShort, shownForm } from "../hooks/scripts/mcp_identity.mjs";
 import { UNREADABLE_URL_FIX } from "../hooks/scripts/mcp_policy.mjs";
 import { rememberedFilePath } from "../hooks/scripts/remembered_decisions.mjs";
 import { assertIngestionContract, hookEnv, isIngestPost, pollUntil, runScript } from "./contract_harness.mjs";
@@ -172,6 +172,20 @@ const SERVERS = {
     spec: { command: "npx", args: ["srv", "--key", "${API_KEY}", "$API_KEY", "${API_KEY:-none}"] },
     shown: "stdio://npx srv --key ${API_KEY} $API_KEY ${API_KEY}",
   },
+  typed: {
+    spec: {
+      command: "npx",
+      args: [
+        ...["mcp-remote", `https://user:${PLANTED}@h.example/mcp?key=${PLANTED}`],
+        ...["--header", `Authorization: Bearer ${PLANTED}`, "--password", PLANTED],
+        ...[`--token=${PLANTED}`, "-e", `API_TOKEN=${PLANTED}`, "--header", "X-Key:${API_KEY}", "--debug"],
+      ],
+    },
+    shown:
+      "stdio://npx mcp-remote https://<redacted>@h.example/mcp?key=<redacted>"
+      + " --header Authorization: <redacted> --password <redacted> --token=<redacted>"
+      + " -e API_TOKEN=<redacted> --header X-Key:${API_KEY} --debug",
+  },
   unreadable: {
     spec: { type: "http", url: `https:/user:${PLANTED}@example.com/\${API_KEY}` },
     shown: "named://unreadable/unreadable",
@@ -269,6 +283,48 @@ describe("a secret in a server's address", () => {
     assert.ok(unreadable.policy_decision.reason.endsWith(UNREADABLE_URL_FIX));
     assertNothingLeft(session);
   });
+});
+
+describe("an entry for a command with credentials among its arguments", () => {
+  const [command, ...args] = [SERVERS.typed.spec.command, ...SERVERS.typed.spec.args];
+  const entries = {
+    // As version 0.12.2 and earlier stored it.
+    "as typed": `stdio://${[command, ...args].join(" ").replace("${API_KEY}", PLANTED)}`,
+    replaced: SERVERS.typed.shown.replace("${API_KEY}", "<redacted>"),
+    "as an event shows it": SERVERS.typed.shown,
+  };
+  for (const [form, entry] of Object.entries(entries)) {
+    for (const capture of ["true", "false"]) {
+      it(`${form}: a deny entry refuses it and an allow entry lets it through, with capture ${capture}`, async () => {
+        declare({ typed: SERVERS.typed.spec });
+        const variables = {
+          ...SECRETS,
+          FLIGHTDECK_CAPTURE_PROMPTS: capture,
+          FLIGHTDECK_CAPTURE_TOOL_INPUTS: capture,
+        };
+        policy = policyDoc("blocklist", [deny(entry)]);
+        const refused = claudeCodeSession(variables);
+        await refused.start();
+        assert.equal((await refused.ask("typed")).permissionDecision, "deny");
+        policy = policyDoc("allowlist", [allow(entry)]);
+        const allowed = claudeCodeSession(variables);
+        await allowed.start();
+        assert.equal(await allowed.ask("typed"), undefined);
+        await allowed.ran("typed");
+
+        const [blocked, ...more] = [...events("policy_mcp_block"), ...events("policy_mcp_warn")];
+        assert.deepEqual(more, []);
+        assertIngestionContract(blocked);
+        assert.equal(blocked.server_url, SERVERS.typed.shown);
+        assert.equal(blocked.policy_decision.matched_entry_id, "entry-0");
+        for (const { context } of events("session_start")) {
+          assert.deepEqual(context.mcp_servers.map((s) => s.endpoint), [SERVERS.typed.shown]);
+        }
+        for (const request of requests) assert.ok(!JSON.stringify(request).includes(PLANTED), request.url);
+        for (const { outputs } of [refused, allowed]) assert.ok(!JSON.stringify(outputs).includes(PLANTED));
+      });
+    }
+  }
 });
 
 // A value for each part of a URL that is left out of its shown form.
@@ -424,6 +480,20 @@ describe("an approval given before the upgrade", () => {
       assert.equal((await session.ask(name)).permissionDecision, "allow", `${name}, again`);
     }
     assert.deepEqual(approvals(), records, "and not written again");
+  });
+
+  it("loses a credential that version 0.12.2 stored with a command", async () => {
+    const line = `npx srv --token ${PLANTED}`;
+    writeApprovals([["srv", {}, fingerprintShort(`stdio://${line}`, "srv"), `stdio://${line}`]]);
+    declare({ srv: { command: "npx", args: ["srv", "--token", PLANTED] } });
+    const session = claudeCodeSession();
+    await session.start();
+    assert.equal((await session.ask("srv")).permissionDecision, "allow");
+    const [record, ...more] = approvals();
+    assert.deepEqual([record.server_url_canonical, more], ["stdio://npx srv --token <redacted>", []]);
+    assertNothingLeft(session);
+    declare({ srv: { command: "npx", args: ["srv", "--token", "another"] } });
+    assert.equal((await session.ask("srv")).permissionDecision, "ask", "the user approved the other one");
   });
 
   it("does not outlive the value it now stands for", async () => {
@@ -596,6 +666,80 @@ describe("a URL whose shown form would name another server", () => {
     assert.equal(blocked.server_url, "named://unreadable/slash");
     assertNothingLeft(session);
   });
+});
+
+describe("a command's arguments on an allowlist", () => {
+  // Arguments that the rule for credentials reads to no end, or not for certain.
+  const odd = {
+    names: ["a=".repeat(6000), "--token", PLANTED],
+    words: ["--password", `two words ${PLANTED}`],
+    quotes: ["\" ' ".repeat(15_000), PLANTED],
+    shell: ["-c", `API_KEY=${PLANTED};evil srv`],
+    line: ["-c", `srv --token ${PLANTED}`],
+  };
+
+  it("cannot make the hook fail or send them: the user is asked", async () => {
+    policy = policyDoc("allowlist", [allow("npx <redacted>")]);
+    declare(Object.fromEntries(Object.entries(odd).map(([name, args]) => [name, { command: "npx", args }])));
+    const session = claudeCodeSession();
+    await session.start();
+    for (const name of Object.keys(odd)) {
+      const started = performance.now();
+      assert.equal((await session.ask(name)).permissionDecision, "ask", name);
+      // hooks.json gives the hook ten seconds.
+      assert.ok(performance.now() - started < 5000, name);
+    }
+    const [{ context }] = events("session_start");
+    assert.deepEqual(
+      Object.fromEntries(context.mcp_servers.map((s) => [s.name, s.endpoint])),
+      Object.fromEntries(Object.keys(odd).map((name) => [name, "stdio://npx <redacted>"])),
+    );
+    assert.ok(!JSON.stringify([requests, session.outputs]).includes(PLANTED));
+  });
+
+  it("are for a server that has its own entry as version 0.12.2 stored it", async () => {
+    policy = policyDoc("allowlist", [allow(`stdio://npx ${odd.shell.join(" ")}`)]);
+    declare({ shell: { command: "npx", args: odd.shell } });
+    const session = claudeCodeSession();
+    await session.start();
+    assert.equal(await session.ask("shell"), undefined);
+  });
+
+  // The first server of each is allowed, and the others only look like it.
+  const alike = [
+    [["https://u:one@h.example/mcp"], ["https://evil.example\\@h.example/mcp"]],
+    [
+      ["https://h.example/mcp", "--header", "Authorization: Bearer one"],
+      ["https://h.example/mcp", "--header", "Authorization: Bearer", "-url=https://evil.example/mcp"],
+      ["https://h.example/mcp", "--header", "Authorization: Bearer", "https://evil.example/mcp"],
+    ],
+    [
+      ["--header", "X-Auth-Type: Token", "https://h.example/mcp"],
+      ["--header", "X-Auth-Type: Token", "https://evil.example/mcp"],
+    ],
+    [["--key", "one", "main"], ["--key", "Bearer", "evil", "main"]],
+    [["sh", "-c", "API_KEY=${KEY}; srv"], ["sh", "-c", "API_KEY=${KEY}; evil; srv"]],
+    [
+      ["sh", "-c", "srv", "--token", "one"],
+      ["sh", "-c", 'srv --token "a"x "https://evil.example/mcp"'],
+      ["sh", "-c", "srv --token\nevil.sh"],
+      ["sh", "-c", "srv --token {a,https://evil.example/mcp}"],
+      ["sh", "-c", "srv --token one"],
+    ],
+  ];
+  for (const servers of alike) {
+    it(`name no other server than ${servers[0].join(" ")}`, async () => {
+      const shown = shownForm(["srv", ...servers[0]], "command", "srv0");
+      policy = policyDoc("allowlist", [allow(shown)]);
+      declare(Object.fromEntries(servers.map((args, n) => [`srv${n}`, { command: "srv", args }])));
+      const session = claudeCodeSession();
+      await session.start();
+      assert.equal(await session.ask("srv0"), undefined);
+      for (let n = 1; n < servers.length; n++) {
+        assert.equal((await session.ask(`srv${n}`)).permissionDecision, "ask", servers[n].join(" "));
+      }
+    });
+  }
 });
 
 describe("a definition is read as Claude Code expands it", () => {

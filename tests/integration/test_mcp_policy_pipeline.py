@@ -42,7 +42,9 @@ from .conftest import (
     TOKEN,
     auth_headers,
     delete_flavor_data,
+    exec_sql,
     get_session_event_count,
+    query_rows,
     wait_until,
 )
 from .test_sensor_e2e import _force_reset_sensor
@@ -958,3 +960,223 @@ def test_a_reference_in_a_servers_command_is_stored_unexpanded(
     (server,) = session["session"]["context"]["mcp_servers"]
     assert server["server_url"] == shown
     assert planted not in json.dumps(session)
+
+
+# ----- A credential among the arguments of a server's command -----------
+
+
+def _tables_holding(text: str) -> set[str]:
+    """The tables of the whole database with a row that holds ``text``."""
+    tables = query_rows(
+        "SELECT table_name AS name FROM information_schema.tables "
+        "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
+        sqlite="SELECT name FROM sqlite_master WHERE type = 'table'",
+    )
+    holding = set()
+    for name in (table["name"] for table in tables):
+        columns = query_rows(
+            "SELECT column_name AS name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = :'table'",
+            sqlite="SELECT name FROM pragma_table_info(:table)",
+            table=name,
+        )
+        row = " || ' ' || ".join(
+            f"COALESCE(CAST(\"{column['name']}\" AS TEXT), '')" for column in columns
+        )
+        if int(
+            exec_sql(
+                f"SELECT COUNT(*) FROM \"{name}\" WHERE {row} LIKE '%' || :'text' || '%'",
+                text=text,
+            )
+        ):
+            holding.add(name)
+    return holding
+
+
+def _reference_server(*args: str) -> tuple[Any, Callable[[bool], Coroutine[Any, Any, Any]]]:
+    """A real stdio server started with ``args``, and a call of its tool that
+    the policy refuses, or lets through."""
+    stdio = pytest.importorskip("mcp.client.stdio")
+    from mcp.client.session import ClientSession
+
+    params = stdio.StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "playground._mcp_reference_server", *args],
+        cwd=str(Path(__file__).parents[2]),
+    )
+
+    async def connect(refused: bool) -> None:
+        async with stdio.stdio_client(params) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            if not refused:
+                await session.call_tool("echo", {"text": "hi"})
+                return
+            with pytest.raises(flightdeck_sensor.MCPPolicyBlocked) as raised:
+                await session.call_tool("echo", {"text": "hi"})
+            assert "planted" not in f"{raised.value}{vars(raised.value)}"
+
+    return params, connect
+
+
+@pytest.mark.parametrize("capture_prompts", [True, False])
+@pytest.mark.parametrize("typed_by", ["version 0.12.2", "this version"])
+def test_an_entry_blocks_a_server_started_with_a_credential_which_is_not_stored(
+    sensor_flavor: str, typed_by: str, capture_prompts: bool
+) -> None:
+    """Version 0.12.2 stored an entry with the credential that was typed into
+    it. It applies as before, and so does one that is typed now."""
+    planted = f"planted-{uuid.uuid4().hex}"
+    params, connect = _reference_server(
+        *("--header", f"Authorization: Bearer {planted}", "--password", planted),
+        f"https://user:{planted}@h.example/mcp?key={planted}",
+    )
+    command = " ".join([params.command, *params.args])
+    shown = (
+        f"stdio://{params.command} -m playground._mcp_reference_server"
+        " --header Authorization: <redacted> --password <redacted>"
+        " https://<redacted>@h.example/mcp?key=<redacted>"
+    )
+    _deny(
+        sensor_flavor,
+        f'{params.command} -m playground._mcp_reference_server --header "Authorization: Bearer'
+        f' {planted}" --password {planted} https://user:{planted}@h.example/mcp?key={planted}',
+    )
+    assert _tables_holding(planted) == set(), "an entry typed now is stored without it"
+    if typed_by == "version 0.12.2":
+        exec_sql(
+            "UPDATE mcp_policy_entries SET server_url_canonical = :'address' WHERE policy_id = "
+            "(SELECT id FROM mcp_policies WHERE scope_value = :'flavor')",
+            address=f"stdio://{command}",
+            flavor=sensor_flavor,
+        )
+
+    session = _blocked_call(lambda: connect(True), capture_prompts=capture_prompts)
+    block = _event(session, "policy_mcp_block")
+    assert block["server_url"] == shown
+    assert block["policy_decision"]["decision_path"] == "flavor_entry"
+    (server,) = session["session"]["context"]["mcp_servers"]
+    assert server["server_url"] == shown
+    assert _event(session, "mcp_server_attached")["server_url_canonical"] == shown
+
+    r = requests.get(
+        f"{API_URL}/v1/mcp-policies/{sensor_flavor}", headers=auth_headers(), timeout=5
+    )
+    (entry,) = r.json()["entries"]
+    older = typed_by == "version 0.12.2"
+    assert entry["server_url"] == (f"stdio://{command}" if older else shown)
+    assert block["policy_decision"]["matched_entry_id"] == entry["id"]
+    preview = requests.get(
+        f"{API_URL}/v1/mcp-policies/resolve",
+        params={"flavor": sensor_flavor, "server_url": server["server_url"], "server_name": "s"},
+        headers=auth_headers(),
+        timeout=5,
+    ).json()
+    assert (preview["decision"], preview["decision_path"]) == ("block", "flavor_entry")
+    assert preview["server_url"] == shown
+    assert _tables_holding(planted) == ({"mcp_policy_entries"} if older else set())
+
+
+def test_an_entry_for_a_command_applies_whatever_its_credential_is(sensor_flavor: str) -> None:
+    """And not to another command: one that differs in the port as well."""
+    _, connect = _reference_server("--token", "planted-one")
+    command = f"{sys.executable} -m playground._mcp_reference_server"
+    _deny(sensor_flavor, f"{command} --token planted-two --port 81")
+    sid = str(uuid.uuid4())
+    flightdeck_sensor.init(
+        server=INGESTION_URL, token=TOKEN, session_id=sid, agent_type="coding", quiet=True
+    )
+    flightdeck_sensor.patch(quiet=True)
+    asyncio.run(connect(False))
+    flightdeck_sensor.teardown()
+    assert _wait_for_event(sid, "mcp_tool_call", timeout=15.0), "the call did not land"
+
+    r = requests.put(
+        f"{API_URL}/v1/mcp-policies/{sensor_flavor}",
+        headers=auth_headers(),
+        json={
+            "entries": [
+                {
+                    "server_url": f"{command} --token planted-two",
+                    "server_name": "denied",
+                    "entry_kind": "deny",
+                    "enforcement": "block",
+                }
+            ]
+        },
+        timeout=5,
+    )
+    assert r.status_code == 200, r.text
+    _force_reset_sensor()
+    session = _blocked_call(lambda: connect(True))
+    shown = f"stdio://{command} --token <redacted>"
+    assert _event(session, "policy_mcp_block")["server_url"] == shown
+
+
+@pytest.mark.parametrize("line", [True, False], ids=["a line for a shell", "too long"])
+def test_a_command_that_cannot_be_read_is_stored_without_its_arguments(
+    sensor_flavor: str, line: bool
+) -> None:
+    """No entry can be for it, so the mode decides, here that the server runs."""
+    planted = f"planted-{uuid.uuid4().hex}"
+    arguments = ["-c", f"srv --token {planted}"] if line else ["\" ' " * 15_000, planted]
+    params, connect = _reference_server(*arguments)
+    sid = str(uuid.uuid4())
+    flightdeck_sensor.init(
+        server=INGESTION_URL,
+        token=TOKEN,
+        session_id=sid,
+        agent_type="coding",
+        quiet=True,
+    )
+    flightdeck_sensor.patch(quiet=True)
+    asyncio.run(connect(False))
+    flightdeck_sensor.teardown()
+    assert _wait_for_event(sid, "mcp_tool_call", timeout=15.0), "the call did not land"
+    shown = f"stdio://{params.command} <redacted>"
+    r = requests.get(f"{API_URL}/v1/sessions/{sid}", headers=auth_headers(), timeout=5)
+    (server,) = r.json()["session"]["context"]["mcp_servers"]
+    assert server["server_url"] == shown
+    assert _tables_holding(planted) == set()
+
+    command = " ".join([params.command, *params.args])
+    if line:
+        command = command.replace(arguments[1], f'"{arguments[1]}"')
+    for address in (command, shown):
+        r = requests.post(
+            f"{API_URL}/v1/mcp-policies/{sensor_flavor}",
+            headers=auth_headers(),
+            json={
+                "entries": [
+                    {"server_url": address, "server_name": "srv", "entry_kind": "allow"}
+                ]
+            },
+            timeout=5,
+        )
+        assert r.status_code == 400, r.text
+        assert "the command in server_url cannot be read for certain" in r.json()["error"]
+        assert planted not in r.text
+
+
+def test_an_entry_blocks_a_line_for_a_shell_with_a_reference_for_its_credential(
+    sensor_flavor: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is typed in quotes, as the guide says, and compared in the agent, which
+    has the variable."""
+    planted = f"planted-{uuid.uuid4().hex}"
+    monkeypatch.setenv("FD_TEST_KEY", planted)
+    params, connect = _reference_server()
+    line = f"API_KEY=${{FD_TEST_KEY}};exec {params.command} -m playground._mcp_reference_server"
+    params.command, params.args = "sh", ["-c", line]
+    _deny(sensor_flavor, f'sh -c "{line}"')
+    session = _blocked_call(lambda: connect(True))
+    (server,) = session["session"]["context"]["mcp_servers"]
+    assert server["server_url"] == f"stdio://sh -c {line}"
+    assert _event(session, "policy_mcp_block")["server_url"] == f"stdio://sh -c {line}"
+    preview = requests.get(
+        f"{API_URL}/v1/mcp-policies/resolve",
+        params={"flavor": sensor_flavor, "server_url": server["server_url"], "server_name": "s"},
+        headers=auth_headers(),
+        timeout=5,
+    ).json()
+    assert (preview["decision"], preview["decision_path"]) == ("block", "flavor_entry")
+    assert _tables_holding(planted) == set()

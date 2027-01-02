@@ -101,7 +101,7 @@ from flightdeck_sensor.interceptor.tool_credentials import (
 
 if TYPE_CHECKING:
     from flightdeck_sensor.core.session import Session
-    from flightdeck_sensor.interceptor.mcp_identity import Kind
+    from flightdeck_sensor.interceptor.mcp_identity import Address, Kind
 
 _log = logging.getLogger("flightdeck_sensor.interceptor.mcp")
 
@@ -165,7 +165,7 @@ class _OpenTransport:
 
     __slots__ = ("accounted", "address", "connection", "streams", "transport")
 
-    def __init__(self, transport: str, address: str) -> None:
+    def __init__(self, transport: str, address: Address) -> None:
         self.transport = transport
         self.address = address
         self.streams: list[Any] = []
@@ -189,9 +189,9 @@ class UnidentifiedServerError(LookupError):
 # call-time wrappers can attribute events without recomputing.
 _INSTANCE_TRANSPORT_ATTR = "_flightdeck_mcp_transport"
 _INSTANCE_SERVER_NAME_ATTR = "_flightdeck_mcp_server_name"
-# The server's URL or command line as the transport was given it, which
-# can hold a secret: the policy is evaluated on it, and only its shown form
-# goes into an event (see _server_address). Absent for a server in the
+# The server's URL, or its command and arguments, as the transport was given
+# it, which can hold a secret: the policy is evaluated on it, and only its shown
+# form goes into an event (see _server_address). Absent for a server in the
 # agent's own process.
 _INSTANCE_SERVER_URL_ATTR = "_flightdeck_mcp_server_url"
 # Set on every session made while the sensor is patched in, whether or not its
@@ -666,7 +666,7 @@ def _classify_mcp_error(exc: BaseException, *, capture_prompts: bool) -> dict[st
 def _enforce_mcp_policy(
     *,
     sensor_session: Any,
-    server_url: str,
+    server_url: Address,
     server_name: str,
     transport: str | None,
     tool_name: Any,
@@ -806,7 +806,7 @@ _UNPOLICED_REQUESTS = frozenset({"initialize", "server/discover", "ping"})
 def _enforce_call_tool_policy(
     *,
     sensor_session: Any,
-    server_url: str,
+    server_url: Address,
     server_name: str,
     transport: str | None,
     tool_name: Any,
@@ -916,7 +916,7 @@ def _emit_mcp_server_attached(
     *,
     sensor_session: Any,
     fingerprint: MCPServerFingerprint,
-    server_url: str,
+    server_url: Address,
     server_kind: Kind,
 ) -> None:
     """Emit ``MCP_SERVER_ATTACHED`` when a new MCP server is
@@ -1620,7 +1620,7 @@ def _was_looked_at(client_session: Any) -> bool:
     )
 
 
-def _server_address(client_session: Any, server_name: str) -> tuple[str, Kind]:
+def _server_address(client_session: Any, server_name: str) -> tuple[Address, Kind]:
     """The address of the server a session talks to, as the transport was
     given it, and what that text is. A server in the agent's own process,
     or behind a transport that shows no address, is known by its name."""
@@ -1789,11 +1789,11 @@ def _make_adopt_wrapper(orig_adopt: Any) -> Any:
     return _patched_adopt
 
 
-def _client_target(server: Any) -> tuple[str | None, str]:
+def _client_target(server: Any) -> tuple[str | None, Address]:
     """The transport label and server URL of an mcp 2.x ``Client``'s
     ``server`` argument: a URL string is Streamable HTTP, a
-    ``StdioServerParameters`` is stdio (``<command> <args>``, as the
-    stdio transport wrapper records it). A transport of the SDK that was made
+    ``StdioServerParameters`` is stdio (the command and its arguments, as
+    the stdio transport wrapper records them). A transport of the SDK that was made
     before the sensor started, and is not entered yet, still has the generator
     function it runs and the arguments. An in-process server or a caller-built
     transport has neither."""
@@ -1805,7 +1805,7 @@ def _client_target(server: Any) -> tuple[str | None, str]:
     command = getattr(server, "command", None)
     if isinstance(command, str) and command:
         args = getattr(server, "args", None) or []
-        return "stdio", " ".join([command, *(str(a) for a in args)])
+        return "stdio", (command, *(str(a) for a in args))
     return None, ""
 
 
@@ -1826,7 +1826,8 @@ def _make_build_session_wrapper(orig_build_session: Any) -> Any:
     before the sensor started; the target is noted on the session it builds."""
 
     async def _patched_build_session(self: Any, exit_stack: Any) -> Any:
-        transport, server_url = None, ""
+        transport: str | None = None
+        server_url: Address = ""
         with contextlib.suppress(Exception):
             # Before the transport is entered, which takes its arguments away.
             transport, server_url = _client_target(getattr(self, "server", None))
@@ -1977,7 +1978,10 @@ _IN_PROCESS = ""
 
 
 def _keep(
-    streams: Any, transport_label: str, address: str, connection: dict[str, Any] | None = None
+    streams: Any,
+    transport_label: str,
+    address: Address,
+    connection: dict[str, Any] | None = None,
 ) -> _OpenTransport:
     """Put the streams of a transport that has opened into :data:`_open_streams`,
     beside those of its that are there already."""
@@ -2009,7 +2013,10 @@ def _forget(opened: _OpenTransport) -> None:
 
 
 def _noted(
-    transport_label: str, streams: Any, address: str, connection: dict[str, Any] | None = None
+    transport_label: str,
+    streams: Any,
+    address: Address,
+    connection: dict[str, Any] | None = None,
 ) -> _OpenTransport | None:
     """:func:`_keep`, or None after a fault, which costs the application nothing."""
     try:
@@ -2033,7 +2040,7 @@ def _let_go(opened: _OpenTransport | None) -> None:
         log_fault(_log, "let go of the streams of an MCP transport that has closed", exc)
 
 
-def _address_given(transport_label: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
+def _address_given(transport_label: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Address:
     """:func:`_extract_server_url`, or empty after a fault."""
     try:
         return _extract_server_url(transport_label, args, kwargs)
@@ -2146,8 +2153,8 @@ def _extract_server_url(
     transport_label: str,
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
-) -> str:
-    """Recover the server URL from a transport factory's call args.
+) -> Address:
+    """Recover the server's address from a transport factory's call args.
 
     HTTP / SSE / WebSocket: the URL is positional arg 0 or
     ``kwargs.get("url")``, as text also when it is a URL object, which
@@ -2155,8 +2162,9 @@ def _extract_server_url(
     policy-evaluation time.
 
     Stdio: arg 0 is a ``StdioServerParameters`` (dataclass with
-    ``command`` + ``args`` + ``env`` fields). We construct a
-    bare ``<command> <space-separated-args>`` string.
+    ``command`` + ``args`` + ``env`` fields). The command and its
+    arguments, each for itself, since their text does not say where an
+    argument with a space in it ends, and it can be a credential.
 
     Returns empty string when the URL can't be determined (rare;
     SDK signature drift); the server is then known by its name
@@ -2178,10 +2186,7 @@ def _extract_server_url(
         params_args = getattr(params, "args", None) or []
         if not command:
             return ""
-        parts = [str(command)]
-        for a in params_args:
-            parts.append(str(a))
-        return " ".join(parts)
+        return (str(command), *(str(a) for a in params_args))
 
     return ""
 

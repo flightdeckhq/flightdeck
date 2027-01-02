@@ -368,40 +368,71 @@ func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerp
 		}
 	}
 
-	unreadable := mcpidentity.IsUnreadable(shownForm)
-	server := shownAsEntry(shownForm)
-	applies := func(e MCPPolicyEntry) bool {
-		return slices.ContainsFunc(mcpidentity.EntryTexts(e.ServerURLCanonical), func(text string) bool {
-			return shownAsEntry(mcpidentity.ShownForm(text, mcpidentity.KindEntry, e.ServerName)) == server
-		})
-	}
-	if unreadable {
-		// Nobody can say which server this is, so it may be any server a
-		// deny entry names, and an allow entry says nothing about it.
-		applies = func(e MCPPolicyEntry) bool {
-			return e.EntryKind != "allow" && mcpidentity.EntryMayBeURL(e.ServerURLCanonical)
+	// What the entries that apply decide, the flavor's before the global ones.
+	decided := func(applies func(MCPPolicyEntry) bool) (found []*MCPPolicyResolveResult) {
+		if flavorPolicy != nil {
+			if r := strictestEntry(flavorPolicy, applies, "flavor_entry", "flavor:"+flavor, fingerprint); r != nil {
+				found = append(found, r)
+			}
 		}
-	}
-	var found []*MCPPolicyResolveResult
-	if flavorPolicy != nil {
-		if r := strictestEntry(flavorPolicy, applies, "flavor_entry", "flavor:"+flavor, fingerprint); r != nil {
+		if r := strictestEntry(global, applies, "global_entry", "global", fingerprint); r != nil {
 			found = append(found, r)
 		}
+		return found
 	}
-	if r := strictestEntry(global, applies, "global_entry", "global", fingerprint); r != nil {
-		found = append(found, r)
+	if mcpidentity.IsUnreadable(shownForm) {
+		// Nobody can say which server this is, so it may be any server a
+		// deny entry names, and an allow entry says nothing about it.
+		found := decided(func(e MCPPolicyEntry) bool {
+			return e.EntryKind != "allow" && mcpidentity.EntryMayBeURL(e.ServerURLCanonical)
+		})
+		return strictestResult(append(found, modeDefault), shownForm), nil
 	}
-	found = append(found, modeDefault)
-	if !unreadable {
-		return found[0], nil
+	if mcpidentity.IsUnreadableCommand(shownForm) {
+		// No entry is for it. A client, which has the command, still applies
+		// one that version 0.12.2 or earlier stored with the same text.
+		return strictestResult([]*MCPPolicyResolveResult{modeDefault}, shownForm), nil
 	}
-	strictest := found[0]
-	for _, r := range found[1:] {
+	server := shownAsEntry(shownForm)
+	found := decided(func(e MCPPolicyEntry) bool {
+		return !mcpidentity.IsForAnyCredential(e.ServerURLCanonical) &&
+			!mcpidentity.HasQuotedCredential(e.ServerURLCanonical) &&
+			slices.ContainsFunc(mcpidentity.EntryTexts(e.ServerURLCanonical), func(text string) bool {
+				return shownAsEntry(mcpidentity.ShownForm(text, mcpidentity.KindEntry, e.ServerName)) == server
+			})
+	})
+	if len(found) > 1 {
+		found = found[:1] // the flavor's decides
+	}
+	// An entry for a command without its credentials is for the command with
+	// any. A client, which knows the credential, decides by both and takes the
+	// stricter decision; so does this.
+	if replaced, ok := mcpidentity.ReplacedForm(server); ok {
+		forAny := decided(func(e MCPPolicyEntry) bool {
+			form, _ := mcpidentity.ReplacedForm(mcpidentity.ShownForm(e.ServerURLCanonical, mcpidentity.KindEntry, ""))
+			return mcpidentity.IsForAnyCredential(e.ServerURLCanonical) && form == replaced
+		})
+		if len(forAny) > 0 {
+			found = append(found, forAny[0])
+		}
+	}
+	if len(found) == 0 {
+		found = append(found, modeDefault)
+	}
+	return strictestResult(found, shownForm), nil
+}
+
+// strictestResult returns the strictest of the results, the first of equals, for
+// the address that was asked about.
+func strictestResult(results []*MCPPolicyResolveResult, shownForm string) *MCPPolicyResolveResult {
+	strictest := results[0]
+	for _, r := range results[1:] {
 		if decisionStrictness[r.Decision] > decisionStrictness[strictest.Decision] {
 			strictest = r
 		}
 	}
-	return strictest, nil
+	strictest.ServerURL = shownForm
+	return strictest
 }
 
 // shownAsEntry reads a shown form once more, as an entry. The shown form of

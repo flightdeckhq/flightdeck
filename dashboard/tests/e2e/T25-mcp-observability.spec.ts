@@ -518,10 +518,15 @@ test.describe("T25 — MCP observability rendering", () => {
       await expect(
         page.locator(`[data-testid="mcp-server-transport-${srv.name}"]`),
       ).toHaveText(srv.transport);
+      // The address is there for the policy's decision alone.
+      await expect(row).toContainText(/ALLOW|WARN|BLOCK/);
       await expect(
         page.locator(`[data-testid="mcp-server-version-${srv.name}"]`),
       ).toHaveText(srv.version);
     }
+    // An address can hold a credential that an older client sent.
+    await expect(grid).not.toContainText(MCP_FIXTURE.addressHost);
+    expect(await page.content()).not.toContain(MCP_FIXTURE.addressSecret);
   });
 
   // T25-18 — MCP discovery events hidden by default in Fleet's

@@ -101,7 +101,7 @@ async def test_build_session_stamps_the_client_target() -> None:
     client.server = StdioServerParameters(command="uvx", args=["mcp-server-git"])
     assert await wrapped(client, None) is built
     assert built._flightdeck_mcp_transport == "stdio"
-    assert built._flightdeck_mcp_server_url == "uvx mcp-server-git"
+    assert built._flightdeck_mcp_server_url == ("uvx", "mcp-server-git")
 
 
 def test_unpatch_restores_adopt_and_build_session() -> None:
@@ -120,7 +120,9 @@ def test_unpatch_restores_adopt_and_build_session() -> None:
     assert Client._build_session is original_build
 
 
-def _opened(monkeypatch: pytest.MonkeyPatch, stream: Any, transport: str, address: str) -> None:
+def _opened(
+    monkeypatch: pytest.MonkeyPatch, stream: Any, transport: str, address: str | tuple[str, ...]
+) -> None:
     """``stream`` as one that a transport of the SDK has open."""
     monkeypatch.setattr(mcp_interceptor, "_open_streams", {})
     mcp_interceptor._keep((stream,), transport, address)
@@ -136,13 +138,13 @@ async def test_client_given_a_transport_keeps_the_streams_server(
     from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
 
     send, receive = anyio.create_memory_object_stream[Any](1)
-    _opened(monkeypatch, receive, "stdio", "uvx mcp-server-git")
+    _opened(monkeypatch, receive, "stdio", ("uvx", "mcp-server-git"))
     try:
         from mcp.client.session import ClientSession
 
         session = ClientSession(dispatcher=JSONRPCDispatcher(receive, send))
         assert session._flightdeck_mcp_transport == "stdio"  # type: ignore[attr-defined]
-        assert session._flightdeck_mcp_server_url == "uvx mcp-server-git"  # type: ignore[attr-defined]
+        assert session._flightdeck_mcp_server_url == ("uvx", "mcp-server-git")  # type: ignore[attr-defined]
     finally:
         await send.aclose()
         await receive.aclose()

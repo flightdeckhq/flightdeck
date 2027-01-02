@@ -18,10 +18,18 @@ function texts(value) {
   return value && typeof value === "object" ? Object.entries(value).flat().flatMap(texts) : [];
 }
 
-/** Replay a session whose settings hold these servers, each [name, url]. Returns its events. */
+/**
+ * Replay a session whose settings hold these servers, each [name, address]: a
+ * URL, or a command and its arguments. Returns its events.
+ */
 async function sentWith(t, servers) {
   const recording = changed("2.6.7/mcp-direct", (r) => {
-    if (r.name === "mcp.transform") r.data.result = servers.map(([name, url]) => [name, { type: "remote", url }]);
+    if (r.name === "mcp.transform") {
+      r.data.result = servers.map(([name, address]) => [
+        name,
+        Array.isArray(address) ? { type: "local", command: address } : { type: "remote", url: address },
+      ]);
+    }
   });
   const { events, box } = await report(t, server, recording);
   assert.equal(box.log(), "");
@@ -69,6 +77,30 @@ describe("a server's address holds no value of a variable", () => {
       assert.deepEqual(ofType(events, "session_signal"), []);
     });
   }
+
+  it("nor a credential that was typed among the arguments of a command", async (t) => {
+    setEnv(t, { PROBE_TOKEN: "planted-0123" });
+    const events = await sentWith(t, [
+      [
+        "demo.srv",
+        ["npx", "srv", "https://planted:planted@h.example/mcp?key=planted", "--header", "X-Key: planted planted"].concat(
+          ["--header", "Authorization: Bearer planted-0123", "--password", "planted-word", "--dir", "/srv/my data"],
+        ),
+      ],
+    ]);
+    assert.equal(
+      events[0].context.mcp_servers[0].server_url,
+      "npx srv https://<redacted>@h.example/mcp?key=<redacted> --header X-Key: <redacted>"
+        + " --header Authorization: Bearer ${PROBE_TOKEN} --password <redacted> --dir /srv/my data",
+    );
+    assert.deepEqual(texts(events).filter((text) => PLANTED.test(text)), []);
+  });
+
+  it("nor one in a line for a shell, which is not read", async (t) => {
+    const events = await sentWith(t, [["demo.srv", ["sh", "-c", "API_KEY=planted srv"]]]);
+    assert.equal(events[0].context.mcp_servers[0].server_url, "sh <redacted>");
+    assert.deepEqual(texts(events).filter((text) => PLANTED.test(text)), []);
+  });
 
   it("also when another one overlaps it", async (t) => {
     setEnv(t, { FIRST_KEY: "mcp/planted", SECOND_KEY: "planted/planted-0123" });

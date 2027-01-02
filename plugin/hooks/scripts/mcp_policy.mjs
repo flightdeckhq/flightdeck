@@ -27,7 +27,14 @@ import { displayServerUrl } from "./core/config.mjs";
 import { log } from "./core/log.mjs";
 import { redactUserinfo, shortErrorFrom } from "./core/poster.mjs";
 import { MCP_POLICY_CACHE_PREFIX, mkdirOwnerOnly, stateDir, touchStateFile } from "./core/state.mjs";
-import { entryMayBeUrl, entryTexts, fingerprintShort, matchForm, shownForm } from "./mcp_identity.mjs";
+import {
+  entryMayBeUrl,
+  entryTexts,
+  fingerprintShort,
+  matchForm,
+  replacedForm,
+  shownForm,
+} from "./mcp_identity.mjs";
 
 // Per-session policy cache file prefix. The file lives in the plugin's
 // state directory next to the other per-session markers
@@ -154,9 +161,9 @@ function isPolicy(doc, scope, name) {
  * downstream event-payload construction stays uniform.
  *
  * @param {{global: object|null, flavor: object|null}} policies
- * @param {string} address - the server's URL or stdio command as it is
- *   configured. It is not in the result, whose `serverUrl` is its shown
- *   form: that one may leave the process.
+ * @param {string|string[]} address - the server's URL, or its command and
+ *   arguments, as it is configured. It is not in the result, whose
+ *   `serverUrl` is its shown form: that one may leave the process.
  * @param {string} serverName - display name from .mcp.json or
  *   serverInfo.name
  * @param {"url"|"command"|"entry"} kind - what `address` is, see
@@ -182,11 +189,30 @@ export function evaluateServer(policies, address, serverName, kind = "entry", en
   // metadata, so a server reporting a different name cannot step around
   // an entry for its URL. Nobody can say which server an unreadable URL
   // is, so it may be any that a deny entry names, and an allow entry says
-  // nothing about it.
-  const applies = unreadable
-    ? (entry) => entry.entry_kind !== "allow" && entryMayBeUrl(entry.server_url, env)
-    : (entry) => entryTexts(entry.server_url).some((text) => matchForm(text, "entry", env) === match);
+  // nothing about it. The strictest decision is taken, an entry's before the
+  // mode's.
+  if (unreadable) {
+    const mayNameIt = (entry) => entry.entry_kind !== "allow" && entryMayBeUrl(entry.server_url, env);
+    const found = [...entryDecisions(policies, mayNameIt), modeDefault(policies)];
+    return { ...strictest(found, (one) => one.decision), ...server };
+  }
+  const isFor = (form) => (entry) =>
+    entryTexts(entry.server_url).some((text) => matchForm(text, "entry", env) === form);
+  // A command with a credential among its arguments has a second form, as an
+  // entry is stored that was typed for it; one that version 0.12.2 or earlier
+  // stored has the credential. Of each form the most specific scope decides,
+  // and where entries of both do, the stricter decision holds.
+  const replaced = match.startsWith("stdio://")
+    ? replacedForm(Array.isArray(address) ? address : match, Array.isArray(address) ? env : {})
+    : null;
+  const found = [match, replaced]
+    .filter((form) => form !== null)
+    .flatMap((form) => entryDecisions(policies, isFor(form)).slice(0, 1));
+  return { ...(strictest(found, (one) => one.decision) ?? modeDefault(policies)), ...server };
+}
 
+/** What the entries that apply decide, the flavor's before the global policy's. */
+function entryDecisions(policies, applies) {
   const found = [];
   const flavorEntry = strictestEntry(policies.flavor, applies);
   if (flavorEntry) {
@@ -196,11 +222,7 @@ export function evaluateServer(policies, address, serverName, kind = "entry", en
   if (globalEntry) {
     found.push(decisionFromEntry(globalEntry, "global_entry", policies.global));
   }
-  found.push(modeDefault(policies));
-  // The most specific scope decides; for an unreadable URL the strictest
-  // decision does, an entry's before the mode's.
-  const decision = unreadable ? strictest(found, (one) => one.decision) : found[0];
-  return { ...decision, ...server };
+  return found;
 }
 
 /**

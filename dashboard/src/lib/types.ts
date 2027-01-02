@@ -1435,6 +1435,9 @@ export interface MCPPolicyResolveResult {
   policy_id: string;
   scope: string;
   fingerprint: string;
+  /** The address that was asked about as events show it: ``<redacted>``
+   *  stands for a credential in a command. */
+  server_url: string;
 }
 
 /** Audit log row. */

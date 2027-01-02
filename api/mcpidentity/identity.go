@@ -51,6 +51,10 @@ var (
 		"with an IPv6 address in brackets and an international host in its xn-- form")
 	ErrNamedAddress = errors.New("a named:// address is named://<authority>/<name>, " +
 		"the authority one of claude-code, claude.ai, litellm, openai, unidentified")
+	ErrUnreadableCommand = errors.New("the command in server_url cannot be read for certain: an argument with a " +
+		"space in it, such as a line for a shell, holds a credential, or one goes on in the next argument, or the " +
+		"command has more than " + strconv.Itoa(maxBytes) + " bytes or <redacted> for all its arguments; write " +
+		"${NAME} for the credential, or give it in the server's environment")
 )
 
 const (
@@ -139,13 +143,57 @@ func MatchForm(text string, kind Kind, env LookupEnv) (form string, ok bool) {
 			return form, true
 		}
 	}
-	return canonicalCommand(expand(commandVarRE, text, env)), true
+	form = canonicalCommand(expand(commandVarRE, text, env))
+	if kind == KindEntry && IsForAnyCredential(form) {
+		form, _ = ReplacedForm(form)
+	}
+	return form, true
+}
+
+// ReplacedForm returns the match form of a command, of which text is the match
+// or the shown form, with <redacted> for each credential in it, also for one
+// that is given by reference. ok is false for a command without a credential
+// or that cannot be read, and for an address that is no command.
+func ReplacedForm(text string) (form string, ok bool) {
+	if !hasPrefixFold(text, stdioPrefix) {
+		return "", false
+	}
+	r := readCommand(dropStdioPrefix(text), false)
+	if !r.read {
+		return canonicalCommand(text), false
+	}
+	line := text
+	if r.changed {
+		line = r.line
+	}
+	return canonicalCommand(line), strings.Contains(line, redacted)
+}
+
+// IsForAnyCredential reports whether a policy entry is for a command in its
+// replaced form, whatever credential the command is started with. One that
+// version 0.12.2 or earlier stored has the credential it was typed with.
+func IsForAnyCredential(storedForm string) bool {
+	return strings.Contains(storedForm, redacted)
+}
+
+// HasQuotedCredential reports whether a policy entry is for a command with a
+// credential and has quotes around an argument. Version 0.12.2 and earlier stored
+// them as they were typed. A client knows a command's arguments without quotes, so
+// such an entry applies to no server, though its shown form is a server's.
+func HasQuotedCredential(storedForm string) bool {
+	text := dropStdioPrefix(trim(storedForm))
+	if readsAsURL(text) || couldBeURL(text) {
+		return false
+	}
+	r := readCommand(text, true)
+	return r.read && r.changed && collapse(strings.Join(words(text), " ")) != collapse(text)
 }
 
 // ShownForm returns the form that may leave the process. It is computed
 // without an environment: a reference stays ${NAME}, its default left out.
 // A URL that cannot be read becomes named://unreadable/<serverName>, since
-// its text may hold a password.
+// its text may hold a password. In a command <redacted> stands for each
+// credential, and for all arguments of one that cannot be read.
 func ShownForm(text string, kind Kind, serverName string) string {
 	text = trim(text)
 	if kind == KindEntry {
@@ -165,11 +213,16 @@ func ShownForm(text string, kind Kind, serverName string) string {
 		}
 		return hideDefaults(form)
 	}
-	return canonicalCommand(hideDefaults(text))
+	command := dropStdioPrefix(hideDefaults(text))
+	if r := readCommand(command, true); r.changed {
+		command = r.line
+	}
+	return canonicalCommand(command)
 }
 
 // StoredForm returns the text the API keeps for a policy entry: references
-// stay as typed, because the environment that counts is the agent's.
+// stay as typed, because the environment that counts is the agent's. In a
+// command <redacted> stands for each credential.
 func StoredForm(text string) (string, error) {
 	text = trim(text)
 	if hasPrefixFold(text, namedPrefix) {
@@ -188,10 +241,20 @@ func StoredForm(text string) (string, error) {
 		}
 		return form, nil
 	}
-	if refRE.MatchString(text) {
-		return text, nil
+	r, line := readCommand(address, true), address
+	if r.changed {
+		line = r.line
 	}
-	return canonicalCommand(address), nil
+	if !r.read || hidesArguments(collapse(line)) {
+		return "", ErrUnreadableCommand
+	}
+	if !refRE.MatchString(line) {
+		return canonicalCommand(line), nil
+	}
+	if r.changed {
+		return collapse(line), nil
+	}
+	return text, nil
 }
 
 // EntryTexts returns the texts a stored policy entry is read as, one for each
@@ -220,6 +283,12 @@ func EntryTexts(stored string) []string {
 // read.
 func IsUnreadable(shownForm string) bool {
 	return strings.HasPrefix(shownForm, unreadablePrefix)
+}
+
+// IsUnreadableCommand reports whether a shown form stands for a command that
+// cannot be read: it has the program alone, and names no server.
+func IsUnreadableCommand(shownForm string) bool {
+	return hasPrefixFold(shownForm, stdioPrefix) && hidesArguments(dropStdioPrefix(shownForm))
 }
 
 // EntryMayBeURL reports whether a policy entry is a URL, or could be one on

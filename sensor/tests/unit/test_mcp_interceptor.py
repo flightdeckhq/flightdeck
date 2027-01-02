@@ -950,7 +950,10 @@ def test_client_target_reads_url_and_stdio_parameters() -> None:
         "https://mcp.example/mcp",
     )
     params = StdioServerParameters(command="uvx", args=["mcp-server-git", "--repo", "."])
-    assert mcp_interceptor._client_target(params) == ("stdio", "uvx mcp-server-git --repo .")
+    assert mcp_interceptor._client_target(params) == (
+        "stdio",
+        ("uvx", "mcp-server-git", "--repo", "."),
+    )
     assert mcp_interceptor._client_target(object()) == (None, "")
 
 

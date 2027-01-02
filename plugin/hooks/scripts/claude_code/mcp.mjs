@@ -147,17 +147,17 @@ export function resolveMcpToolIdentity(hookEvent, toolName) {
 
 /**
  * The MCP servers declared for `cwd`, as their definitions state them.
- * `address` is a server's URL or command line and `kind` which of the two
- * (both null for a definition with neither). Its references are not
- * expanded, but it can hold a password or a token typed into a URL: what
- * may be sent, printed or stored is its shown form
+ * `address` is a server's URL, or its command and arguments, and `kind` which
+ * of the two (both null for a definition with neither). Its references are not
+ * expanded, but it can hold a password or a token typed into a URL or an
+ * argument: what may be sent, printed or stored is its shown form
  * (`shownForm(address, kind, name, definitionEnv(kind))`).
  *
  * @param {string} cwd
  * @returns {Array<{
  *   name: string,
  *   transport: string|null,
- *   address: string|null,
+ *   address: string|string[]|null,
  *   kind: "url"|"command"|null
  * }>}
  */
@@ -240,8 +240,8 @@ function readServer(name, spec) {
     return { name, transport, address, kind: "url" };
   }
   if (spec?.command) {
-    const args = Array.isArray(spec.args) ? spec.args.join(" ") : "";
-    const address = args ? `${spec.command} ${args}` : String(spec.command);
+    const args = Array.isArray(spec.args) ? spec.args : [];
+    const address = [spec.command, ...args].map((argument) => String(argument ?? ""));
     return { name, transport: "stdio", address, kind: "command" };
   }
   return { name, transport: null, address: null, kind: null };

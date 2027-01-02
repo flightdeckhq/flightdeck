@@ -452,11 +452,12 @@ export function getEventDetail(event: AgentEvent): string {
       return parts.join(" · ");
     }
     case "tool_call": {
-      const parts = [event.tool_name ?? "unknown tool"];
-      if (toolFailure(event)) parts.push("failed");
+      const tool = event.tool_name ?? "unknown tool";
+      const ended: string[] = [];
+      if (toolFailure(event)) ended.push("failed");
       const dur = event.payload?.duration_ms;
-      if (typeof dur === "number") parts.push(`${dur}ms`);
-      return parts.join(" · ");
+      if (typeof dur === "number") ended.push(`${dur}ms`);
+      return ended.length > 0 ? [tool, ...ended].join(" · ") : tool;
     }
     case "policy_warn": {
       const p = event.payload;

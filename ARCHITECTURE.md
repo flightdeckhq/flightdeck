@@ -8677,7 +8677,8 @@ arguments and result on the tool's span only when
 `SPAN_AND_EVENT`. With `true` they are only inside the messages of the
 model call that follows, so they are taken from there when the trace is
 assembled: from the input messages of the first model call of the same
-agent run that started after the tool and holds the answer to its
+agent run (the same agent span above both, also when that span itself never
+arrived) that started after the tool and holds the answer to its
 `gen_ai.tool.call.id`, the `response` of that `tool_call_response` part
 and the `arguments` of the `tool_call` part with the same id and the
 tool's name. What the tool's span carries itself wins. They become the
@@ -8685,11 +8686,11 @@ tool span's arguments and result in every respect: the `tool_call`'s
 content, and the messages of a sub-agent the tool ran. They come from the
 trace's staged content, so they exist only with capture on, are cut to the
 same size, and a provider's refusal in them is already `<redacted>`. A
-tool with no such call after it
-carries none: the last tool of a run, a transfer to another agent (whose
-messages quote the answer as text, without an id), a tool whose following
-call has no log record, and a tool of a model that gives its calls no ids
-(ADK then names them on the tool's span and leaves that name out of the
+tool with no such call after it carries none: the last tool of a run, a
+transfer to another agent (whose messages quote the answer as text, without
+an id), a tool whose following call has no log record when no later call of
+the run repeats the answer, and a tool of a model that gives its calls no
+ids (ADK then names them on the tool's span and leaves that name out of the
 messages). A root agent's own content (its messages and
 `final_result`) has no destination: whether an agent is a root is known
 only at assembly, so it is staged like a child's, then deleted with the

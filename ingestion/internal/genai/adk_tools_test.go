@@ -3,6 +3,7 @@ package genai
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -176,6 +177,18 @@ func TestADKToolIsMatchedByItsCallID(t *testing.T) {
 			r.agent = r.span(nil, "invoke_agent b", opInvokeAgent, "b", 1000, nil)
 			r.call(adkCall("1", "add", `{"n":1}`), adkAnswer("1", `{"sum":1}`))
 		}, map[string]string{"add": ""}},
+		"two agents at once whose own spans never came": {func(r *adkRun) {
+			p := r.agent
+			q := r.span(nil, "invoke_agent b", opInvokeAgent, "b", 1000, nil)
+			r.tool("1", "add")
+			r.agent = q
+			r.tool("1", "add")
+			r.agent = p
+			r.call(adkCall("1", "add", `{"n":1}`), adkAnswer("1", `{"who":"p"}`))
+			r.agent = q
+			r.call(adkCall("1", "add", `{"n":2}`), adkAnswer("1", `{"who":"q"}`))
+			r.facts = slices.DeleteFunc(r.facts, func(f otlpstage.StagedFact) bool { return f.SpanID == p || f.SpanID == q })
+		}, map[string]string{"add": `{"n":1} {"who":"p"}`, "add again": `{"n":2} {"who":"q"}`}},
 		"an answer that holds what looks like one": {func(r *adkRun) {
 			r.tool("1", "read")
 			r.tool("2", "add")

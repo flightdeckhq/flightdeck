@@ -447,9 +447,10 @@ func (r *resolver) toolContent(n *node) map[string]any {
 }
 
 // toolRequest names a tool call the way the messages of its agent's next
-// model call do: the agent run it is in, its call's id and its tool.
+// model call do: the agent run it is in, by the id of the agent's span
+// (agentRunID), its call's id and its tool.
 type toolRequest struct {
-	agent    *node
+	agent    [8]byte
 	id, name string
 }
 
@@ -474,10 +475,10 @@ func (r *resolver) readToolsFromNextCalls() {
 		case kindTool:
 			c := r.contentOf(n)
 			if id := toolCallID(n); id != "" && (c[contentArgs] == nil || c[contentResult] == nil) {
-				waiting[toolRequest{n.nearestAgent(), id, metaText(n.meta, attrToolName)}] = n
+				waiting[toolRequest{n.agentRunID(), id, metaText(n.meta, attrToolName)}] = n
 			}
 		case kindModel:
-			for req, a := range answeredTools(r.contentOf(n)[contentInput], n.nearestAgent()) {
+			for req, a := range answeredTools(r.contentOf(n)[contentInput], n.agentRunID()) {
 				if tool := waiting[req]; tool != nil {
 					r.addToolContent(tool, a)
 					delete(waiting, req)
@@ -496,7 +497,7 @@ type toolAnswer struct {
 // have their answer there too: the last of each, since a model can use an
 // id again. Only the parts of the messages are looked at, never what a
 // tool answered, which can look like one.
-func answeredTools(messages any, agent *node) map[toolRequest]toolAnswer {
+func answeredTools(messages any, agent [8]byte) map[toolRequest]toolAnswer {
 	answered := map[toolRequest]toolAnswer{}
 	asked := map[string]toolRequest{} // the latest call of each id
 	args := map[string]any{}

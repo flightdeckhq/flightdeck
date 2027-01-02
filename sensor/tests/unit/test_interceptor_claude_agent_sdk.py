@@ -1362,10 +1362,11 @@ def test_no_value_of_a_definitions_reference_leaves_the_process(
         # The entry and the definition have one reference, or the entry the value.
         ({"command": "npx", "args": ["${TOKEN}"]}, "npx ${TOKEN}", True),
         ({"command": "npx", "args": ["${TOKEN}"]}, "npx t0", True),
-        # An entry for a credential as it was typed, or for any in its place.
+        # An entry for a credential as it was typed, or for any of one word in its place.
         ({"command": "npx", "args": ["--key", "a b"]}, "stdio://npx --key a b", True),
         ({"command": "npx", "args": ["--key", "a b"]}, "stdio://npx --key a c", False),
-        ({"command": "npx", "args": ["--key", "a b"]}, "stdio://npx --key <redacted>", True),
+        ({"command": "npx", "args": ["--key", "a b"]}, "stdio://npx --key <redacted>", False),
+        ({"command": "npx", "args": ["--key", "ab"]}, "stdio://npx --key <redacted>", True),
         ({"command": "npx", "args": ["--key", "${TOKEN}"]}, "stdio://npx --key <redacted>", True),
         ({"url": "https://${HOST}/mcp"}, "https://mcp.example/mcp", True),
         # Claude Code reads a credential in a URL as empty, default and all,

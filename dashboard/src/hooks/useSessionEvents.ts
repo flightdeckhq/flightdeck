@@ -43,11 +43,11 @@ export function mergeRunEvents(
 }
 
 /**
- * ``mergeRunEvents`` for one event, the live path's case: a run gets
- * one event per WebSocket message, often in bursts. An event after the
+ * ``mergeRunEvents`` for one event, the live path's case outside a burst:
+ * a batch of live updates then brings a run one event. An event after the
  * run's last one (almost always) is appended; one that is not is put in
  * its place by binary search. Either way the run costs one copy, not an
- * id set and a sort, so a burst into a long run stays linear per event.
+ * id set and a sort.
  */
 function mergeOneEvent(have: readonly AgentEvent[], event: AgentEvent): AgentEvent[] | null {
   const last = have[have.length - 1];

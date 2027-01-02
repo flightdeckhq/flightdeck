@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { fetchAgentSummary } from "@/lib/api";
 import { isErrorEvent } from "@/lib/events";
+import { applyWaitingFrames } from "@/lib/live-batch";
 import type {
   AgentEvent,
   AgentSummaryBucket,
@@ -174,6 +175,9 @@ function startFetch(key: string, followUps = 0): void {
   const request: SummaryFetch = { overtaken: false };
   agentSummaryInflight.set(key, request);
   const land = (resp: AgentSummaryResponse | null) => {
+    // The answer may count an event that waits for its batch: applied
+    // first, it marks the request as overtaken; later it would count twice.
+    applyWaitingFrames();
     if (agentSummaryInflight.get(key) !== request) return;
     agentSummaryInflight.delete(key);
     if (resp) agentSummaryCache.set(key, resp);

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useWebSocket } from "@/hooks/useWebSocket";
+import { LIVE_BATCH_MS } from "@/lib/constants";
 
 // Minimal WebSocket double: records instances so a test can drive
 // open / message / close on the socket the hook created.
@@ -46,7 +47,36 @@ describe("useWebSocket", () => {
       FakeSocket.instances[0]!.onmessage?.({ data: "hello" } as MessageEvent);
     });
     expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledWith("hello");
+    expect(second).toHaveBeenCalledWith(["hello"]);
+  });
+
+  it("delivers the messages of a burst in batches, and what still waits on unmount", () => {
+    const handler = vi.fn();
+    const { unmount } = renderHook(() => useWebSocket("ws://x/fleet", handler));
+    const say = (data: string) => act(() => FakeSocket.instances[0]!.onmessage?.({ data } as MessageEvent));
+    ["a", "b", "c"].forEach(say);
+    act(() => {
+      vi.advanceTimersByTime(LIVE_BATCH_MS);
+    });
+    say("d");
+    expect(handler.mock.calls).toEqual([[["a"]], [["b", "c"]]]);
+    unmount();
+    expect(handler.mock.calls[2]).toEqual([["d"]]);
+  });
+
+  it("delivers what waited when the socket was lost, before the next socket's messages", () => {
+    const handler = vi.fn();
+    renderHook(() => useWebSocket("ws://x/fleet", handler));
+    const say = (socket: number, data: string) =>
+      act(() => FakeSocket.instances[socket]!.onmessage?.({ data } as MessageEvent));
+    say(0, "a");
+    say(0, "b");
+    act(() => FakeSocket.instances[0]!.close());
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    say(1, "c");
+    expect(handler.mock.calls).toEqual([[["a"]], [["b"]], [["c"]]]);
   });
 
   it("reconnects with doubling backoff and resets it after a successful open", () => {

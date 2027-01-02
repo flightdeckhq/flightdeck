@@ -14,10 +14,10 @@ import { useHistoricalEvents } from "./useHistoricalEvents";
  * goes with a refetch of the roster. Both counts only grow, so a change
  * of either gives a new reload key.
  */
-export function useFleetWindow(timeRange: TimeRange, onEvent: (event: AgentEvent) => void) {
+export function useFleetWindow(timeRange: TimeRange, onEvents: (events: AgentEvent[]) => void) {
   const [firstOpens, setFirstOpens] = useState(0);
   const noteFirstOpen = useCallback(() => setFirstOpens((n) => n + 1), []);
-  const fleet = useFleet(onEvent, noteFirstOpen);
+  const fleet = useFleet(onEvents, noteFirstOpen);
   const resyncSeq = useFleetStore((s) => s.resyncSeq);
   const { events } = useHistoricalEvents(timeRange, resyncSeq + firstOpens);
   return { ...fleet, windowEvents: events };

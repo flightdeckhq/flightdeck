@@ -602,7 +602,7 @@ flightdeck/
 │   │   ├── lib/                # api, time, types, utils, events, models, constants, directives, runtime-config,
 │   │   │                       # agent-identity, agent-listing, agent-status, agents-filter, agents-format, agents-sort,
 │   │   │                       # fleet-ordering, relationship, policy-scope-labels, swimlane-lost-sub-agent,
-│   │   │                       # swimlane-lanes, events-cache-epoch, useSwimlaneScroll, allRowCollapsed,
+│   │   │                       # swimlane-lanes, events-cache-epoch, live-batch, useSwimlaneScroll, allRowCollapsed,
 │   │   │                       # discoveryEventsPref, leftPanelWidth, investigate-sidebar-width, cut-json
 │   │   ├── types/context.ts    # Runtime-context types shared by the CONTEXT sidebar and the session drawer
 │   │   └── styles/             # globals.css (Tailwind import, @theme colour tokens), themes.css
@@ -11003,8 +11003,8 @@ carries only the development token.
 
 ### Real-time push: fleet notification → Hub → WebSocket
 
-Changes reach the dashboard through a four-step notification chain on
-the storage Bus, fully decoupled from REST paths.
+Changes reach the dashboard through a five-step chain that starts on
+the storage Bus and is fully decoupled from REST paths.
 
 1. **Worker write.** On each event,
    `workers/internal/writer/writer.go::InsertEvent` INSERTs into `events`
@@ -11038,7 +11038,34 @@ the storage Bus, fully decoupled from REST paths.
    with the fresh session row and no `last_event`. `agent_state` is the
    agent's state at broadcast time, omitted when the session has no
    agent or the read fails; the dashboard takes the agent's badge from
-   it, since a page holds only some of an agent's runs.
+   it, since a page holds only some of an agent's runs. The hub sends
+   one message per notification and gathers none: a run that stores
+   hundreds of events a second sends every open page as many messages.
+5. **Batches in the page.** The page takes the messages in batches
+   (`dashboard/src/lib/live-batch.ts`, opened by `useWebSocket`): every
+   message, in the order it arrived. `useFleet` applies a whole batch in
+   one task, each update to the fleet store in turn and then the batch's
+   events together to the page, so a batch costs one render, which shows
+   the newest state of every run. Once it is drawn, the page has
+   `LIVE_BATCH_MS` (250 ms) to itself before the next batch, or as long
+   as the batch took when that is longer, so that on a slow machine the
+   stream takes at most half of the page's time. A message that arrives
+   when that time is over is applied at once: an event now and then is
+   not delayed, and one in a burst waits at most that long. Whether the
+   next batch is due is checked as a message arrives, and a timer covers
+   only the last messages of a burst, since a browser holds the timers of
+   a hidden tab back. What still waits when the page is left is applied
+   then. Every page that holds the stream (Fleet and Agents) takes it
+   this way.
+
+A component that reads events from the store as it renders takes the whole
+batch (`lastEvents`), as the per-agent swimlane modal does: `lastEvent`
+holds only the newest by the time it renders. A store subscriber hears of
+each `lastEvent`, `lastUpdate` and `lastSessionChange` in turn. A view
+that adds an event's figures to an answer of the API (the per-agent
+summaries) applies what is waiting before it takes the answer
+(`applyWaitingFrames`): the answer may already count such an event. So does
+Fleet before it pauses, since what arrived earlier belongs to the feed.
 
 While the hub stays subscribed, an open stream carries every change made
 after it opened. The bus delivers a notification only to the
@@ -11073,9 +11100,16 @@ subscription. At a stop the streams end without a close code.
 
 `ws.WritePump` gives each message 10 seconds to be written
 (`ws.writeTimeout`), so a client that stops reading holds neither memory
-nor a goroutine for long: at most 64 messages wait for it, the hub drops a
-client whose queue is full, and the write that cannot finish closes the
-connection at its deadline, which ends the handler too.
+nor a goroutine for long: at most 64 messages wait for it
+(`ws.clientQueueSize`), the hub drops a client whose queue is full, and the
+write that cannot finish closes the connection at its deadline, which ends
+the handler too. The queue comes on top of the connection's own buffers,
+which hold far more (over a thousand messages on Linux), so a full queue
+means a client that has stopped reading, or a link slower than the stream.
+A burst, however long, does not make a dashboard one, since it reads each
+message as it arrives and renders for many at once. A page that is dropped
+reconnects and loads again what it missed, so a longer queue would only let
+it fall further behind first.
 
 Per notification the hub makes three indexed reads, none of which scans a
 session's events or an agent's run history: the session by primary key
@@ -12666,9 +12700,9 @@ Modal layout:
   six connections to one origin; two stay free for the page's other
   requests), and closing the modal or changing its scope aborts those
   in flight;
-  `useFleetStore.lastEvent` ticks every WS event into the feed
-  dedup'd by `event.id` and merges it into `eventsCache` the same
-  way, so the swimlane sees the same live tick. Both streams filter through
+  `useFleetStore.lastEvents` brings every batch of WS events into the
+  feed, dedup'd by `event.id`, and into `eventsCache` the same way, so
+  the swimlane sees the same live ticks. Both streams filter through
   `scopedSessionIds` (a `Set<string>` of `session_id` values)
   before merging — `session_id` is the match key, not
   `flavor`, because `FlavorSummary.flavor` carries the
@@ -12678,7 +12712,7 @@ Modal layout:
   string so the seed effect is stable across store mutations.
   Toggling **Show sub-agents** rescopes the lanes and the
   feed in lockstep. The modal does not open its own
-  WebSocket — the host page drives `lastEvent`: `Fleet.tsx`
+  WebSocket — the host page drives `lastEvents`: `Fleet.tsx`
   through `useFleetWindow`, which calls `useFleet`, on `/fleet`,
   `Agents.tsx` by calling `useFleet` purely for its side-effect
   on `/agents`. A
@@ -13085,8 +13119,8 @@ live feed. The swimlane is the only main-area rendering; there is no
 view toggle.
 
 `pauseQueue: FeedEvent[]` state buffers WebSocket events when `isPaused`
-is true. New events are appended; if the queue length reaches
-`PAUSE_QUEUE_MAX_EVENTS` the oldest entry is dropped (FIFO). `pausedAt:
+is true. New events are appended; past `PAUSE_QUEUE_MAX_EVENTS` the
+oldest entries are dropped (FIFO). `pausedAt:
 Date | null` freezes the time scale. "Resume" drains the queue;
 "Return to live" discards it and snaps back.
 
@@ -13899,7 +13933,10 @@ replaces it ends at the open.
 
 The live feed is seeded from the same pages and keeps the newest
 `FEED_MAX_EVENTS` events by arrival (`mergeFeedEvents`), so history
-that loads after live events never displaces them. The Fleet sidebar's
+that loads after live events never displaces them. Live events are
+appended a batch at a time (see Real-time push), each of them, in the
+order they arrived; while the page is paused the batches go to the pause
+queue. The Fleet sidebar's
 Directive Activity and Policy Events panels read the feed, so they
 show the window's newest events too.
 
@@ -14597,6 +14634,7 @@ tunable magic numbers:
 |---|---|---|
 | `FEED_MAX_EVENTS` | 500 | Live feed display buffer cap |
 | `PAUSE_QUEUE_MAX_EVENTS` | 1000 | Pause queue cap |
+| `LIVE_BATCH_MS` | 250 | How long a page has to itself after a batch of live updates, unless the batch took longer; a pause and an agent summary's answer apply what waits sooner |
 | `HISTORY_PAGE_SIZE` | 1000 | Events per request of Fleet's history load |
 | `HISTORY_DRAIN_MAX_EVENTS` | 5000 | Most events Fleet's history load keeps per window (its newest) |
 | `EVENT_LOOKUP_PAGE_SIZE` | 2000 | Events per request when the event deep link reads a run newest first |
@@ -14676,7 +14714,8 @@ session map, WebSocket stream, customDirectives slice. Besides the agents
 its load brings it keeps those a view holds (`holdAgents`, see Agents
 table).
 
-`dashboard/src/hooks/useWebSocket.ts` reconnects with exponential
+`dashboard/src/hooks/useWebSocket.ts` hands the stream's messages over
+in batches (see Real-time push) and reconnects with exponential
 backoff: 1s → 2s → 4s, capped at 30s, starting over after every
 successful open. The first socket that opens calls the caller's
 `onFirstOpen`, with which `useFleet` records that the page's stream is
@@ -21077,7 +21116,12 @@ fixture (one run of 2,050 events, posted through ingestion) included,
 and waits until the worker has stored it. The worker announces each
 event it stores on the live stream, so a run of that size posted while
 specs run sends two thousand frames to every page that has the stream
-on, and such a page stops answering for seconds.
+on, and pushes what another spec waits for out of that page's live feed.
+One spec posts such a burst all the same, since how the Fleet page takes
+it is its subject. It has a project of its own, which runs when the other
+specs are done: as the theme projects' `teardown` and not through
+`dependencies`, because Playwright does not split a project that another
+one depends on between CI's shards.
 
 `_fixtures.ts` provides `bringSwimlaneRowIntoView(page, agentName)`
 for the virtualized swimlane — under realistic data volume the

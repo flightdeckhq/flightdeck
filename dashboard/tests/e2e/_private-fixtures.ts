@@ -60,6 +60,8 @@ export const PRIVATE_FIXTURE_HOSTS = {
   t150: "e2e-t150-host",
   /** T164's run. */
   t164: "e2e-t164-host",
+  /** T225's runs. */
+  t225: "e2e-t225-host",
   /** ``writeLargeFleet`` (_large-fleet.ts). */
   largeFleet: "e2e-large-fleet-host",
 } as const;

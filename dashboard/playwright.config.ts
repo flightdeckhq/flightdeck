@@ -34,6 +34,11 @@ const ACCESS_TOKEN = "tok_dev";
 const THEME_DARK = "dark";
 const THEME_LIGHT = "light";
 
+/** What T225 may take: a minute for the worker to store its burst, forty
+ *  seconds for the page to have it, and the page's load and the last checks.
+ *  A run takes about ten seconds; the rest is for a slow runner. */
+const BURST_TIMEOUT_MS = 120_000;
+
 // Keep-alive WS disable flag for E2E. When set to "1", the
 // dashboard's useFleet hook skips its WebSocket subscription so
 // periodic fixture-refresh events from the test harness's
@@ -116,7 +121,8 @@ export default defineConfig({
     // via project ``dependencies``.
     {
       name: "neon-dark",
-      testIgnore: /T11-.*\.spec\.ts/,
+      testIgnore: /T(11|225)-.*\.spec\.ts/,
+      teardown: "burst-neon-dark",
       use: {
         ...devices["Desktop Chrome"],
         channel: "chromium",
@@ -136,7 +142,8 @@ export default defineConfig({
     },
     {
       name: "clean-light",
-      testIgnore: /T11-.*\.spec\.ts/,
+      testIgnore: /T(11|225)-.*\.spec\.ts/,
+      teardown: "burst-clean-light",
       use: {
         ...devices["Desktop Chrome"],
         channel: "chromium",
@@ -196,6 +203,59 @@ export default defineConfig({
       name: "admin-ops-clean-light",
       testMatch: /T11-.*\.spec\.ts/,
       dependencies: ["admin-ops-neon-dark"],
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: "chromium",
+        storageState: {
+          cookies: [],
+          origins: [
+            {
+              origin: BASE_URL,
+              localStorage: [
+                { name: THEME_STORAGE_KEY, value: THEME_LIGHT },
+                { name: DISABLE_KEEPALIVE_WS_STORAGE_KEY, value: "1" },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    // T225 posts a burst of two thousand events. They push every other
+    // event out of the live feed of every page that has the stream on, and
+    // hold up what other specs have sent to the worker, so T225 runs when
+    // the other specs of the run are done. It is the theme projects'
+    // ``teardown`` and does not name them as ``dependencies``, as T11
+    // does: a project that another one depends on is not split between
+    // shards, so one or two of CI's four would run the whole suite, or two
+    // of them one theme's half each, and the others nothing. A teardown
+    // project runs at the end of every shard that ran tests of its theme.
+    // It also runs after a run of a few named specs; ``--no-deps`` leaves
+    // it out.
+    {
+      name: "burst-neon-dark",
+      testMatch: /T225-.*\.spec\.ts/,
+      timeout: BURST_TIMEOUT_MS,
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: "chromium",
+        storageState: {
+          cookies: [],
+          origins: [
+            {
+              origin: BASE_URL,
+              localStorage: [
+                { name: THEME_STORAGE_KEY, value: THEME_DARK },
+                { name: DISABLE_KEEPALIVE_WS_STORAGE_KEY, value: "1" },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      name: "burst-clean-light",
+      testMatch: /T225-.*\.spec\.ts/,
+      timeout: BURST_TIMEOUT_MS,
       use: {
         ...devices["Desktop Chrome"],
         channel: "chromium",

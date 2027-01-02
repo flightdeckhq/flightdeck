@@ -133,6 +133,7 @@ the swimlane↔table parity assertion). The current journeys:
 | `T215-large-fleet-a-family-is-whole.spec.ts` | On a large fleet, a sub-agent seen longer ago than any other agent is listed under its parent; found alone, the parent still counts it and its drawer links it, and it names its parent |
 | `T216-large-fleet-the-page-keeps-its-place.spec.ts` | On the second page of a large fleet, an agent of its own that starts and sorts first leaves the rows, their order and the scroll position as they are; the count goes up, and **Update** moves the page by one |
 | `T217-agents-page-shows-agents-as-they-start.spec.ts` | On agents of its own that fit one page: an agent that starts joins the list at its sorted place, a sub-agent under its parent, without a reload, and one that ends changes its status where it stands |
+| `T225-fleet-keeps-up-with-a-burst-of-events.spec.ts` | On an agent of its own, with the live stream on, after all other specs: two thousand calls of ten runs are posted at once, and the Fleet page has all of them at most forty seconds after the API, where a page that draws for every message needs a minute or more; its feed was redrawn at most once per batch of messages and tick of the page's clock, the stream was not dropped, the feed is full and the agent's row has a mark for every event |
 
 The `_fixtures.ts` helper exports shared fixture metadata (agent
 names, flavors, role timeline offsets) and locator helpers:
@@ -239,7 +240,7 @@ how many runs and agents it removed.
 What it removes: the private runs, told apart by the host they send,
 one exact host per producer (`createPrivateAgent` and its
 `postPrivate*` calls, `createPrivateSubAgent`, `_tool-content-run.ts`'s
-`newRun`, T130, T149, T150, T164, `writeLargeFleet`; the list is `PRIVATE_FIXTURE_HOSTS`),
+`newRun`, T130, T149, T150, T164, T225, `writeLargeFleet`; the list is `PRIVATE_FIXTURE_HOSTS`),
 with an agent named `e2e-...`: the sessions, their events, content,
 directives and start receipts, and each agent they leave with no run.
 A helper or spec that makes runs of its own takes its host from that
@@ -367,10 +368,14 @@ event. `globalSetup` seeds it through ingestion
 (`tests/e2e-fixtures/seed_long_run.py`) when the stack has none and
 waits until the worker has stored it, before any spec starts. A spec
 must not post a burst like it: the worker announces every event it
-stores on the live stream, one frame each, and a Fleet page with the
-stream on (T149's) stops answering Playwright for seconds while it
-takes two thousand of them. Seed anything of that size in
-`globalSetup`.
+stores on the live stream, one frame each, and two thousand of them push
+what another spec waits for out of the live feed of its page. Seed
+anything of that size in `globalSetup`. T225, whose subject is such a
+burst, has a project of its own per theme (`burst-neon-dark`,
+`burst-clean-light`), which runs when the other specs of the run or of
+the shard are done. That holds for a run of a few named specs too:
+`npx playwright test T194 --no-deps` leaves T225 out, and
+`npx playwright test T225` runs it alone.
 
 ### Selectors
 

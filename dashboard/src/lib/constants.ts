@@ -13,6 +13,15 @@ export const FEED_MAX_EVENTS = 500;
  *  Events are still in the database -- only the in-memory buffer is capped. */
 export const PAUSE_QUEUE_MAX_EVENTS = 1000;
 
+/** How long a page has to itself after a batch of live updates, or longer
+ *  when the batch took longer (``lib/live-batch.ts``). A pause and an agent
+ *  summary's answer apply what waits sooner. Each batch costs the page one
+ *  render, which on Fleet draws the swimlane and up to ``FEED_MAX_EVENTS``
+ *  feed rows, some tens of milliseconds: after a quarter of a second the
+ *  page has had most of its time for the rest, and an update that waited is
+ *  still shown soon enough to read as live. */
+export const LIVE_BATCH_MS = 250;
+
 /** Events per request of Fleet's history load (``useHistoricalEvents``).
  *  Half the API's 2,000-row cap per request: big enough that a typical
  *  window loads in one or two requests, small enough that the first

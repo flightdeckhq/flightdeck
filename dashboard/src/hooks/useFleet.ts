@@ -39,17 +39,20 @@ const WS_BASE_URL =
 
 /**
  * Load fleet state via REST, then keep it live via WebSocket.
- * onEvent callback fires when a new event arrives via WebSocket.
+ * The live updates arrive in batches, and the page renders once for each.
+ * onEvents fires once per batch that brings events of runs the page shows,
+ * with those events in the order they arrived.
  * onFirstOpen fires once, when the live stream first opens; the fleet
  * itself is refetched only after a reconnect.
  */
-export function useFleet(onEvent?: (event: AgentEvent) => void, onFirstOpen?: () => void) {
+export function useFleet(onEvents?: (events: AgentEvent[]) => void, onFirstOpen?: () => void) {
   // Per-field selectors so a fleet-store mutation
   // that does not change one of the consumed fields skips this
   // hook's downstream consumers (and thus their re-render).
   const load = useFleetStore((s) => s.load);
   const applyUpdate = useFleetStore((s) => s.applyUpdate);
   const setLastEvent = useFleetStore((s) => s.setLastEvent);
+  const setLastEvents = useFleetStore((s) => s.setLastEvents);
   const noteSessionChange = useFleetStore((s) => s.noteSessionChange);
   const setLiveStream = useFleetStore((s) => s.setLiveStream);
   const resync = useFleetStore((s) => s.resync);
@@ -61,33 +64,42 @@ export function useFleet(onEvent?: (event: AgentEvent) => void, onFirstOpen?: ()
     void load();
   }, [load]);
 
-  const handleMessage = useCallback(
-    (data: string) => {
-      try {
-        const update = JSON.parse(data) as FleetUpdate;
-        // A run the page does not show still matters to a run drawer
-        // open on it, so its state is recorded before anything else.
-        let shown = true;
-        if (update.session) {
-          noteSessionChange(update.session);
-          shown = applyUpdate(update);
+  const handleMessages = useCallback(
+    (messages: string[]) => {
+      // Every update is applied, in order: the store's subscribers add up
+      // what each one brings. All of it happens in one task, so React
+      // renders once, with the newest state of every run.
+      const events: AgentEvent[] = [];
+      for (const data of messages) {
+        try {
+          const update = JSON.parse(data) as FleetUpdate;
+          // A run the page does not show still matters to a run drawer
+          // open on it, so its state is recorded before anything else.
+          let shown = true;
+          if (update.session) {
+            noteSessionChange(update.session);
+            shown = applyUpdate(update);
+          }
+          if (update.last_event && shown) {
+            // Broadcast the event into the fleet store
+            // so subscribers (SessionDrawer's mcp_server_attached
+            // re-fetch trigger) react regardless of whether the
+            // envelope carries a session diff. The event of a run the
+            // page does not show (the reaper's close of a run it never
+            // loaded) goes to neither the store nor the live feed. The
+            // session's agent_id goes with it: the event names no agent.
+            setLastEvent(update.last_event, update.session?.agent_id ?? null);
+            events.push(update.last_event);
+          }
+        } catch {
+          // Ignore malformed messages
         }
-        if (update.last_event && shown) {
-          // Broadcast the event into the fleet store
-          // so subscribers (SessionDrawer's mcp_server_attached
-          // re-fetch trigger) react regardless of whether the
-          // envelope carries a session diff. The event of a run the
-          // page does not show (the reaper's close of a run it never
-          // loaded) goes to neither the store nor the live feed. The
-          // session's agent_id goes with it: the event names no agent.
-          setLastEvent(update.last_event, update.session?.agent_id ?? null);
-          if (onEvent) onEvent(update.last_event);
-        }
-      } catch {
-        // Ignore malformed messages
       }
+      if (events.length === 0) return;
+      setLastEvents(events);
+      onEvents?.(events);
     },
-    [applyUpdate, noteSessionChange, setLastEvent, onEvent]
+    [applyUpdate, noteSessionChange, setLastEvent, setLastEvents, onEvents]
   );
 
   // Broadcasts sent while the stream was down are gone: once it is
@@ -141,7 +153,7 @@ export function useFleet(onEvent?: (event: AgentEvent) => void, onFirstOpen?: ()
     setLiveStream("open");
     onFirstOpen?.();
   }, [setLiveStream, onFirstOpen]);
-  useWebSocket(wsUrl, handleMessage, handleReconnect, handleFirstOpen);
+  useWebSocket(wsUrl, handleMessages, handleReconnect, handleFirstOpen);
 
   return { flavors, loading, error };
 }

@@ -10,7 +10,7 @@ import { LiveFeed } from "@/components/fleet/LiveFeed";
 import { SessionDrawer } from "@/components/session/SessionDrawer";
 import { useAgentSummary } from "@/hooks/useAgentSummary";
 import { useNow } from "@/hooks/useNow";
-import { eventsCache, fullHistoryLoaded, mergeSessionEvents } from "@/hooks/useSessionEvents";
+import { eventsCache, fullHistoryLoaded, mergeIntoEventsCache, mergeSessionEvents } from "@/hooks/useSessionEvents";
 import { useEventsCacheEpoch } from "@/lib/events-cache-epoch";
 import { useFleetStore } from "@/store/fleet";
 import { fetchSession } from "@/lib/api";
@@ -177,11 +177,11 @@ export function PerAgentSwimlaneModal({
   //      so the swimlane's ``useSessionEvents`` reads find it
   //      pre-warmed. Seeds the feed from the union of cached
   //      events across the scoped session set.
-  //   2. On every WS tick: ``useFleetStore.lastEvent`` fires.
-  //      If the event's ``session_id`` is in scope: inject it
+  //   2. On every batch of live events: ``useFleetStore.lastEvents``
+  //      changes. Those whose ``session_id`` is in scope are merged
   //      into ``eventsCache`` (mirrors Fleet.tsx's
-  //      ``handleNewEvent`` so the swimlane sees the live tick)
-  //      and append a ``FeedEvent`` to the feed state.
+  //      ``handleNewEvents`` so the swimlane sees them) and added
+  //      to the feed state as ``FeedEvent``s.
   //
   // The match key is ``session_id``, not ``flavor`` — the fleet
   // store's ``flavors[].flavor`` carries the agent_id UUID
@@ -218,7 +218,7 @@ export function PerAgentSwimlaneModal({
   // while a sub-agent's run was picked) is dropped. Adjusted during
   // render.
   if (runFilter !== null && !scopedSessionIds.has(runFilter)) setRunFilter(null);
-  const lastEvent = useFleetStore((s) => s.lastEvent);
+  const lastEvents = useFleetStore((s) => s.lastEvents);
   const [feedState, setFeedEvents] = useState<FeedEvent[]>([]);
   // The agent whose seed the feed state holds. The feed is shown only
   // for that agent, so a reopened modal never shows the previous
@@ -309,28 +309,29 @@ export function PerAgentSwimlaneModal({
   }, [agentId, scopedSessionIdsKey, resyncSeq]);
 
   // Live-tick accumulator. Dedup by ``event.id`` so a re-render
-  // that re-fires the effect with the same lastEvent doesn't
+  // that re-fires the effect with the same events doesn't
   // double-append; ``arrivalCounter`` ref mirrors Fleet.tsx's
   // monotonic stamp so ``FeedEvent.arrivedAt`` stays unique
   // even when multiple WS events land in the same ms.
-  // Also injects into ``eventsCache`` so the swimlane sees the
+  // Also merges into ``eventsCache`` so the swimlane sees the
   // live tick alongside the feed (Fleet.tsx does the same in
-  // its handleNewEvent path).
+  // its handleNewEvents path).
   useEffect(() => {
-    if (!agentId || !lastEvent) return;
-    if (!scopedSessionIds.has(lastEvent.session_id)) return;
-    mergeSessionEvents(lastEvent.session_id, [lastEvent]);
-    arrivalCounter.current += 1;
-    const fe: FeedEvent = {
-      arrivedAt: Date.now() + arrivalCounter.current * 0.001,
-      event: lastEvent,
-    };
-    setFeedEvents((prev) =>
-      prev.some((p) => p.event.id === lastEvent.id)
-        ? prev
-        : [fe, ...prev].slice(0, FEED_MAX_EVENTS),
-    );
-  }, [agentId, lastEvent, scopedSessionIds]);
+    if (!agentId) return;
+    const scoped = lastEvents.filter((e) => scopedSessionIds.has(e.session_id));
+    if (scoped.length === 0) return;
+    mergeIntoEventsCache(scoped);
+    const arrived: FeedEvent[] = scoped.map((event) => {
+      arrivalCounter.current += 1;
+      return { arrivedAt: Date.now() + arrivalCounter.current * 0.001, event };
+    });
+    setFeedEvents((prev) => {
+      const held = new Set(prev.map((p) => p.event.id));
+      const fresh = arrived.filter((fe) => !held.has(fe.event.id));
+      // The newest first, as the seed leaves them.
+      return fresh.length > 0 ? [...fresh.reverse(), ...prev].slice(0, FEED_MAX_EVENTS) : prev;
+    });
+  }, [agentId, lastEvents, scopedSessionIds]);
 
   // Picker-aware projection. ``feedEvents`` stays a strict
   // superset of what's visible — older events linger in memory
@@ -340,7 +341,7 @@ export function PerAgentSwimlaneModal({
   // picker window. The cutoff follows a clock that advances every
   // FEED_WINDOW_TICK_MS, so the window slides with time as the
   // swimlane lanes' scale domain does, and also recomputes on a
-  // timeRange change or a new lastEvent arrival.
+  // timeRange change or when live events arrive.
   const now = useNow(FEED_WINDOW_TICK_MS);
   const feedEvents = agentId && feedAgentId === agentId ? feedState : EMPTY_FEED;
   const visibleFeedEvents = useMemo(() => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { openLiveBatches } from "@/lib/live-batch";
 
 /** First reconnect delay; doubles on each failed attempt and starts
  *  over after a successful open. */
@@ -17,7 +18,11 @@ const MAX_BACKOFF_MS = 30_000;
  * IntersectionObserver virtualization or sidebar pagination
  * under parallel-worker load.
  *
- * ``onMessage`` is captured into a ref so a parent that passes a
+ * ``onMessages`` gets the messages in batches, in the order they arrived
+ * (``lib/live-batch.ts``). What is waiting when the socket is lost comes
+ * with its batch, and what is waiting on unmount at once.
+ *
+ * ``onMessages`` is captured into a ref so a parent that passes a
  * fresh closure on every render does not retrigger connect /
  * reconnect. The handler ref always points at the latest closure
  * so the WS sees current state without forcing a reconnect.
@@ -32,20 +37,20 @@ const MAX_BACKOFF_MS = 30_000;
  */
 export function useWebSocket(
   url: string | null,
-  onMessage: (data: string) => void,
+  onMessages: (messages: string[]) => void,
   onReconnect?: () => void,
   onFirstOpen?: () => void,
 ) {
-  const handlerRef = useRef(onMessage);
+  const handlerRef = useRef(onMessages);
   const reconnectRef = useRef(onReconnect);
   const firstOpenRef = useRef(onFirstOpen);
 
   // Keep the handler refs in sync without triggering connect.
   useEffect(() => {
-    handlerRef.current = onMessage;
+    handlerRef.current = onMessages;
     reconnectRef.current = onReconnect;
     firstOpenRef.current = onFirstOpen;
-  }, [onMessage, onReconnect, onFirstOpen]);
+  }, [onMessages, onReconnect, onFirstOpen]);
 
   // One connection loop per url. ``active`` is cleared on unmount or
   // url change so a socket closing during teardown does not schedule
@@ -59,6 +64,7 @@ export function useWebSocket(
     // Whether a socket of this loop has opened before: the next open
     // is then a reconnect.
     let openedBefore = false;
+    const batches = openLiveBatches((messages) => handlerRef.current(messages));
 
     const connect = () => {
       if (!active) return;
@@ -73,7 +79,7 @@ export function useWebSocket(
       };
 
       socket.onmessage = (event: MessageEvent) => {
-        handlerRef.current(event.data as string);
+        batches.receive(event.data as string);
       };
 
       socket.onclose = () => {
@@ -94,6 +100,7 @@ export function useWebSocket(
       active = false;
       window.clearTimeout(reconnectTimer);
       ws?.close();
+      batches.end();
     };
   }, [url]);
 }

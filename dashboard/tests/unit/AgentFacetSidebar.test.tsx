@@ -4,6 +4,9 @@ import { AgentFacetSidebar } from "@/components/agents/AgentFacetSidebar";
 import { EMPTY_FILTER } from "@/lib/agents-filter";
 import { ClientType } from "@/lib/agent-identity";
 import type { AgentFacet } from "@/lib/types";
+import { AA_NORMAL_TEXT, paintRatio, readThemeTokens, textPaints, THEMES } from "./support/theme-contrast";
+
+const TOKENS = readThemeTokens();
 
 /** The facets as the API sends them, by parameter name: ``[value, count]``. */
 function facetsOf(
@@ -206,6 +209,21 @@ describe("AgentFacetSidebar", () => {
       "data-active",
       "false",
     );
+  });
+
+  it("keeps an active entry's count readable on its tint in both themes", () => {
+    render(
+      <AgentFacetSidebar
+        facets={facetsOf({ state: [["active", 2]] })}
+        filter={{ ...EMPTY_FILTER, states: new Set(["active"]) }}
+        onChange={vi.fn()}
+      />,
+    );
+    const count = textPaints(screen.getByTestId("agent-filter-state-active")).at(-1)!;
+    expect(count.text).toBe("2");
+    for (const theme of THEMES) {
+      expect(paintRatio(TOKENS[theme], count), theme).toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
+    }
   });
 
   it("hides the framework group when no agent declares a framework", () => {

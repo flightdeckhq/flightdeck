@@ -688,6 +688,6 @@ describe("the Prompts tab's JSON highlighting", () => {
     expect(html).toContain('<span style="color:var(--event-llm)">"k"</span>');
     expect(html).toContain('<span style="color:var(--status-active)">"v"</span>');
     expect(html).toContain('<span style="color:var(--event-warn)">1</span>');
-    expect(html).toContain('<span style="color:var(--text-muted)">true</span>');
+    expect(html).toContain('<span style="color:var(--muted-text)">true</span>');
   });
 });

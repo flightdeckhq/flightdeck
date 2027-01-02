@@ -115,7 +115,7 @@ export function MCPPolicyHeader({
             {modeEditable && savingMode ? (
               <span
                 className="text-[11px]"
-                style={{ color: "var(--text-muted)" }}
+                style={{ color: "var(--muted-text)" }}
               >
                 Saving…
               </span>
@@ -159,7 +159,7 @@ export function MCPPolicyHeader({
               style={{
                 borderColor: "var(--border)",
                 background: "var(--bg-elevated)",
-                color: "var(--text-muted)",
+                color: "var(--muted-text)",
               }}
               data-testid={`mcp-policy-mode-readonly-${scopeKey}`}
             >
@@ -230,7 +230,7 @@ export function MCPPolicyHeader({
               {savingBOU ? (
                 <span
                   className="text-[11px]"
-                  style={{ color: "var(--text-muted)" }}
+                  style={{ color: "var(--muted-text)" }}
                 >
                   Saving…
                 </span>
@@ -337,7 +337,7 @@ function ModeSegmented({
               "disabled:cursor-not-allowed disabled:opacity-60",
               active
                 ? "bg-(--accent) text-white shadow-xs"
-                : "bg-transparent text-(--text-muted) hover:text-(--text)",
+                : "bg-transparent text-(--muted-text) hover:text-(--text)",
             )}
             data-active={active}
             data-testid={`${testid}-${opt.value}`}

@@ -237,7 +237,7 @@ export function MCPPolicyEntryDialog({
             />
             <p
               className="mt-1 text-[11px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               The URL the agent uses to reach the MCP server. HTTP /
               WebSocket: full URL with scheme and host. Stdio: the{" "}
@@ -295,7 +295,7 @@ export function MCPPolicyEntryDialog({
             />
             <p
               className="mt-1 text-[11px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               Human-readable identifier declared by the MCP server, for
               display. The entry matches on the server URL, whatever name
@@ -477,7 +477,7 @@ function ResolvePreview({
         style={{
           borderColor: "var(--border)",
           background: "var(--bg-elevated)",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
         }}
         data-testid="mcp-policy-entry-resolve-empty"
       >
@@ -499,14 +499,14 @@ function ResolvePreview({
         <div className="flex items-center gap-2">
           <span
             className="text-[10px] font-semibold uppercase tracking-wide"
-            style={{ color: "var(--text-muted)" }}
+            style={{ color: "var(--muted-text)" }}
           >
             Live preview
           </span>
           {resolving ? (
             <span
               className="text-[10px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               resolving…
             </span>
@@ -542,7 +542,7 @@ function ResolvePreview({
       ) : !resolving ? (
         <p
           className="mt-1 text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           Awaiting resolve…
         </p>
@@ -556,7 +556,7 @@ function DT({ label, children }: { label: string; children: React.ReactNode }) {
     <div className="flex items-center gap-2">
       <dt
         className="min-w-20 text-[10px] uppercase tracking-wide"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         {label}
       </dt>

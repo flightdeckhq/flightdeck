@@ -257,7 +257,7 @@ export function FleetPanel({
             values all use the same window. */}
         <span
           className="text-[10px] font-normal normal-case tracking-normal"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
           data-testid="session-states-window-label"
           title="Counts reflect runs started in the last 24 hours. Expand an agent row to see every run under that agent."
         >
@@ -389,7 +389,7 @@ export function FleetPanel({
                       />
                       <div
                         className="text-[11px] truncate"
-                        style={{ color: "var(--text-muted)" }}
+                        style={{ color: "var(--muted-text)" }}
                         title={`${evt.flavor} · ${truncateSessionId(evt.session_id)}${badge ? ` · ${badge.label}` : ""}`}
                       >
                         {evt.flavor} · {truncateSessionId(evt.session_id)}
@@ -408,7 +408,7 @@ export function FleetPanel({
                     </div>
                     <span
                       className="font-mono text-[11px] shrink-0"
-                      style={{ color: "var(--text-muted)" }}
+                      style={{ color: "var(--muted-text)" }}
                     >
                       {new Date(fe.arrivedAt).toLocaleTimeString([], {
                         hour: "2-digit",
@@ -482,7 +482,7 @@ export function FleetPanel({
                       // on hover even when the ellipsis isn't actually
                       // rendered. Cheaper than splitting the badge out.
                       className="text-[11px] truncate"
-                      style={{ color: "var(--text-muted)" }}
+                      style={{ color: "var(--muted-text)" }}
                       title={`${evt.flavor} · ${truncateSessionId(evt.session_id)}${badge ? ` · ${badge.label}` : ""}`}
                     >
                       {evt.flavor} · {truncateSessionId(evt.session_id)}
@@ -501,7 +501,7 @@ export function FleetPanel({
                   </div>
                   <span
                     className="font-mono text-[11px] shrink-0"
-                    style={{ color: "var(--text-muted)" }}
+                    style={{ color: "var(--muted-text)" }}
                   >
                     {new Date(fe.arrivedAt).toLocaleTimeString([], {
                       hour: "2-digit",
@@ -685,7 +685,7 @@ function ContextFacetSection({
                     />
                     <span
                       className="font-mono shrink-0"
-                      style={{ fontSize: 11, color: "var(--text-muted)" }}
+                      style={{ fontSize: 11, color: "var(--muted-text)" }}
                     >
                       {entry.count}
                     </span>
@@ -947,7 +947,7 @@ function FlavorItem({
             testId="flavor-telemetry-source-pill"
           />
         )}
-        <span className="text-[11px] font-mono" style={{ color: "var(--text-muted)" }}>
+        <span className="text-[11px] font-mono" style={{ color: "var(--muted-text)" }}>
           ({flavor.active_count})
         </span>
         {isActive && (
@@ -996,7 +996,7 @@ function FlavorItem({
             <DialogTitle>
               Trigger directives on {agentLabel}
             </DialogTitle>
-            <p className="text-sm text-text-muted">
+            <p className="text-sm text-(--muted-text)">
               Each directive goes to every active or idle run of this
               agent under the flavor that registered it, including runs
               this page has not loaded. Parameters apply to all of them.
@@ -1038,7 +1038,7 @@ function FlavorItem({
             <DialogTitle>
               Stop all runs of {agentLabel}?
             </DialogTitle>
-            <p className="text-sm text-text-muted">
+            <p className="text-sm text-(--muted-text)">
               Every active or idle run of this agent that can take a stop
               will receive a shutdown directive, including runs this page
               has not loaded.
@@ -1076,7 +1076,7 @@ function FlavorItem({
           role="status"
           data-testid={`flavor-stop-all-sent-${flavor.flavor}`}
           className="text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           {sentMessage}
         </span>

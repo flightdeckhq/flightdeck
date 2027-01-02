@@ -247,7 +247,7 @@ function AgentPanel({
                     fontSize: 10,
                     textTransform: "uppercase",
                     letterSpacing: "0.06em",
-                    color: "var(--text-muted)",
+                    color: "var(--muted-text)",
                   }}
                 >
                   {agent.agent_type}
@@ -273,7 +273,7 @@ function AgentPanel({
                     marginLeft: "auto",
                     background: "transparent",
                     border: "none",
-                    color: "var(--text-muted)",
+                    color: "var(--muted-text)",
                     fontSize: 18,
                     lineHeight: 1,
                     cursor: "pointer",
@@ -302,7 +302,7 @@ function AgentPanel({
                   gap: 8,
                   padding: "0 14px 8px",
                   fontSize: 11,
-                  color: "var(--text-muted)",
+                  color: "var(--muted-text)",
                 }}
               >
                 <StatusDot
@@ -676,7 +676,7 @@ function LinkageSection({
           fontSize: 9,
           textTransform: "uppercase",
           letterSpacing: "0.08em",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
         }}
       >
         {label}
@@ -764,7 +764,7 @@ function TabButton({
         borderBottom: active
           ? "2px solid var(--accent)"
           : "2px solid transparent",
-        color: active ? "var(--text)" : "var(--text-muted)",
+        color: active ? "var(--text)" : "var(--muted-text)",
         cursor: "pointer",
       }}
     >
@@ -820,7 +820,7 @@ function CollapsiblePanel({
 
 function PanelEmpty({ children }: { children: React.ReactNode }) {
   return (
-    <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+    <span style={{ fontSize: 11, color: "var(--muted-text)" }}>
       {children}
     </span>
   );
@@ -995,7 +995,7 @@ function ContextPanel({
         >
           <span
             style={{
-              color: "var(--text-muted)",
+              color: "var(--muted-text)",
               minWidth: r.indent ? 74 : 88,
             }}
           >

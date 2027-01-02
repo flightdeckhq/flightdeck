@@ -75,7 +75,7 @@ export function Directives() {
     <div className="h-full overflow-auto p-6">
       <div className="mb-1">
         <h1 className="text-xl font-semibold text-text">Custom Directives</h1>
-        <p className="text-xs text-text-muted">
+        <p className="text-xs text-(--muted-text)">
           Functions registered by agents and callable from the dashboard
         </p>
       </div>
@@ -123,7 +123,7 @@ export function Directives() {
             fontSize: 13,
             color: "var(--text)",
           }}
-          className="placeholder:text-text-muted focus:outline-hidden focus:border-(--primary)"
+          className="placeholder:text-(--muted-text) focus:outline-hidden focus:border-(--primary)"
         />
       </div>
 
@@ -137,12 +137,12 @@ export function Directives() {
       )}
 
       {loading && (
-        <div className="py-12 text-center text-sm text-text-muted">Loading directives...</div>
+        <div className="py-12 text-center text-sm text-(--muted-text)">Loading directives...</div>
       )}
 
       {!loading && !error && filtered.length === 0 && directives.length === 0 && (
         <div className="py-12 text-center">
-          <p className="mb-4 text-sm text-text-muted">
+          <p className="mb-4 text-sm text-(--muted-text)">
             No custom directives registered yet. Add @flightdeck_sensor.directive() to your agent
             code and call init() to register directives here.
           </p>
@@ -153,7 +153,7 @@ export function Directives() {
       )}
 
       {!loading && !error && filtered.length === 0 && directives.length > 0 && (
-        <div className="py-12 text-center text-sm text-text-muted">
+        <div className="py-12 text-center text-sm text-(--muted-text)">
           No directives match &quot;{search}&quot;
         </div>
       )}
@@ -256,13 +256,13 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
         <div>
           <CardTitle className="text-sm font-bold">{directive.name}</CardTitle>
           {directive.description && (
-            <p className="mt-0.5 text-xs text-text-muted">{directive.description}</p>
+            <p className="mt-0.5 text-xs text-(--muted-text)">{directive.description}</p>
           )}
         </div>
         <Badge>{directive.flavor}</Badge>
       </CardHeader>
       <CardContent>
-        <div className="flex items-center gap-4 text-[11px] text-text-muted">
+        <div className="flex items-center gap-4 text-[11px] text-(--muted-text)">
           <span>Last seen: {formatRelativeTime(directive.last_seen_at)}</span>
           <span>
             Registered: {new Date(directive.registered_at).toLocaleDateString()}
@@ -271,7 +271,7 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
 
         {directive.parameters.length > 0 && (
           <button
-            className="mt-2 flex items-center gap-1 text-[11px] text-text-muted hover:text-text"
+            className="mt-2 flex items-center gap-1 text-[11px] text-(--muted-text) hover:text-text"
             onClick={() => setParamsOpen(!paramsOpen)}
           >
             {paramsOpen ? (
@@ -288,20 +288,20 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
             {directive.parameters.map((p) => (
               <div key={p.name} className="text-[11px]">
                 <span className="font-mono font-semibold text-text">{p.name}</span>
-                <span className="ml-1 text-text-muted">({p.type})</span>
+                <span className="ml-1 text-(--muted-text)">({p.type})</span>
                 {p.required && (
                   <span className="ml-1 text-(--danger)">required</span>
                 )}
                 {p.description && (
-                  <span className="ml-1 text-text-muted">— {p.description}</span>
+                  <span className="ml-1 text-(--muted-text)">— {p.description}</span>
                 )}
                 {p.options && p.options.length > 0 && (
-                  <span className="ml-1 text-text-muted">
+                  <span className="ml-1 text-(--muted-text)">
                     options: {p.options.join(", ")}
                   </span>
                 )}
                 {p.default !== null && p.default !== undefined && (
-                  <span className="ml-1 text-text-muted">
+                  <span className="ml-1 text-(--muted-text)">
                     default: {jsonText(p.default)}
                   </span>
                 )}
@@ -322,7 +322,7 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
           ) : (
             <div className="space-y-2 rounded-sm border border-border p-2">
               <div className="flex items-center gap-2">
-                <label className="text-[11px] text-text-muted">Target:</label>
+                <label className="text-[11px] text-(--muted-text)">Target:</label>
                 <Select
                   value={targetMode}
                   onValueChange={(v) => setTargetMode(v as "session" | "flavor")}
@@ -356,7 +356,7 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
 
               {/* Targeting indicators */}
               {targetMode === "flavor" && (
-                <div className="text-[11px]" style={{ color: "var(--text-muted)" }} data-testid="flavor-disclaimer">
+                <div className="text-[11px]" style={{ color: "var(--muted-text)" }} data-testid="flavor-disclaimer">
                   Sub-agent runs are not included. A custom directive reaches the run it is sent
                   to; sub-agents run in their parent&apos;s process, so send it to the parent run.
                   Runs on older sensor versions may skip this directive.
@@ -461,7 +461,7 @@ function ParamInput({
   onChange: (value: unknown) => void;
 }) {
   const label = (
-    <label className="text-[11px] text-text-muted block mb-0.5">
+    <label className="text-[11px] text-(--muted-text) block mb-0.5">
       {param.name}
       {param.required && <span className="text-(--danger)"> *</span>}
     </label>
@@ -477,7 +477,7 @@ function ParamInput({
           className="accent-(--primary)"
           aria-label={param.name}
         />
-        <span className="text-[11px] text-text-muted">{param.name}</span>
+        <span className="text-[11px] text-(--muted-text)">{param.name}</span>
       </div>
     );
   }

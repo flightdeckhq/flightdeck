@@ -128,7 +128,7 @@ export function StopAgentControl({ session, keepFocusInDrawer }: StopAgentContro
               }}
             >
               <DialogTitle>Stop this agent?</DialogTitle>
-              <p className="text-sm text-text-muted">
+              <p className="text-sm text-(--muted-text)">
                 The agent will receive the shutdown directive on its next LLM call and terminate gracefully.
               </p>
               <div className="flex justify-end gap-2 pt-4">

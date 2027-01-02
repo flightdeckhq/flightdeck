@@ -341,7 +341,7 @@ function MoreValues({ facet, testIdSuffix }: { facet: AgentFacet; testIdSuffix: 
   return (
     <div
       data-testid={`agent-filter-${testIdSuffix}-more`}
-      className="text-text-muted"
+      className="text-(--muted-text)"
       style={{ fontSize: 12, padding: "4px 12px" }}
     >
       {facet.more} more, use the search
@@ -368,7 +368,7 @@ function FacetGroup({
           fontSize: 10,
           fontWeight: 600,
           letterSpacing: "0.08em",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
           padding: first ? "12px 12px 6px 12px" : "16px 12px 6px 12px",
         }}
       >
@@ -427,7 +427,8 @@ function FacetEntry({
         {label}
         {text && <span className="truncate">{text}</span>}
       </span>
-      <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{count}</span>
+      {/* The secondary shade is too faint on the active entry's tint. */}
+      <span style={{ color: active ? "var(--text)" : "var(--muted-text)", fontSize: 12 }}>{count}</span>
     </button>
   );
 }

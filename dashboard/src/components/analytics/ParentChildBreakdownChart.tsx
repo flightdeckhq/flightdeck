@@ -150,7 +150,7 @@ export function ParentChildBreakdownChart({
     if (!data || pivoted.bars.length === 0) {
       return (
         <div
-          className="flex h-[260px] items-center justify-center text-sm text-text-muted"
+          className="flex h-[260px] items-center justify-center text-sm text-(--muted-text)"
           data-testid="parent-child-breakdown-empty"
         >
           No sub-agent activity in this period.
@@ -167,13 +167,14 @@ export function ParentChildBreakdownChart({
           <XAxis
             dataKey="parentLabel"
             stroke="var(--text-muted)"
+            tick={{ fill: "var(--muted-text)" }}
             fontSize={10}
             interval={0}
             angle={-30}
             textAnchor="end"
             height={50}
           />
-          <YAxis stroke="var(--text-muted)" fontSize={10} />
+          <YAxis stroke="var(--text-muted)" tick={{ fill: "var(--muted-text)" }} fontSize={10} />
           <Tooltip
             contentStyle={{
               background: "var(--surface)",
@@ -186,8 +187,11 @@ export function ParentChildBreakdownChart({
               return [num.toLocaleString(), String(key ?? "")];
             }}
           />
+          {/* Recharts draws a label in its series' colour, which is
+              too faint for text on some roles; the swatch keeps it. */}
           <Legend
-            wrapperStyle={{ fontSize: 11, color: "var(--text)" }}
+            wrapperStyle={{ fontSize: 11 }}
+            formatter={(role: string) => <span style={{ color: "var(--text)" }}>{role}</span>}
           />
           {pivoted.roles.map((role) => (
             <Bar

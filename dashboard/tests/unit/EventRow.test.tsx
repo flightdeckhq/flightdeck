@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { EventRow } from "@/components/session/EventRow";
 import type { AgentEvent } from "@/lib/types";
 
@@ -37,6 +37,46 @@ describe("EventRow's line", () => {
     expect(text.parentElement).toHaveAttribute("title", line);
     expect(text.previousElementSibling).toHaveClass("shrink-0");
     expect(screen.getByTestId("stream-badge-e1")).toHaveClass("shrink-0");
+  });
+
+  it("lets a signal's line take more than one line, in a row that grows with it", () => {
+    const turn: AgentEvent = {
+      ...call,
+      event_type: "session_signal",
+      model: null,
+      payload: {
+        signal: "turn_ended",
+        signal_data: { outcome: "success", duration_ms: 765_000, model_turns: 28, cost_reported: 1.23 },
+      },
+    };
+    render(<EventRow event={turn} isExpanded={false} onToggleExpand={() => {}} />);
+    const text = screen.getByTestId("event-row-detail");
+    expect(text).toHaveTextContent("turn ended · 12m 45s · 28 model turns · $1.23 reported");
+    expect(text).toHaveClass("line-clamp-4");
+    expect(text).not.toHaveClass("truncate");
+    const row = screen.getByTestId("event-row");
+    expect(row).toHaveClass("min-h-8");
+    expect(row).not.toHaveClass("h-8");
+  });
+});
+
+describe("EventRow for the keyboard and assistive technology", () => {
+  it("is a button that says whether its details are open and which element they are", () => {
+    const toggled = vi.fn();
+    const { rerender } = render(<EventRow event={call} isExpanded={false} onToggleExpand={toggled} />);
+    const row = screen.getByRole("button", { name: /74,107 tok/ });
+    expect(row).toBe(screen.getByTestId("event-row"));
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).not.toHaveAttribute("aria-controls");
+    fireEvent.click(row);
+    expect(toggled).toHaveBeenCalledWith("e1");
+
+    rerender(<EventRow event={call} isExpanded onToggleExpand={toggled} />);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    const details = document.getElementById(row.getAttribute("aria-controls")!);
+    expect(details).toHaveTextContent("Model");
+    // The details and their own controls are beside the button, not in it.
+    expect(row).not.toContainElement(details);
   });
 });
 

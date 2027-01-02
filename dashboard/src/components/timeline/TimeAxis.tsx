@@ -74,7 +74,7 @@ export function TimeAxis({ scale, timeRange, paused = false }: TimeAxisProps) {
         const isPausedNow = isNow && paused;
         const color = isNow && !paused
           ? "var(--accent)"
-          : "var(--text-muted)";
+          : "var(--muted-text)";
         const fontWeight = isNow && !paused ? 600 : 400;
         return (
           <span

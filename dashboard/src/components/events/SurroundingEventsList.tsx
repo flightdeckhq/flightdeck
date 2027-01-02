@@ -113,7 +113,7 @@ export function SurroundingEventsList({
 
   if (error) {
     return (
-      <div className="px-2 py-1 text-[11px]" style={{ color: "var(--text-muted)" }}>
+      <div className="px-2 py-1 text-[11px]" style={{ color: "var(--muted-text)" }}>
         Failed to load surrounding events: {error}
       </div>
     );
@@ -123,7 +123,7 @@ export function SurroundingEventsList({
     return (
       <div
         className="px-2 py-1 font-mono text-[11px]"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
         data-testid="surrounding-loading"
       >
         Loading…
@@ -133,7 +133,7 @@ export function SurroundingEventsList({
 
   if (events.length === 0) {
     return (
-      <div className="px-2 py-1 text-[11px]" style={{ color: "var(--text-muted)" }}>
+      <div className="px-2 py-1 text-[11px]" style={{ color: "var(--muted-text)" }}>
         No surrounding events.
       </div>
     );
@@ -166,7 +166,7 @@ export function SurroundingEventsList({
           >
             <span
               className="font-mono text-[10px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               {time}
             </span>

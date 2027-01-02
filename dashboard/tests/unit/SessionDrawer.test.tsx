@@ -1570,6 +1570,31 @@ describe("SessionDrawer — each tab keeps its own scroll position, and Back ret
     expect(next().scrollTop).toBe(0);
   });
 
+  it("a run returned to while its panel slides out starts at its top and keeps its positions and focus again", () => {
+    mockEventsOverride = eventsWithContent;
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    const panel = document.querySelector<HTMLElement>('[data-session-id="s1"]')!;
+    const own = within(panel);
+    const ownContent = () => own.getByTestId("session-drawer-tab-content");
+    scrollTo(ownContent(), 500);
+
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    // The same panel, not a new one.
+    expect(document.querySelector('[data-session-id="s1"]')).toBe(panel);
+    expect(ownContent().scrollTop).toBe(0);
+
+    scrollTo(ownContent(), 300);
+    fireEvent.click(own.getByText("Prompts"));
+    expect(ownContent().scrollTop).toBe(0);
+    fireEvent.click(own.getByTestId("prompts-row-e3"));
+    expect(own.getByText("← Back to event list")).toHaveFocus();
+    fireEvent.click(own.getByText("← Back to event list"));
+    expect(own.getByTestId("prompts-row-e3")).toHaveFocus();
+    fireEvent.click(own.getByText("Timeline"));
+    expect(ownContent().scrollTop).toBe(300);
+  });
+
   it("a plain return to the Prompts tab after a View Prompts → round trip keeps the list where it was left", () => {
     // The highlighted row is brought into view when the user arrives for
     // it (Back from the call), not every time the tab is shown again.
@@ -1932,6 +1957,50 @@ describe("SessionDrawer — keyboard focus stays in the drawer", () => {
     const outside = screen.getByText("a run in the table");
     outside.focus();
     rerender(page("s2"));
+    expect(outside).toHaveFocus();
+  });
+});
+
+describe("SessionDrawer — closing returns keyboard focus to what opened it", () => {
+  const page = (id: string | null, { link = true } = {}) => (
+    <>
+      <button>a row of the table</button>
+      <button>another row</button>
+      {link && <button>View entire run →</button>}
+      <SessionDrawer sessionId={id} onClose={() => {}} />
+    </>
+  );
+
+  it("to the control that had focus when it opened, also after a run switch inside it", () => {
+    const { rerender } = render(page(null));
+    screen.getByText("another row").focus();
+    const opener = screen.getByText("a row of the table");
+    opener.focus();
+    rerender(page("s1"));
+    expect(opener).toHaveFocus();
+    screen.getByTestId("drawer-tab-prompts").focus();
+    rerender(page("s2"));
+    within(screen.getByRole("group", { name: "Run s2" })).getByTestId("session-drawer-close").focus();
+    rerender(page(null));
+    expect(opener).toHaveFocus();
+  });
+
+  it("to what had focus before it, when the control that opened it has gone", () => {
+    const { rerender } = render(page(null));
+    const row = screen.getByText("a row of the table");
+    row.focus();
+    screen.getByText("View entire run →").focus();
+    rerender(page("s1", { link: false }));
+    screen.getByTestId("session-drawer-close").focus();
+    rerender(page(null, { link: false }));
+    expect(row).toHaveFocus();
+  });
+
+  it("leaves focus that is outside the drawer where it is", () => {
+    const { rerender } = render(page("s1"));
+    const outside = screen.getByText("another row");
+    outside.focus();
+    rerender(page(null));
     expect(outside).toHaveFocus();
   });
 });

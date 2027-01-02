@@ -169,7 +169,7 @@ export function PolicyEditor({ policy, onSave, onCancel }: PolicyEditorProps) {
   }
 
   const inputClass =
-    "h-8 w-full rounded-md border border-border bg-surface px-3 py-1 text-xs text-text placeholder:text-text-muted focus:outline-hidden focus:ring-1 focus:ring-primary disabled:opacity-50";
+    "h-8 w-full rounded-md border border-border bg-surface px-3 py-1 text-xs text-text placeholder:text-(--muted-text) focus:outline-hidden focus:ring-1 focus:ring-primary disabled:opacity-50";
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -261,9 +261,9 @@ export function PolicyEditor({ policy, onSave, onCancel }: PolicyEditorProps) {
                 {activeSessions.map((s) => (
                   <SelectItem key={s.session_id} value={s.session_id}>
                     <span className="font-mono text-xs">{truncateSessionId(s.session_id)}</span>
-                    <span className="ml-1" style={{ color: "var(--text-muted)" }}>·</span>
+                    <span className="ml-1" style={{ color: "var(--muted-text)" }}>·</span>
                     <span className="ml-1">{s.flavor}</span>
-                    <span className="ml-1" style={{ color: "var(--text-muted)" }}>·</span>
+                    <span className="ml-1" style={{ color: "var(--muted-text)" }}>·</span>
                     <span className="ml-1" style={{ color: s.state === "active" ? "var(--status-active)" : "var(--status-idle)" }}>
                       {s.state}
                     </span>
@@ -273,7 +273,7 @@ export function PolicyEditor({ policy, onSave, onCancel }: PolicyEditorProps) {
             </Select>
           )}
           <div className="mt-1.5">
-            <label className="mb-0.5 block text-[11px] text-text-muted">Or enter run ID directly</label>
+            <label className="mb-0.5 block text-[11px] text-(--muted-text)">Or enter run ID directly</label>
             <input
               type="text"
               className={inputClass}
@@ -375,7 +375,7 @@ export function PolicyEditor({ policy, onSave, onCancel }: PolicyEditorProps) {
                   <>
                     <div
                       className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.08em]"
-                      style={{ color: "var(--text-muted)" }}
+                      style={{ color: "var(--muted-text)" }}
                     >
                       In use in this scope
                     </div>
@@ -402,17 +402,17 @@ export function PolicyEditor({ policy, onSave, onCancel }: PolicyEditorProps) {
                 {/* All models group */}
                 <div
                   className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.08em]"
-                  style={{ color: "var(--text-muted)" }}
+                  style={{ color: "var(--muted-text)" }}
                 >
                   All models
                 </div>
                 {degradeTargets == null && (
-                  <p className="px-2.5 py-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                  <p className="px-2.5 py-1 text-xs" style={{ color: "var(--muted-text)" }}>
                     {targetsFailed ? "Could not load the model list." : "Loading models…"}
                   </p>
                 )}
                 {degradeTargets != null && inUseTargets.length + otherTargets.length === 0 && (
-                  <p className="px-2.5 py-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                  <p className="px-2.5 py-1 text-xs" style={{ color: "var(--muted-text)" }}>
                     No priced model matches.
                   </p>
                 )}

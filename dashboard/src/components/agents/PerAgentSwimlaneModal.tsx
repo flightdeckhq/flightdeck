@@ -704,7 +704,7 @@ export function PerAgentSwimlaneModal({
                     fontSize: 11,
                     color:
                       agent.topology === "lone"
-                        ? "var(--text-muted)"
+                        ? "var(--muted-text)"
                         : "var(--text-secondary)",
                     fontFamily: "var(--font-mono)",
                   }}
@@ -916,7 +916,7 @@ function KpiTile({ label, value }: { label: string; value: ReactNode }) {
           fontWeight: 600,
           textTransform: "uppercase",
           letterSpacing: "0.06em",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
         }}
       >
         {label}

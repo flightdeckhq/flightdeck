@@ -861,7 +861,7 @@ export function Timeline({
 
   if (flavors.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-text-muted">
+      <div className="flex h-64 items-center justify-center text-(--muted-text)">
         No agents connected. Start an agent with flightdeck_sensor.init() to
         see it here.
       </div>
@@ -966,47 +966,53 @@ export function Timeline({
             the 28-px sticky time-axis spacer above -- that placement
             clipped the grab area to a thin strip next to the top
             pills, which was too small to be discoverable or reliable.
-            Positioned at `left: leftPanelWidth - 5` so the 10-px-wide
+            Sticky at `left: leftPanelWidth - 5` so the 10-px-wide
             transparent hit-area straddles the label column's right
             border (the column edge stays at `leftPanelWidth`; the
             transparent strip just gives the operator a generous
-            grab target around it). zIndex 10 sits above the sticky
-            time axis (z 4) and the grid overlay (z 1) so the user
-            can still grab it while hovering a pill or a grid line.
-            The 6-px earlier hit area was hard to land on; 10 px
-            matches what feels right alongside the visible 1-px
-            column border. */}
-        <div
-          data-testid="left-panel-resize-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize left panel"
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: leftPanelWidth - 5,
-            width: 10,
-            cursor: "col-resize",
-            zIndex: 10,
-            background: "transparent",
-            transition: "background 0.1s",
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = "var(--accent)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = "transparent";
-          }}
-          // Pointer events (not mouse) so Firefox does not abort the
-          // drag the moment its text-selection heuristic fires over a
-          // label-bearing ancestor — see handleResizeStart docstring.
-          onPointerDown={handleResizeStart}
-          // ``touch-action: none`` opts the handle out of the
-          // browser's default touch panning so a finger drag also
-          // resizes instead of scrolling the page.
-          onTouchStart={(e) => e.preventDefault()}
-        />
+            grab target around it). Sticky, as the label column is:
+            where the swimlane is wider than its view it scrolls
+            sideways under the column, and a handle placed in the
+            content would move away from the edge with it. The track
+            spans the content, so the handle has the room to stick at
+            every scroll position, and takes no pointer events itself.
+            zIndex 10 sits above the sticky time axis (z 4) and the
+            grid overlay (z 1) so the user can still grab it while
+            hovering a pill or a grid line. The 6-px earlier hit area
+            was hard to land on; 10 px matches what feels right
+            alongside the visible 1-px column border. */}
+        <div style={{ position: "absolute", inset: 0, zIndex: 10, pointerEvents: "none" }}>
+          <div
+            data-testid="left-panel-resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize left panel"
+            style={{
+              position: "sticky",
+              left: leftPanelWidth - 5,
+              width: 10,
+              height: "100%",
+              pointerEvents: "auto",
+              cursor: "col-resize",
+              background: "transparent",
+              transition: "background 0.1s",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = "var(--accent)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = "transparent";
+            }}
+            // Pointer events (not mouse) so Firefox does not abort the
+            // drag the moment its text-selection heuristic fires over a
+            // label-bearing ancestor — see handleResizeStart docstring.
+            onPointerDown={handleResizeStart}
+            // ``touch-action: none`` opts the handle out of the
+            // browser's default touch panning so a finger drag also
+            // resizes instead of scrolling the page.
+            onTouchStart={(e) => e.preventDefault()}
+          />
+        </div>
 
         {/* Shared time axis. Sticky on the vertical axis so it stays
             pinned at the top of the right panel as flavor rows scroll
@@ -1117,7 +1123,7 @@ export function Timeline({
                 fontSize: 10,
                 fontWeight: 700,
                 letterSpacing: "0.08em",
-                color: "var(--text-muted)",
+                color: "var(--muted-text)",
                 textTransform: "uppercase",
                 fontFamily: "var(--font-ui)",
               }}

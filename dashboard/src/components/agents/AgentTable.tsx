@@ -237,7 +237,7 @@ export function AgentTable({
               <TableCell
                 colSpan={COLUMNS.length + 1}
                 align="center"
-                className="py-8 text-text-muted text-[13px]"
+                className="py-8 text-(--muted-text) text-[13px]"
               >
                 {loading ? "Loading agents…" : "No agents match the active filters."}
               </TableCell>
@@ -248,7 +248,7 @@ export function AgentTable({
       {(hasPrev || hasNext) && (
         <div
           data-testid="agent-table-pagination"
-          className="flex items-center justify-between px-3 py-2 border-t border-border-subtle text-[11px] text-text-muted font-mono"
+          className="flex items-center justify-between px-3 py-2 border-t border-border-subtle text-[11px] text-(--muted-text) font-mono"
         >
           {/* A page holds whole families, so pages differ in length and
               the range follows from the rows shown. */}
@@ -261,7 +261,7 @@ export function AgentTable({
               data-testid="agent-table-page-prev"
               disabled={!hasPrev}
               onClick={() => onTurnTo(offset - 1)}
-              className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-text-muted disabled:cursor-not-allowed cursor-pointer"
+              className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-(--muted-text) disabled:cursor-not-allowed cursor-pointer"
             >
               ← Prev
             </button>
@@ -270,7 +270,7 @@ export function AgentTable({
               data-testid="agent-table-page-next"
               disabled={!hasNext}
               onClick={() => onTurnTo(end)}
-              className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-text-muted disabled:cursor-not-allowed cursor-pointer"
+              className="text-[11px] px-2 py-0.5 rounded-xs border border-border bg-transparent text-text disabled:text-(--muted-text) disabled:cursor-not-allowed cursor-pointer"
             >
               Next →
             </button>

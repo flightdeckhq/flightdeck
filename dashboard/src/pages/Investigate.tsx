@@ -26,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getEventDetail, truncateSessionId } from "@/lib/events";
+import { detailLineClass, getEventDetail, truncateSessionId } from "@/lib/events";
 import { relativeTime } from "@/lib/agents-format";
 import {
   clampInvestigateSidebarWidth,
@@ -680,7 +680,7 @@ export function Investigate() {
             style={{
               fontSize: 12,
               borderColor: "var(--border)",
-              color: "var(--text-muted)",
+              color: "var(--muted-text)",
             }}
             aria-label="Refresh"
           >
@@ -696,7 +696,7 @@ export function Investigate() {
           <div className="flex items-center gap-1.5">
             <span
               className="whitespace-nowrap"
-              style={{ fontSize: 12, color: "var(--text-muted)" }}
+              style={{ fontSize: 12, color: "var(--muted-text)" }}
             >
               Auto-refresh:
             </span>
@@ -745,7 +745,7 @@ export function Investigate() {
                     fontSize: 10,
                     fontWeight: 600,
                     letterSpacing: "0.08em",
-                    color: "var(--text-muted)",
+                    color: "var(--muted-text)",
                     padding:
                       gi === 0 ? "12px 12px 6px 12px" : "16px 12px 6px 12px",
                   }}
@@ -765,7 +765,7 @@ export function Investigate() {
                       data-active={active ? "true" : undefined}
                       aria-pressed={active}
                       onClick={() => toggleFacet(spec.key, v.value)}
-                      className="flex w-full items-center cursor-pointer transition-colors duration-150"
+                      className="flex w-full items-center gap-2 cursor-pointer transition-colors duration-150"
                       style={{
                         fontSize: 13,
                         padding: "4px 12px",
@@ -788,7 +788,31 @@ export function Investigate() {
                         className="flex items-center min-w-0 flex-1"
                         style={{ gap: 8 }}
                       >
-                        {spec.key === "framework" ? (
+                        {agentLabel ? (
+                          // AGENT facet — the name on a line of its
+                          // own, as in the Fleet sidebar, with the
+                          // client_type pill and the agent_type badge
+                          // under it: beside it, they leave a name two
+                          // or three letters at the sidebar's width.
+                          <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                            <TruncatedText text={agentLabel.name} />
+                            <span className="flex items-center gap-1.5">
+                              {isClientType(agentLabel.clientType) && (
+                                <ClientTypePill
+                                  clientType={agentLabel.clientType}
+                                  size="compact"
+                                  testId={`events-facet-client-type-${v.value}`}
+                                />
+                              )}
+                              {isAgentType(agentLabel.agentType) && (
+                                <AgentTypeBadge
+                                  agentType={agentLabel.agentType}
+                                  testId={`events-facet-agent-type-${v.value}`}
+                                />
+                              )}
+                            </span>
+                          </span>
+                        ) : spec.key === "framework" ? (
                           // FRAMEWORK facet — the value renders as a
                           // FrameworkPill, the same chrome the event
                           // row's MODEL cell carries.
@@ -819,26 +843,7 @@ export function Investigate() {
                               value={v.value}
                               testId={`events-facet-icon-${spec.key}-${v.value}`}
                             />
-                            <TruncatedText
-                              text={agentLabel?.name ?? v.value}
-                            />
-                            {/* AGENT facet — the row's identity chrome:
-                                client_type pill + agent_type badge. */}
-                            {agentLabel?.clientType &&
-                              isClientType(agentLabel.clientType) && (
-                                <ClientTypePill
-                                  clientType={agentLabel.clientType}
-                                  size="compact"
-                                  testId={`events-facet-client-type-${v.value}`}
-                                />
-                              )}
-                            {agentLabel?.agentType &&
-                              isAgentType(agentLabel.agentType) && (
-                                <AgentTypeBadge
-                                  agentType={agentLabel.agentType}
-                                  testId={`events-facet-agent-type-${v.value}`}
-                                />
-                              )}
+                            <TruncatedText text={v.value} />
                           </>
                         )}
                       </span>
@@ -847,7 +852,9 @@ export function Investigate() {
                         style={{
                           fontSize: 11,
                           fontWeight: 500,
-                          color: "var(--text-muted)",
+                          // The secondary shade is too faint on the
+                          // active filter's tint.
+                          color: active ? "var(--text)" : "var(--muted-text)",
                           marginLeft: "auto",
                           fontVariantNumeric: "tabular-nums",
                         }}
@@ -863,7 +870,7 @@ export function Investigate() {
               <div
                 style={{
                   fontSize: 12,
-                  color: "var(--text-muted)",
+                  color: "var(--muted-text)",
                   padding: "16px 12px",
                   textAlign: "center",
                 }}
@@ -905,11 +912,18 @@ export function Investigate() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Time</TableHead>
-                    <TableHead>Agent</TableHead>
+                    {/* The Agent and Detail cells cut what does not fit,
+                        so what they hold claims no room for them, and
+                        the table's spare width would go to the columns
+                        beside them. Each asks for its share here. Where
+                        there is none to spare, the Agent cell keeps up
+                        to 320 px (a name of some twenty characters with
+                        its badges) and Detail has the rest. */}
+                    <TableHead className="w-[28%]">Agent</TableHead>
                     <TableHead>Run</TableHead>
                     <TableHead>Type</TableHead>
                     <TableHead>Model</TableHead>
-                    <TableHead>Detail</TableHead>
+                    <TableHead className="w-[28%]">Detail</TableHead>
                     {/* Status — small outline pill (e.g. ABORTED,
                         RATE_LIMIT). Empty label by design; the cell
                         itself reads narrow on the right edge. */}
@@ -954,7 +968,7 @@ export function Investigate() {
                       <TableCell
                         colSpan={7}
                         align="center"
-                        className="py-8 text-text-muted"
+                        className="py-8 text-(--muted-text)"
                       >
                         No events match the active filters.
                       </TableCell>
@@ -965,7 +979,7 @@ export function Investigate() {
                       <TableCell
                         colSpan={7}
                         align="center"
-                        className="py-8 text-text-muted"
+                        className="py-8 text-(--muted-text)"
                       >
                         Loading events…
                       </TableCell>
@@ -1055,7 +1069,7 @@ function EventRow({
       {/* TIME — relative timestamp, mono. */}
       <TableCell
         mono
-        className="text-[11px] text-text-muted whitespace-nowrap"
+        className="text-[11px] text-(--muted-text) whitespace-nowrap"
         title={new Date(event.occurred_at).toLocaleString()}
       >
         {relativeTime(event.occurred_at)}
@@ -1064,8 +1078,10 @@ function EventRow({
           identity chrome (client_type pill + agent_type badge),
           matching the Fleet swimlane label strip. UI font on the
           cell; the flavor span keeps its mono treatment because
-          flavors are identifier-style strings. */}
-      <TableCell className="max-w-[280px]">
+          flavors are identifier-style strings. A window under
+          1400 px keeps the lower cap: at 1280 px the wider one
+          pushes a full list's last column out of the window. */}
+      <TableCell className="max-w-[280px] min-[1400px]:max-w-[320px]">
         <div className="flex items-center gap-1.5 min-w-0">
           <TruncatedText
             text={event.flavor}
@@ -1113,7 +1129,7 @@ function EventRow({
           no model, so the cell renders a bare em-dash. */}
       <TableCell
         mono
-        className="text-[11px] text-text-muted whitespace-nowrap"
+        className="text-[11px] text-(--muted-text) whitespace-nowrap"
       >
         {event.model ? (
           <span className="flex items-center gap-1.5">
@@ -1143,12 +1159,13 @@ function EventRow({
           for any has_content event regardless of type (LLM
           prompts, MCP tool_input, …), so it lives here rather
           than in the LLM-only MODEL cell. ``max-w-0 overflow-hidden``
-          lets the table column give the cell its own bounded width;
-          the text span owns the ellipsis inside. */}
+          lets the table column give the cell its own bounded width
+          (the share its header asks for); the text span owns the
+          ellipsis inside. */}
       <TableCell className="text-text max-w-0 overflow-hidden">
         <div className="flex items-center gap-1.5">
           <span
-            className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
+            className={cn("flex-1 min-w-0", detailLineClass(event.event_type))}
             title={detail}
           >
             {detail}

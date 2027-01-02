@@ -11,7 +11,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SyntaxJson } from "@/components/ui/syntax-json";
-import { listMCPPolicyAuditLog } from "@/lib/api";
+import { fetchAccessTokens, listMCPPolicyAuditLog } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { MCPPolicyAuditLog } from "@/lib/types";
 
@@ -45,9 +45,10 @@ export interface MCPPolicyAuditPanelProps {
  * ``SyntaxJson`` component (payload is the full mutation
  * body so the operator can replay or inspect any change).
  *
- * Actor is rendered as the token UUID; token-name enrichment is
- * a future improvement that would require a join against
- * access_tokens (currently a separate API).
+ * The log names the access token that made a change by its id alone;
+ * the Actor column shows the token's name from ``GET
+ * /v1/access-tokens``, and the id, marked as one, while that list has
+ * not answered or does not hold it.
  */
 export function MCPPolicyAuditPanel({
   flavorOrGlobal,
@@ -79,6 +80,16 @@ export function MCPPolicyAuditPanel({
       }),
   );
   const rows: MCPPolicyAuditLog[] | null = audit.data ?? null;
+  // Read anew for each page of the log: a token may have been renamed.
+  // The rows do not wait for it, and its failure leaves them their ids.
+  const tokens = useKeyedFetch(
+    rows !== null && rows.some((row) => row.actor) ? (audit.dataKey ?? null) : null,
+    fetchAccessTokens,
+  );
+  const tokenNames = useMemo(
+    () => new Map((tokens.data ?? []).map((t) => [t.id, t.name])),
+    [tokens.data],
+  );
   const loading = audit.loading;
   const error =
     audit.error === null
@@ -124,7 +135,7 @@ export function MCPPolicyAuditPanel({
         </h2>
         <span
           className="text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           every change to this policy
         </span>
@@ -183,7 +194,7 @@ export function MCPPolicyAuditPanel({
                 className="border-b text-left"
                 style={{
                   borderColor: "var(--border)",
-                  color: "var(--text-muted)",
+                  color: "var(--muted-text)",
                 }}
               >
                 <th className="w-8 px-3 py-2"></th>
@@ -208,6 +219,7 @@ export function MCPPolicyAuditPanel({
                   <RowGroup
                     key={row.id}
                     row={row}
+                    actorName={row.actor ? tokenNames.get(row.actor) : undefined}
                     expanded={isExpanded}
                     onToggle={() => toggle(row.id)}
                   />
@@ -264,7 +276,7 @@ function Filters({
       <div className="min-w-40">
         <label
           className="mb-1 block text-[10px] font-medium uppercase tracking-wide"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           Event type
         </label>
@@ -333,7 +345,7 @@ function DateField({
       <label
         htmlFor={testid}
         className="mb-1 block text-[10px] font-medium uppercase tracking-wide"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         {label}
       </label>
@@ -371,10 +383,13 @@ function inputToISO(value: string): string {
 
 function RowGroup({
   row,
+  actorName,
   expanded,
   onToggle,
 }: {
   row: MCPPolicyAuditLog;
+  /** The actor token's name, when the token list holds it. */
+  actorName: string | undefined;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -423,17 +438,25 @@ function RowGroup({
           </span>
         </td>
         <td
-          className="px-3 py-2 font-mono text-[11px]"
-          style={{ color: "var(--text-muted)" }}
-          title={row.actor ?? "—"}
+          className="px-3 py-2 text-[12px]"
+          style={{ color: "var(--text-secondary)" }}
+          title={row.actor ? `Access token ${row.actor}` : undefined}
+          data-testid={`mcp-policy-audit-row-actor-${row.id}`}
         >
-          {row.actor ? `${row.actor.slice(0, 8)}…` : "—"}
+          {actorName ??
+            (row.actor ? (
+              <>
+                token id <span className="font-mono text-[11px]">{row.actor.slice(0, 8)}…</span>
+              </>
+            ) : (
+              "—"
+            ))}
         </td>
         <td
           className="px-3 py-2 text-[12px]"
           style={{ color: "var(--text-secondary)" }}
         >
-          {summarisePayload(row.payload)}
+          {summarise(row)}
         </td>
       </tr>
       {expanded ? (
@@ -456,18 +479,32 @@ function RowGroup({
   );
 }
 
-function summarisePayload(payload: Record<string, unknown>): string {
-  const parts: string[] = [];
+/** The change in a sentence: what was done, then what the policy holds
+ *  since, as far as the record says. */
+function summarise({ event_type, payload }: MCPPolicyAuditLog): string {
+  // A deleted policy holds nothing; its record's counts are blanks.
+  if (event_type === "policy_deleted") return "Policy deleted.";
+  const done =
+    typeof payload.applied_template === "string"
+      ? `Template ${payload.applied_template} applied`
+      : sentenceCase(event_type.replace(/_/g, " "));
+  const holds: string[] = [];
+  const mode = typeof payload.mode === "string" ? payload.mode : null;
   if (typeof payload.entry_count === "number") {
-    parts.push(`${payload.entry_count} entries`);
-  }
-  if (typeof payload.mode === "string") {
-    parts.push(`mode=${payload.mode}`);
+    const n = payload.entry_count;
+    const entries = n === 0 ? "no entries" : n === 1 ? "1 entry" : `${n.toLocaleString()} entries`;
+    holds.push(`the policy has ${entries}${mode ? ` in ${mode} mode` : ""}`);
+  } else if (mode) {
+    holds.push(`the policy is in ${mode} mode`);
   }
   if (typeof payload.block_on_uncertainty === "boolean") {
-    parts.push(`bou=${payload.block_on_uncertainty ? "on" : "off"}`);
+    holds.push(`block on uncertainty is ${payload.block_on_uncertainty ? "on" : "off"}`);
   }
-  return parts.join(" · ") || "—";
+  return holds.length > 0 ? `${done}: ${holds.join(", and ")}.` : `${done}.`;
+}
+
+function sentenceCase(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function Pager({
@@ -490,7 +527,7 @@ function Pager({
   return (
     <footer
       className="flex items-center justify-between gap-3 border-t px-4 py-3 text-[11px]"
-      style={{ borderColor: "var(--border)", color: "var(--text-muted)" }}
+      style={{ borderColor: "var(--border)", color: "var(--muted-text)" }}
     >
       <span data-testid={`mcp-policy-audit-pager-range-${scopeKey}`}>
         {rowsOnPage > 0
@@ -525,7 +562,7 @@ function EmptyState({ hasFilter }: { hasFilter: boolean }) {
   return (
     <div
       className="px-4 py-6 text-center text-sm"
-      style={{ color: "var(--text-muted)" }}
+      style={{ color: "var(--muted-text)" }}
       data-testid="mcp-policy-audit-empty"
     >
       {hasFilter ? (

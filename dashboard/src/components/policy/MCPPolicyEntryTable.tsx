@@ -111,7 +111,7 @@ export function MCPPolicyEntryTable({
           Entries
           <span
             className="ml-2 text-[11px] font-normal"
-            style={{ color: "var(--text-muted)" }}
+            style={{ color: "var(--muted-text)" }}
           >
             {entries.length}
           </span>
@@ -180,7 +180,7 @@ export function MCPPolicyEntryTable({
               className="border-b text-left"
               style={{
                 borderColor: "var(--border)",
-                color: "var(--text-muted)",
+                color: "var(--muted-text)",
               }}
             >
               <SortableTh
@@ -237,7 +237,7 @@ export function MCPPolicyEntryTable({
                 </td>
                 <td
                   className="px-3 py-2 font-mono text-[11px]"
-                  style={{ color: "var(--text-muted)" }}
+                  style={{ color: "var(--muted-text)" }}
                   title={entry.fingerprint}
                 >
                   {entry.fingerprint.slice(0, 16)}
@@ -311,7 +311,7 @@ function SortableTh({
         onClick={onClick}
         className={cn(
           "inline-flex items-center gap-1 transition-colors",
-          active ? "text-(--text)" : "text-(--text-muted) hover:text-(--text)",
+          active ? "text-(--text)" : "text-(--muted-text) hover:text-(--text)",
         )}
         aria-label={`Sort by ${label}`}
       >
@@ -397,7 +397,7 @@ function EmptyState({
     return (
       <div
         className="px-6 py-10 text-center text-sm"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
         data-testid="mcp-policy-entries-empty-search"
       >
         No entries match your search.
@@ -415,7 +415,7 @@ function EmptyState({
   return (
     <div
       className="px-6 py-10 text-center text-sm"
-      style={{ color: "var(--text-muted)" }}
+      style={{ color: "var(--muted-text)" }}
       data-testid="mcp-policy-entries-empty"
     >
       {copy}

@@ -166,7 +166,7 @@ export function DateRangePicker({
             }}
             className="h-7 rounded-md border border-border bg-surface px-2 text-xs text-text focus:outline-hidden focus:ring-1 focus:ring-primary"
           />
-          <span className="text-xs text-text-muted">to</span>
+          <span className="text-xs text-(--muted-text)">to</span>
           <input
             type="datetime-local"
             aria-label="To date and time"

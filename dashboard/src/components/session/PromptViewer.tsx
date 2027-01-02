@@ -671,7 +671,7 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" style={{ color: "var(--text-muted)" }} />
+        <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" style={{ color: "var(--muted-text)" }} />
       </div>
     );
   }

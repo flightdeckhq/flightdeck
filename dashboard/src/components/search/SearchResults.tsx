@@ -110,10 +110,10 @@ export function SearchResultsList({
 
         return (
           <div key={group.key}>
-            <div className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-(--muted-text)">
               <span>{group.label}</span>
               <span
-                className="rounded-sm bg-surface-hover px-1.5 text-[10px] font-normal text-text-muted"
+                className="rounded-sm bg-surface-hover px-1.5 text-[10px] font-normal text-(--muted-text)"
                 data-testid={`search-group-count-${group.key}`}
               >
                 {group.items.length}
@@ -129,7 +129,7 @@ export function SearchResultsList({
               // neon-dark and clean-light.
               const focusClass = isFocused
                 ? "bg-surface-hover border-l-2 border-primary text-text"
-                : "border-l-2 border-transparent text-text-muted hover:bg-surface-hover";
+                : "border-l-2 border-transparent text-(--muted-text) hover:bg-surface-hover";
               return (
                 <PaletteRowBoundary
                   key={`${group.key}-${i}`}
@@ -189,7 +189,7 @@ function AgentRow({ item, query }: { item: SearchResultAgent; query: string }) {
         query={query}
         className="font-medium text-text"
       />
-      <span className="ml-auto text-text-muted">{formatTime(item.last_seen)}</span>
+      <span className="ml-auto text-(--muted-text)">{formatTime(item.last_seen)}</span>
     </>
   );
 }
@@ -208,7 +208,7 @@ function SessionRow({
         query={query}
         className="font-mono font-medium text-text"
       />
-      <Highlight text={item.flavor} query={query} className="text-text-muted" />
+      <Highlight text={item.flavor} query={query} className="text-(--muted-text)" />
       <TelemetrySourcePill
         telemetry={item.context?.telemetry}
         clientType={item.client_type}
@@ -221,12 +221,12 @@ function SessionRow({
       />
       <StateChip state={item.state} />
       {item.model && (
-        <span className="flex items-center gap-1 text-text-muted">
+        <span className="flex items-center gap-1 text-(--muted-text)">
           <ProviderLogo provider={getProvider(item.model)} size={12} />
-          <Highlight text={item.model} query={query} className="text-text-muted" />
+          <Highlight text={item.model} query={query} className="text-(--muted-text)" />
         </span>
       )}
-      <span className="ml-auto text-text-muted">{formatTime(item.started_at)}</span>
+      <span className="ml-auto text-(--muted-text)">{formatTime(item.started_at)}</span>
     </>
   );
 }
@@ -245,21 +245,21 @@ function EventRow({ item, query }: { item: SearchResultEvent; query: string }) {
       <Highlight
         text={item.event_type}
         query={query}
-        className="font-mono text-[11px] text-text-muted"
+        className="font-mono text-[11px] text-(--muted-text)"
       />
       {item.model && (
-        <span className="flex items-center gap-1 text-text-muted">
+        <span className="flex items-center gap-1 text-(--muted-text)">
           <ProviderLogo provider={getProvider(item.model)} size={12} />
-          <Highlight text={item.model} query={query} className="text-text-muted" />
+          <Highlight text={item.model} query={query} className="text-(--muted-text)" />
         </span>
       )}
       {item.tool_name && (
         <Highlight text={item.tool_name} query={query} className="text-primary" />
       )}
-      <span className="font-mono text-[11px] text-text-muted">
+      <span className="font-mono text-[11px] text-(--muted-text)">
         {item.event_id.slice(0, 8)}
       </span>
-      <span className="ml-auto text-text-muted">{formatTime(item.occurred_at)}</span>
+      <span className="ml-auto text-(--muted-text)">{formatTime(item.occurred_at)}</span>
     </>
   );
 }

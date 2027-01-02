@@ -153,7 +153,7 @@ export function Agents() {
         <span
           data-testid="agents-count"
           role="status"
-          className="shrink-0 font-mono text-[11px] text-text-muted"
+          className="shrink-0 font-mono text-[11px] text-(--muted-text)"
         >
           {loading
             ? "Loading…"

@@ -52,7 +52,7 @@ export function MCPServerDecisionText({
     return (
       <span
         className="text-[11px] italic"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
         title="The sensor didn't capture a URL for this server, so the policy can't resolve it."
         data-testid={`mcp-server-decision-${testId}-missing`}
       >
@@ -97,7 +97,7 @@ export function MCPServerDecisionText({
         isModeDefault ? `${result.decision}-default` : result.decision
       }`}
     >
-      <span aria-hidden="true" style={{ color: "var(--text-muted)" }}>
+      <span aria-hidden="true" style={{ color: "var(--muted-text)" }}>
         ·
       </span>
       <span

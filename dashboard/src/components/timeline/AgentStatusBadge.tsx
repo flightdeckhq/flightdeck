@@ -43,7 +43,7 @@ export function AgentStatusBadge({
 				"inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px]",
 				align === "auto-right" && "ml-auto",
 			)}
-			style={{ color: "var(--text-muted)" }}
+			style={{ color: "var(--muted-text)" }}
 		>
 			<StatusDot state={state} testId="swimlane-agent-status-dot" />
 			<span style={{ color: "var(--text)" }}>{label}</span>

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, within } from "@testing-library/react";
 import { LiveFeed } from "@/components/fleet/LiveFeed";
 import { createRunLink } from "@/lib/run-link";
 import type { AgentEvent, FeedEvent } from "@/lib/types";
+import { AA_NORMAL_TEXT, paintRatio, readThemeTokens, textPaints, THEMES } from "./support/theme-contrast";
 
 function makeEvent(overrides: Partial<AgentEvent> & { id: string }): AgentEvent {
   return {
@@ -447,6 +448,25 @@ describe("LiveFeed linked to the per-agent modal's run lanes", () => {
     expect(litRows()).toEqual(["a1", "a2"]);
     act(() => link.set(null));
     expect(litRows()).toEqual([]);
+  });
+
+  it("keeps a lit row's run id and time readable on its tint in both themes", () => {
+    const link = createRunLink();
+    render(<LiveFeed events={twoRuns} onEventClick={() => {}} runLink={link} />);
+    act(() => link.set("run-a"));
+    const tokens = readThemeTokens();
+    const time = within(rowOf("a1")).getByTestId("feed-timestamp").textContent;
+    const cells = textPaints(rowOf("a1")).filter((paint) => ["run-a", time].includes(paint.text));
+    expect(cells).toHaveLength(2);
+    for (const cell of cells) {
+      expect(cell.backgrounds, `${cell.text} is on the tint`).toHaveLength(1);
+      for (const theme of THEMES) {
+        expect(paintRatio(tokens[theme], cell, "var(--bg)"), `${theme}: ${cell.text}`).toBeGreaterThanOrEqual(
+          AA_NORMAL_TEXT,
+        );
+      }
+    }
+    expect(textPaints(within(rowOf("b1")).getByTestId("feed-session-id"))[0]!.color).toBe("var(--muted-text)");
   });
 
   it("puts the hovered row's run and event on the link, once per run move", () => {

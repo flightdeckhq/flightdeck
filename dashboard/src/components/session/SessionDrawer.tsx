@@ -82,6 +82,9 @@ const PROMPTS_CALL_BACK_TEST_ID = "prompts-call-back";
 const DETAIL_BACK_TEST_ID = "back-to-session";
 const OPEN_DETAIL_TEST_ID = "open-full-detail";
 const DRAWER_TAB_TEST_ID_PREFIX = "drawer-tab-";
+/** A run's panel, and the scroll container its tabs share. */
+const DRAWER_TEST_ID = "session-drawer";
+const TAB_CONTENT_TEST_ID = "session-drawer-tab-content";
 
 /** The Prompts list's row of the call ``eventId`` in the tab content
  *  ``container``, when the list shows it. */
@@ -484,20 +487,13 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
   // after that, never at another tab's offset, and "← Back to event
   // list" returns the list to where it was when the call was opened.
   // Recorded on every scroll; a run of its own starts with none.
-  const tabContentRef = useRef<HTMLDivElement | null>(null);
-  // The drawer of the previous run stays mounted while it animates out
-  // beside the next run's: its container's unmount must not clear the
-  // ref the next run's container holds.
-  const attachTabContent = useCallback((el: HTMLDivElement | null) => {
-    if (!el) return;
-    tabContentRef.current = el;
-    return () => {
-      if (tabContentRef.current === el) tabContentRef.current = null;
-    };
-  }, []);
+  const scrollPositions = useRef<Map<string, number>>(new Map());
   // The mounted panels by run (the one of a run switched away from is
   // still sliding out), and the open run's. By run, because a quick
-  // return to a run brings its panel back without mounting it again.
+  // return to a run brings its panel back without mounting it again. A
+  // control or the scroll container is looked up in the open run's panel
+  // when it is needed: a ref to one of its own would still point into the
+  // other run's panel after such a return, and be cleared with it.
   const panels = useRef<Map<string, HTMLElement>>(new Map());
   const openPanel = useRef<HTMLElement | null>(null);
   const attachPanel = useCallback((el: HTMLDivElement | null) => {
@@ -509,13 +505,31 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
       if (mounted.get(run) === el) mounted.delete(run);
     };
   }, []);
+  const inOpenPanel = (testId: string): HTMLElement | null =>
+    openPanel.current?.querySelector<HTMLElement>(`[data-testid="${testId}"]`) ?? null;
+  // The controls outside the drawer that have held focus, oldest first:
+  // closing the drawer returns focus to the last one still on the page,
+  // which is what opened it, or, when that closed as the drawer opened
+  // (the event drawer's "View entire run →"), what had focus before it.
+  const focusedOutside = useRef<Set<HTMLElement | SVGElement>>(new Set());
+  useEffect(() => {
+    const record = ({ target }: FocusEvent) => {
+      if (!(target instanceof HTMLElement || target instanceof SVGElement)) return;
+      if (target.closest(`[data-testid="${DRAWER_TEST_ID}"]`)) return;
+      const held = focusedOutside.current;
+      for (const el of held) if (!el.isConnected) held.delete(el);
+      held.delete(target);
+      held.add(target);
+    };
+    document.addEventListener("focusin", record);
+    return () => document.removeEventListener("focusin", record);
+  }, []);
   const keepFocusInDrawer = useCallback((control: HTMLElement | null): boolean => {
     const panel = openPanel.current;
     if (!panel || panel.contains(control)) return false;
     panel.focus({ preventScroll: true });
     return true;
   }, []);
-  const scrollPositions = useRef<Map<string, number>>(new Map());
   // The call open in the Prompts tab, and, when it was opened from the
   // list, its row's distance from the top of the tab content then. "←
   // Back to event list" returns to THAT row however the list changed
@@ -530,16 +544,6 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
   // the call's Back button instead of falling to the page. Not set when
   // the user returns to the Prompts tab with a call still open.
   const focusOpenedCall = useRef(false);
-  const promptsTabRef = useRef<HTMLButtonElement | null>(null);
-  // As the tab content's ref: the previous run's drawer, animating out,
-  // must not clear the next run's tab.
-  const attachPromptsTab = useCallback((el: HTMLButtonElement | null) => {
-    if (!el) return;
-    promptsTabRef.current = el;
-    return () => {
-      if (promptsTabRef.current === el) promptsTabRef.current = null;
-    };
-  }, []);
   // Set when the user opens an event's full detail or goes back from it:
   // the control they pressed goes away with the view it was in. The
   // return names the event, whose row has the control that opened it.
@@ -552,23 +556,26 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
     focusOpenedCall.current = false;
     focusOpenedDetail.current = false;
     returnFromDetail.current = null;
-    // The control the user pressed to switch runs slides out with the
-    // previous run's panel and is then removed: focus goes to the next
-    // run's. Focus outside the drawer stays where it is.
+    // The control the user pressed to switch runs or to close the drawer
+    // slides out with the previous run's panel and is then removed: focus
+    // goes to the next run's panel, or back to where it was outside the
+    // drawer. Focus outside the drawer stays where it is.
     const previous = openPanel.current;
     openPanel.current = sessionId ? (panels.current.get(sessionId) ?? null) : null;
     if (previous !== openPanel.current && previous?.contains(document.activeElement)) {
-      openPanel.current?.focus({ preventScroll: true });
+      const next = openPanel.current ?? [...focusedOutside.current].filter((el) => el.isConnected).at(-1);
+      next?.focus({ preventScroll: true });
     }
   }, [sessionId]);
   useLayoutEffect(() => {
-    const el = tabContentRef.current;
+    const el = inOpenPanel(TAB_CONTENT_TEST_ID);
     if (!el) return;
+    const promptsTab = inOpenPanel(DRAWER_TAB_TEST_ID_PREFIX + "prompts");
     el.scrollTop = scrollPositions.current.get(contentView) ?? 0;
     if (focusOpenedCall.current) {
       focusOpenedCall.current = false;
       const back = el.querySelector<HTMLElement>(`[data-testid="${PROMPTS_CALL_BACK_TEST_ID}"]`);
-      (back ?? promptsTabRef.current)?.focus({ preventScroll: true });
+      (back ?? promptsTab)?.focus({ preventScroll: true });
       return;
     }
     const opened = openedPromptRow.current;
@@ -576,7 +583,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
     openedPromptRow.current = null;
     const row = promptsRowIn(el, opened.id);
     if (!row) {
-      promptsTabRef.current?.focus();
+      promptsTab?.focus();
       return;
     }
     row.focus({ preventScroll: true });
@@ -589,8 +596,10 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
     const view = el.getBoundingClientRect();
     if (box.top < view.top || box.bottom > view.bottom) row.scrollIntoView({ block: "nearest" });
     // An event's detail replaces the tab content: back from it, the view
-    // is a new container, and returns to its position too.
-  }, [contentView, detailOpen]);
+    // is a new container, and returns to its position too. A run's own
+    // view starts at its top, also when its panel comes back mid-slide
+    // with the offset it was left at.
+  }, [contentView, detailOpen, sessionId]);
   useLayoutEffect(() => {
     const panel = openPanel.current;
     if (!panel) return;
@@ -786,7 +795,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
         <motion.div
           key={sessionId}
           ref={attachPanel}
-          data-testid="session-drawer"
+          data-testid={DRAWER_TEST_ID}
           data-session-id={sessionId}
           role="group"
           aria-label={`Run ${truncateSessionId(sessionId)}`}
@@ -898,7 +907,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
               loading=false on a successful empty-events fetch (the
               session itself loaded, the Timeline is just empty). */}
           {loading && !activeDetailEvent && !data && (
-            <div className="flex flex-1 items-center justify-center text-xs text-text-muted">
+            <div className="flex flex-1 items-center justify-center text-xs text-(--muted-text)">
               Loading...
             </div>
           )}
@@ -965,7 +974,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
                       return v ? (
                         <span
                           className="font-mono text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
+                          style={{ color: "var(--muted-text)" }}
                         >
                           v{v}
                         </span>
@@ -981,7 +990,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
                         isOtlpSession(data.session) ? TELEMETRY_OTLP : "plugin"
                       }
                       className="text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
+                      style={{ color: "var(--muted-text)" }}
                       title={
                         isOtlpSession(data.session)
                           ? OTLP_SOURCE_DESCRIPTION
@@ -1127,12 +1136,11 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
                 ).map((tab) => (
                   <button
                     key={tab}
-                    ref={tab === "prompts" ? attachPromptsTab : undefined}
                     data-testid={DRAWER_TAB_TEST_ID_PREFIX + tab}
                     className="pb-2 text-xs font-medium capitalize transition-colors"
                     style={activeTab === tab
                       ? { color: "var(--text)", borderBottom: "2px solid var(--accent)" }
-                      : { color: "var(--text-muted)" }}
+                      : { color: "var(--muted-text)" }}
                     onClick={() => setActiveTab(tab)}
                   >
                     {tab === "timeline"
@@ -1159,9 +1167,8 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
 
               {/* Tab content */}
               <div
-                ref={attachTabContent}
                 className="flex-1 overflow-y-auto"
-                data-testid="session-drawer-tab-content"
+                data-testid={TAB_CONTENT_TEST_ID}
                 onScroll={(e) => {
                   scrollPositions.current.set(contentView, e.currentTarget.scrollTop);
                 }}
@@ -1200,7 +1207,7 @@ function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, v
                           // A call opened from the list opens at its top;
                           // Back returns to its row, where it is now.
                           scrollPositions.current.delete(tabContentView("prompts", id));
-                          const el = tabContentRef.current;
+                          const el = inOpenPanel(TAB_CONTENT_TEST_ID);
                           const row = el ? promptsRowIn(el, id) : null;
                           openedPromptRow.current = { id, offsetTop: el && row ? offsetIn(el, row) : null };
                           focusOpenedCall.current = true;
@@ -1331,7 +1338,7 @@ function RuntimePanel({ context, expanded, onToggle }: RuntimePanelProps) {
             display: "inline-block",
             transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
             transition: "transform 150ms ease",
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
           }}
         >
           ▶
@@ -1339,7 +1346,7 @@ function RuntimePanel({ context, expanded, onToggle }: RuntimePanelProps) {
         <span>Runtime</span>
         <span
           style={{
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
             fontWeight: 400,
             textTransform: "none",
             letterSpacing: 0,
@@ -1364,7 +1371,7 @@ function RuntimePanel({ context, expanded, onToggle }: RuntimePanelProps) {
                 data-testid={`runtime-key-${row.key}`}
                 style={{
                   fontSize: 11,
-                  color: "var(--text-muted)",
+                  color: "var(--muted-text)",
                 }}
               >
                 {row.key}
@@ -1561,7 +1568,7 @@ function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPane
             display: "inline-block",
             transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
             transition: "transform 150ms ease",
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
           }}
         >
           ▶
@@ -1569,7 +1576,7 @@ function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPane
         <span>MCP servers</span>
         <span
           style={{
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
             fontWeight: 400,
             textTransform: "none",
             letterSpacing: 0,
@@ -1586,7 +1593,7 @@ function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPane
               fontWeight: 400,
               letterSpacing: 0,
               textTransform: "none",
-              color: "var(--text-muted)",
+              color: "var(--muted-text)",
             }}
           >
             {servers
@@ -1705,7 +1712,7 @@ function MCPServerRow({
 
 function DetailLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{children}</div>
+    <div style={{ fontSize: 11, color: "var(--muted-text)" }}>{children}</div>
   );
 }
 
@@ -1736,7 +1743,7 @@ function DetailValue({
 
 const META_LABEL_STYLE: React.CSSProperties = {
   fontSize: 10,
-  color: "var(--text-muted)",
+  color: "var(--muted-text)",
   textTransform: "uppercase",
   letterSpacing: "0.06em",
   marginBottom: 2,
@@ -1857,7 +1864,7 @@ function OtelSessionBadge({
         {name ?? OTLP_SOURCE_LABEL}
       </span>
       {version && (
-        <span className="font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
+        <span className="font-mono text-[11px]" style={{ color: "var(--muted-text)" }}>
           v{version}
         </span>
       )}
@@ -1865,7 +1872,7 @@ function OtelSessionBadge({
         data-testid="session-source-label"
         data-telemetry={TELEMETRY_OTLP}
         className="text-[11px]"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
         title={otlpFrameworkSourceDescription(entry)}
       >
         {`via ${OTLP_SOURCE_LABEL}`}
@@ -1878,7 +1885,7 @@ function OtelSessionBadge({
           style={{
             padding: "0 4px",
             lineHeight: "14px",
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
             border: "1px solid var(--border)",
             letterSpacing: "0.04em",
           }}
@@ -1891,7 +1898,7 @@ function OtelSessionBadge({
         <span
           data-testid="otel-session-trace-id"
           className="font-mono text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
           title={`OpenTelemetry trace ${traceId}`}
         >
           trace {traceId.slice(0, TRACE_ID_DISPLAY_CHARS)}
@@ -2147,7 +2154,7 @@ function EventFeed({
     <div className="flex flex-col" data-testid="session-event-feed">
       <EventsLimitPills value={eventsLimit} onChange={onLimitChange} />
       {events.length === 0 ? (
-        <div className="py-8 text-center text-xs text-text-muted">
+        <div className="py-8 text-center text-xs text-(--muted-text)">
           No events recorded for this session.
         </div>
       ) : (
@@ -2238,7 +2245,7 @@ function EventsLimitPills({
           fontSize: 10,
           fontWeight: 600,
           letterSpacing: "0.06em",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
         }}
       >
         Events
@@ -2260,7 +2267,7 @@ function EventsLimitPills({
                   }
                 : {
                     background: "transparent",
-                    color: "var(--text-muted)",
+                    color: "var(--muted-text)",
                     border: "1px solid transparent",
                   }
             }
@@ -2327,13 +2334,13 @@ function EventDetailView({ event: initialEvent, session, onBack }: { event: Agen
           {badge.label}
         </span>
         <span className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>{session?.flavor ?? event.flavor}</span>
-        <span style={{ color: "var(--text-muted)" }}>·</span>
-        <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>{truncateSessionId(session?.session_id ?? event.session_id)}</span>
+        <span style={{ color: "var(--muted-text)" }}>·</span>
+        <span className="font-mono text-xs" style={{ color: "var(--muted-text)" }}>{truncateSessionId(session?.session_id ?? event.session_id)}</span>
       </div>
       <div className="flex h-9 shrink-0 items-end gap-4 px-4" style={{ borderBottom: "1px solid var(--border)" }}>
         {(["details", "prompts", "neighbors"] as const).map((tab) => (
           <button key={tab} className="pb-2 text-xs font-medium capitalize transition-colors"
-            style={activeTab === tab ? { color: "var(--text)", borderBottom: "2px solid var(--accent)" } : { color: "var(--text-muted)" }}
+            style={activeTab === tab ? { color: "var(--text)", borderBottom: "2px solid var(--accent)" } : { color: "var(--muted-text)" }}
             onClick={() => setActiveTab(tab)}
             data-testid={`detail-tab-${tab}`}>
             {tab}

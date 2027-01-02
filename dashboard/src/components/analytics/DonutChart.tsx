@@ -31,7 +31,7 @@ export function DonutChart({ series }: DonutChartProps) {
 
   if (chartData.length === 0) {
     return (
-      <div className="flex h-[260px] items-center justify-center text-sm text-text-muted">
+      <div className="flex h-[260px] items-center justify-center text-sm text-(--muted-text)">
         No data for this period
       </div>
     );

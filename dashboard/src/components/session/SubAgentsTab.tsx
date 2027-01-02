@@ -420,7 +420,7 @@ function ExpandableSessionCard({
           style={{
             background: "transparent",
             border: "none",
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
             cursor: "pointer",
             padding: 0,
             display: "inline-flex",
@@ -442,7 +442,7 @@ function ExpandableSessionCard({
         <span
           style={{
             fontSize: 11,
-            color: "var(--text-muted)",
+            color: "var(--muted-text)",
             fontFamily: "var(--font-mono)",
           }}
         >
@@ -509,7 +509,7 @@ function ExpansionMetricsSummary({
         display: "flex",
         gap: 12,
         fontSize: 11,
-        color: "var(--text-muted)",
+        color: "var(--muted-text)",
         fontFamily: "var(--font-mono)",
       }}
     >
@@ -877,7 +877,7 @@ function MessagePreview({
           fontWeight: 700,
           letterSpacing: "0.08em",
           textTransform: "uppercase",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
           marginBottom: 4,
         }}
       >
@@ -962,7 +962,7 @@ function Section({
           fontWeight: 700,
           letterSpacing: "0.08em",
           textTransform: "uppercase",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
         }}
       >
         {title}
@@ -977,7 +977,7 @@ function RowEmpty({ children }: { children: React.ReactNode }) {
     <div
       style={{
         fontSize: 12,
-        color: "var(--text-muted)",
+        color: "var(--muted-text)",
         fontStyle: "italic",
       }}
     >

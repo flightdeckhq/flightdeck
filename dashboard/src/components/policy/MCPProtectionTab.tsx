@@ -107,7 +107,7 @@ export function MCPProtectionTab() {
         </h1>
         <p
           className="mt-1 text-sm"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
           data-testid="mcp-policies-subtitle"
         >
           Gate which MCP servers your agents may talk to. Decisions
@@ -124,7 +124,7 @@ export function MCPProtectionTab() {
           <label
             htmlFor="mcp-policies-scope-select"
             className="text-[11px] font-semibold uppercase tracking-wide"
-            style={{ color: "var(--text-muted)" }}
+            style={{ color: "var(--muted-text)" }}
           >
             Editing scope
           </label>
@@ -135,7 +135,7 @@ export function MCPProtectionTab() {
           />
           <span
             className="text-[11px]"
-            style={{ color: "var(--text-muted)" }}
+            style={{ color: "var(--muted-text)" }}
           >
             {flavors.length === 0
               ? "Global only — no flavor activity yet"
@@ -454,7 +454,7 @@ function PanelStatus({
         background: isError
           ? "color-mix(in srgb, var(--danger) 10%, transparent)"
           : "var(--bg-elevated)",
-        color: isError ? "var(--danger)" : "var(--text-muted)",
+        color: isError ? "var(--danger)" : "var(--muted-text)",
       }}
       data-testid={`mcp-panel-status-${tone}`}
     >
@@ -687,7 +687,7 @@ function ScopePicker({
             {filtered.length === 0 ? (
               <div
                 className="px-3 py-2 text-xs"
-                style={{ color: "var(--text-muted)" }}
+                style={{ color: "var(--muted-text)" }}
                 data-testid="mcp-policies-scope-empty"
               >
                 No scopes match “{query}”.

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { AlertCircle } from "lucide-react";
 import {
   Tooltip,
@@ -9,6 +10,7 @@ import { ProviderLogo } from "@/components/ui/provider-logo";
 import { EventTypePill } from "@/components/facets/EventTypePill";
 import {
   attachBadge,
+  detailLineClass,
   getBadge,
   getEventDetail,
   getSummaryRows,
@@ -17,6 +19,7 @@ import {
 } from "@/lib/events";
 import { jsonText } from "@/lib/json-text";
 import { getProvider } from "@/lib/models";
+import { cn } from "@/lib/utils";
 import { SyntaxJson } from "@/components/ui/syntax-json";
 import type { AgentEvent } from "@/lib/types";
 import { ErrorEventDetails } from "./ErrorEventDetails";
@@ -64,12 +67,25 @@ export function EventRow({
 }: EventRowProps) {
   const badge = isAttachment ? attachBadge : getBadge(event.event_type);
   const detail = getEventDetail(event);
+  const detailsId = useId();
   return (
     <div>
-      <div
-        className="flex h-8 cursor-pointer items-center gap-2 px-3 transition-colors hover:bg-surface-hover"
+      <button
+        type="button"
+        className={cn(
+          "flex w-full cursor-pointer items-center gap-2 px-3 text-left transition-colors hover:bg-surface-hover",
+          // A browser does not let the mouse select a button's text by
+          // itself; a row's line is worth copying.
+          "select-text",
+          "focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent)",
+          // A signal's line may take more than one (see detailLineClass).
+          event.event_type === "session_signal" ? "min-h-8 py-1" : "h-8",
+        )}
         style={{ borderBottom: "1px solid var(--border-subtle)" }}
         onClick={() => onToggleExpand(event.id)}
+        aria-expanded={isExpanded}
+        // Names the details only while they are on the page.
+        aria-controls={isExpanded ? detailsId : undefined}
         // Generic ``event-row`` testid stays for the existing E2E
         // suite. New per-type testids pin a
         // specific shape so T14/T15/T16 can locate exactly the
@@ -125,7 +141,7 @@ export function EventRow({
           <EventTypePill eventType={event.event_type} />
         )}
         <EventErrorIndicator event={event} />
-        {/* A line longer than the row gives way itself, with an ellipsis:
+        {/* A line longer than its room gives way itself, with an ellipsis:
             the logo and the streaming pill beside it keep their size. */}
         <span
           className="flex-1 min-w-0 text-[13px] flex items-center gap-1"
@@ -137,18 +153,21 @@ export function EventRow({
             event.model && (
               <ProviderLogo provider={getProvider(event.model)} size={12} className="shrink-0" />
             )}
-          <span className="truncate" data-testid="event-row-detail">{detail}</span>
+          <span className={detailLineClass(event.event_type)} data-testid="event-row-detail">
+            {detail}
+          </span>
           <StreamingPill event={event} />
         </span>
         <span
           className="w-[72px] shrink-0 text-right font-mono text-[11px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           {new Date(event.occurred_at).toLocaleTimeString()}
         </span>
-      </div>
+      </button>
       {isExpanded && (
         <ExpandedEvent
+          id={detailsId}
           event={event}
           onViewPrompts={
             // A signal's text renders inline below; the Prompts tab
@@ -277,10 +296,13 @@ export function StreamingPill({ event }: { event: AgentEvent }) {
  * Timeline tab uses.
  */
 export function ExpandedEvent({
+  id,
   event,
   onViewPrompts,
   onOpenDetail,
 }: {
+  /** The element's id, for the row that says it controls it. */
+  id?: string;
   event: AgentEvent;
   onViewPrompts?: () => void;
   onOpenDetail?: () => void;
@@ -306,6 +328,7 @@ export function ExpandedEvent({
       : null;
   return (
     <div
+      id={id}
       className="px-3 py-2.5"
       style={{
         background: "var(--bg)",
@@ -317,7 +340,7 @@ export function ExpandedEvent({
           <div key={key} className="contents">
             <span
               className="text-[11px]"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: "var(--muted-text)" }}
             >
               {key}
             </span>

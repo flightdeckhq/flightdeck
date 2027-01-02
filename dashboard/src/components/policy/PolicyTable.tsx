@@ -86,7 +86,7 @@ export function PolicyTable({ policies, onEdit, onDelete, onCreate, loading }: P
         <p style={{ color: "var(--text)", fontSize: 15, fontWeight: 500, marginBottom: 4 }}>
           No policies configured
         </p>
-        <p style={{ color: "var(--text-muted)", fontSize: 13, marginBottom: 16, textAlign: "center", maxWidth: 360 }}>
+        <p style={{ color: "var(--muted-text)", fontSize: 13, marginBottom: 16, textAlign: "center", maxWidth: 360 }}>
           Create a policy to start enforcing token budgets across your agent fleet.
         </p>
         {onCreate && (
@@ -106,7 +106,7 @@ export function PolicyTable({ policies, onEdit, onDelete, onCreate, loading }: P
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
-            <tr className="border-b border-border text-left text-text-muted">
+            <tr className="border-b border-border text-left text-(--muted-text)">
               <th className="px-3 py-2 font-medium">Scope</th>
               <th className="px-3 py-2 font-medium">Scope value</th>
               <th className="px-3 py-2 font-medium">Token limit</th>
@@ -142,7 +142,7 @@ export function PolicyTable({ policies, onEdit, onDelete, onCreate, loading }: P
                       : "\u2014"}
                   </td>
                   <td className="px-3 py-2 text-text">{formatPct(p.block_at_pct)}</td>
-                  <td className="px-3 py-2 text-text-muted">{relativeTime(p.created_at)}</td>
+                  <td className="px-3 py-2 text-(--muted-text)">{relativeTime(p.created_at)}</td>
                   <td className="flex gap-1 px-3 py-2">
                     <Button variant="ghost" size="sm" onClick={() => onEdit(p)}>
                       Edit
@@ -166,7 +166,7 @@ export function PolicyTable({ policies, onEdit, onDelete, onCreate, loading }: P
       <Dialog open={deleteTarget != null} onOpenChange={() => setDeleteTarget(null)}>
         <DialogContent className="max-w-sm">
           <DialogTitle>Delete this policy?</DialogTitle>
-          <p className="mt-2 text-xs text-text-muted">
+          <p className="mt-2 text-xs text-(--muted-text)">
             This will remove the token policy for{" "}
             <span className="text-text">
               {deleteTarget?.scope === "org"

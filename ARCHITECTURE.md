@@ -12720,7 +12720,8 @@ lanes (see SwimLane).
   leaves the window while its later one stays is then ordered by the
   later one. There is no overflow lane. An agent with no run in the
   window shows its heading and one line, "No runs in this window", in
-  `--text-muted` as the dashboard's other empty states (the Live
+  `--muted-text` (in `--text` in a sub-agent's group, whose tint is too
+  dark for it) as the dashboard's other empty states (the Live
   feed's "Waiting for events…", the swimlane's "No agents connected").
 - **Sizing.** The lanes share the height of the modal's scroll
   viewport that the rest of the Timeline (time axis, ALL row, AGENTS
@@ -13204,9 +13205,11 @@ and the `agent_type` badge); a run badge (the 8-char `session_id`
 prefix); the event-type icon; the MODEL cell (provider logo,
 model, and a framework pill — rendered only for LLM events that
 carry a model); the humanized event detail string
-(`lib/events.ts::getEventDetail`) with a trailing prompt-capture
-indicator on events whose `has_content` is set; and a status
-chip. The `framework` / `client_type` / `agent_type` values are
+(`lib/events.ts::getEventDetail`), on one line that ends in an
+ellipsis where it does not fit, except a signal's, which takes up to
+four (there and in the run drawer's rows), with a trailing
+prompt-capture indicator on events whose `has_content` is set; and a
+status chip. The `framework` / `client_type` / `agent_type` values are
 joined onto each event from its `sessions` row by `GET /v1/events`.
 Default sort is newest-first; pagination defaults to page size 50.
 A full-width search bar at the top of the page filters events
@@ -13239,7 +13242,9 @@ runtime-context dims sourced from `sessions.context`: `os`,
 `arch`, `hostname` (URL param `host`), `user`, `git_branch`,
 `git_repo`, `orchestration`, `python_version`, `process_name`.
 Each chip's count comes from the `/v1/events` facet-count query
-(`facets=true`), computed over the active filter set. Each chip
+(`facets=true`), computed over the active filter set. An AGENT chip
+gives the agent's name a line of its own and puts its badges under
+it, as the Fleet sidebar does. Each chip
 also carries a per-dimension icon: a provider logo on MODEL, a
 `FrameworkPill` on FRAMEWORK, the `ClientTypePill` + `agent_type`
 badge on AGENT, the colored `EventTypePill` on EVENT TYPE +
@@ -13343,6 +13348,21 @@ by what it opened:
   "Run" with the short id, `tabindex="-1"`), and Tab goes on to its
   first control. Only when focus was in the drawer or in its Stop
   dialog: a switch made from the page behind it leaves focus there.
+- Closing the drawer returns it to the last control outside the drawer
+  that had it and is still on the page: the one that opened the drawer
+  (an Events run badge, a run glyph, a row of the Runs tab), or, when
+  that one closed as the drawer opened (the event drawer's "View entire
+  run →"), the one before it. Focus outside the drawer stays there.
+
+A row of the Timeline, and of a run's recent events in the Sub-agents
+tab, is a button: Tab reaches it, Enter and Space expand and fold it,
+and `aria-expanded` and `aria-controls` say whether its details are open
+and which element they are.
+
+A run returned to before its panel has slid out gets that same panel
+back. The drawer finds its tabs and its scroll container in the open
+run's panel each time it needs them, and starts the run's view at its
+top, so a quick return behaves as a slow one.
 
 The drawer reads its run through its own fetch (`useSession`), once more
 each time it opens the run or switches to it. Until that answer arrives
@@ -13882,12 +13902,14 @@ room to drag wider for verbose sub-agent role strings; below the
 width at which a given name fits, the agent-name link
 ellipsis-truncates with an always-on `title` tooltip.
 
-A drag handle is rendered absolutely on the right edge of the
-inner content div, full-height so it stays grabbable as flavor
-rows scroll past. The handle is a transparent 10px-wide
-hit-area positioned at `left: leftPanelWidth - 5` so the 10-px
-grab strip straddles the column's right border without
-displacing the visible 1-px column edge; on hover, the strip
+A drag handle is rendered on the label column's right edge,
+full-height so it stays grabbable as flavor rows scroll past. The
+handle is a transparent 10px-wide hit-area, sticky at
+`left: leftPanelWidth - 5` so the 10-px grab strip straddles the
+column's right border without displacing the visible 1-px column
+edge. Like the column it is sticky, so where the swimlane is wider
+than its view and scrolls sideways (Fleet at 1440 px) the handle
+stays on the edge; on hover, the strip
 fills with `var(--accent)` to surface the affordance. The drag
 binds `pointermove` + `pointerup` + `pointercancel` listeners
 on `document` rather than `mousemove`/`mouseup` so Firefox's
@@ -14443,6 +14465,32 @@ own hue), or an alias of the
 hue where the hue already does, so both themes define the same set. The
 hue tokens (`--text-muted`, `--accent`, `--event-llm`, ...) stay as they
 are for badges' tints and borders, charts, swimlanes and icons.
+
+Secondary text (labels, counts, notes, help text, timestamps, empty
+states, a chart's axis labels) takes `--muted-text` on every page. On a
+tint too dark for it, it takes `--text`: the count of an active filter in
+the Events and the Agents sidebar, the agent type on a sub-agent's
+swimlane row, the model, tokens and marker texts of a sub-agent's or a
+lit lane in the per-agent modal, the line of a sub-agent's group there
+with no run in the window, and the run id and time of a lit row in that
+modal's Live feed. The tint of a selected value in Fleet's CONTEXT
+list is lighter, and its count keeps `--muted-text` (4.71:1). Two places
+are left under 4.5:1, both on the Agents page, where `--muted-text` sits
+on a ground darker than the surfaces above: the grey text of a
+sub-agent's tinted row (4.43:1 in the light theme) and the `lone` pill
+(4.47:1 in the light theme, and about 4:1 while its row is hovered, in
+both themes). `--text-muted`, which reads at 2.6:1 on the
+light theme's white, colours icons and icon-only buttons, tints, a
+chart's series and axis lines, and the dot of an unknown state. No
+element gives it to text:
+`dashboard/tests/unit/secondary-text-colour.test.tsx` reads `src/` for
+each use of it and fails on one that is not on its list. It reaches text
+only in the charts, where recharts draws a legend's labels and a
+tooltip's lines in their series' colours unless told otherwise: the
+legends of Token Usage Over Time and Estimated Cost, grouped by anything
+but the provider (every sixth series has this hue), and the tooltip over
+a series that has it. The search palette's chip of an active run has the
+run drawer's state badge's tint and label colour.
 
 An event-type badge (`getBadge` in `lib/events.ts`: the type's hue as a
 15% tint and a 30% border) draws its label in the type's badge text
@@ -17721,8 +17769,14 @@ deep-links and browser back/forward survive.
   what the preview leaves out: a deny entry for the name a server
   reports, which the sensor applies too (see Identity model).
 - **Audit trail.** Calls `GET /:flavor/audit-log`. Paginated
-  table with filters by event_type, actor, date range. Each
-  row expands to reveal the full payload JSON.
+  table with filters by event_type, actor, date range. The record
+  holds the actor's access token by id alone, so the Actor column
+  takes the token's name from `GET /v1/access-tokens`, and shows
+  `token id` and the id's first eight characters when that list does
+  not answer or does not hold it; a change whose token was revoked
+  since has no actor left in the record and shows a dash. The
+  Summary column says the change, and what the policy holds since,
+  in a sentence. Each row expands to reveal the full payload JSON.
 
 #### MCP server policy decision rendering (SessionDrawer)
 

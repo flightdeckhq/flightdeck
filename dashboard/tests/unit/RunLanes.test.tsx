@@ -15,6 +15,15 @@ import {
   RUN_LANE_HEADING_HEIGHT_PX,
   RUN_LANE_MIN_HEIGHT_PX,
 } from "@/lib/run-lane-layout";
+import {
+  AA_NORMAL_TEXT,
+  CHILD_LABEL_SURFACES,
+  CHILD_ROW_TINT,
+  labelRatio,
+  readThemeTokens,
+  textPaints,
+  THEMES,
+} from "./support/theme-contrast";
 
 // The per-agent modal draws an agent's row as run lanes: a heading with
 // the row's label strip, then one lane per run in the window, labelled
@@ -210,6 +219,60 @@ describe("RunLanes", () => {
     expect(within(label).getByTestId("swimlane-run-lane-status")).toHaveAttribute("data-state", "stale");
     expect(within(label).getByTestId("swimlane-run-lane-model")).toHaveTextContent("claude-opus-4-1");
     expect(within(label).getByTestId("swimlane-run-lane-tokens")).toHaveTextContent("12.3k tokens");
+  });
+
+  describe("text on a tinted lane", () => {
+    const LIT_TINT = "color-mix(in srgb, var(--accent) 10%, transparent)";
+    const inModal = CHILD_LABEL_SURFACES[1]!;
+    const tokens = readThemeTokens();
+    const expectReadable = (root: Element, tint: string, layers: readonly string[]) => {
+      for (const theme of THEMES) {
+        for (const { text, color } of textPaints(root)) {
+          expect(
+            labelRatio(tokens[theme], color, tint, { name: "", layers }),
+            `${theme}: ${text} over ${[...layers, tint].join(", ")}`,
+          ).toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
+        }
+      }
+    };
+    const runWithACall = () => {
+      const run = mkSession({ session_id: nextId("t"), tokens_used: 320 });
+      eventsCache.set(run.session_id, [mkEvent(run.session_id, "tool_call", -20 * S, { tool_name: "Bash" })]);
+      return run;
+    };
+    const textsOf = (root: Element) => textPaints(root).map((paint) => paint.text);
+
+    it("is readable on a sub-agent's, lit or not, in both themes", () => {
+      const run = runWithACall();
+      const runLink = createRunLink();
+      renderLanes([run], { topology: "child", laneHeight: RUN_LANE_MIN_HEIGHT_PX, runLink });
+      expectReadable(within(group()).getByTestId("swimlane-agent-type-badge"), CHILD_ROW_TINT, inModal.layers);
+      expect(textsOf(lanes()[0]!)).toEqual(
+        expect.arrayContaining(["claude-sonnet-4-5", "\u00b7", "320 tokens", "Bash"]),
+      );
+      expectReadable(lanes()[0]!, CHILD_ROW_TINT, inModal.layers);
+      act(() => runLink.set(run.session_id));
+      expectReadable(lanes()[0]!, LIT_TINT, [...inModal.layers, CHILD_ROW_TINT]);
+    });
+
+    it("is readable on a sub-agent's with no run in the window", () => {
+      renderLanes([], { topology: "child" });
+      const line = within(group()).getByTestId("swimlane-run-lanes-empty");
+      expect(textsOf(line)).toEqual(["No runs in this window"]);
+      expectReadable(line, CHILD_ROW_TINT, inModal.layers);
+    });
+
+    it("is readable on a lit lane of any other agent, which at rest has the secondary shade", () => {
+      const run = runWithACall();
+      const runLink = createRunLink();
+      renderLanes([run], { laneHeight: RUN_LANE_MIN_HEIGHT_PX, runLink });
+      const marker = within(lanes()[0]!).getByTestId("swimlane-marker-text");
+      const markerColor = () => textPaints(lanes()[0]!).find((paint) => paint.text === marker.textContent)!.color;
+      expect(markerColor()).toBe("var(--text-secondary)");
+      act(() => runLink.set(run.session_id));
+      expect(markerColor()).toBe("var(--text)");
+      expectReadable(lanes()[0]!, LIT_TINT, ["var(--surface)"]);
+    });
   });
 
   it("labels a run that switches models with the model of most of its calls", () => {

@@ -96,7 +96,7 @@ export function Settings() {
           <h2 className="text-[15px] font-semibold text-text">Access Tokens</h2>
           <Button onClick={() => setCreateOpen(true)}>Create Access Token</Button>
         </div>
-        <p className="mb-4 text-xs text-text-muted">
+        <p className="mb-4 text-xs text-(--muted-text)">
           Manage access tokens for connecting agents and services to Flightdeck.
         </p>
 
@@ -180,7 +180,7 @@ function AccessTokenTable({ tokens, loading, onChanged, onError }: TableProps) {
               className="text-left text-xs"
               style={{
                 background: "var(--surface)",
-                color: "var(--text-muted)",
+                color: "var(--muted-text)",
               }}
             >
               <th className="px-3 py-2 font-medium">Name</th>
@@ -197,7 +197,7 @@ function AccessTokenTable({ tokens, loading, onChanged, onError }: TableProps) {
               <tr>
                 <td
                   colSpan={5}
-                  className="px-3 py-8 text-center text-xs text-text-muted"
+                  className="px-3 py-8 text-center text-xs text-(--muted-text)"
                 >
                   No access tokens yet.
                 </td>
@@ -399,15 +399,15 @@ function TokenRow({ token, onChanged, onError }: TokenRowProps) {
       <td className="px-3 py-2">
         <span
           className="font-mono text-xs"
-          style={{ color: "var(--text-muted)" }}
+          style={{ color: "var(--muted-text)" }}
         >
           {token.prefix}
         </span>
       </td>
-      <td className="px-3 py-2 text-xs" style={{ color: "var(--text-muted)" }}>
+      <td className="px-3 py-2 text-xs" style={{ color: "var(--muted-text)" }}>
         {relativeTime(token.created_at)}
       </td>
-      <td className="px-3 py-2 text-xs" style={{ color: "var(--text-muted)" }}>
+      <td className="px-3 py-2 text-xs" style={{ color: "var(--muted-text)" }}>
         {relativeTime(token.last_used_at)}
       </td>
       <td className="px-3 py-2 text-right">
@@ -742,7 +742,7 @@ function CreatedStep({
         >
           <p
             className="mb-2 text-[11px] font-medium uppercase tracking-wide"
-            style={{ color: "var(--text-muted)" }}
+            style={{ color: "var(--muted-text)" }}
           >
             Usage
           </p>

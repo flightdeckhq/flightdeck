@@ -62,7 +62,7 @@ export function ErrorEventDetails({
           />
           <span
             className="text-[11px]"
-            style={{ color: "var(--text-muted)" }}
+            style={{ color: "var(--muted-text)" }}
           >
             Retryable
           </span>
@@ -116,7 +116,7 @@ function DetailRow({
     <>
       <span
         className="text-[11px]"
-        style={{ color: "var(--text-muted)" }}
+        style={{ color: "var(--muted-text)" }}
       >
         {label}
       </span>
@@ -138,7 +138,7 @@ function DetailRow({
  * the colour vocabulary stays consistent.
  */
 function RetryablePill({ value }: { value: boolean }) {
-  const colorVar = value ? "var(--status-active)" : "var(--text-muted)";
+  const colorVar = value ? "var(--status-active)" : "var(--muted-text)";
   return (
     <span
       className="inline-flex items-center rounded-sm font-mono text-[10px] font-semibold uppercase"

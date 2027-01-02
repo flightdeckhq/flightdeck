@@ -44,7 +44,7 @@ export function AccordionHeader({
           display: "inline-block",
           transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
           transition: "transform 150ms ease",
-          color: "var(--text-muted)",
+          color: "var(--muted-text)",
         }}
       >
         ▶

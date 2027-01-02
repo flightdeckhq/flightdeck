@@ -6459,7 +6459,11 @@ carries a display label and the defaults below:
 | `cursor` | Cursor | `coding` | `false` | no | `subscription` | yes |
 | `otlp` | OpenTelemetry | `production` | `false` | no | `metered` | yes |
 
-- **Label.** What the dashboard shows in the client pill and facets.
+- **Label.** What the dashboard shows in the client pill and facets. The
+  pill of each type that a client sends has a hue of its own, from the
+  theme's tokens: amber for Claude Code, cyan for the sensor, indigo for the
+  Claude Agent SDK, green for OpenCode and yellow for OpenTelemetry. The
+  reserved types share a muted pill.
 - **Expected `agent_type`.** What the client sends in normal use, and
   the pairing the test fixtures and the Fleet anomaly check assert.
   Ingestion validates `agent_type` and `client_type` each against its

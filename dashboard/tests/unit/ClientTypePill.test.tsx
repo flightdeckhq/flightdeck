@@ -6,6 +6,17 @@ import {
   CLIENT_TYPE_LABEL,
   ClientType,
 } from "@/lib/agent-identity";
+import { BADGE_ROW_SURFACES, TEXT_SAFE_FLOOR, THEMES, labelRatio, readThemeTokens, resolveColor, type Rgba } from "./support/theme-contrast";
+
+const TOKENS = readThemeTokens();
+
+/** A colour's hue, in degrees. */
+function hueOf({ r, g, b }: Rgba): number {
+  const max = Math.max(r, g, b);
+  const range = max - Math.min(r, g, b);
+  const sector = max === r ? (g - b) / range : max === g ? 2 + (b - r) / range : 4 + (r - g) / range;
+  return (sector * 60 + 360) % 360;
+}
 
 describe("ClientTypePill", () => {
   it("renders the Claude Code label with the claude-code amber brand colour", () => {
@@ -43,6 +54,49 @@ describe("ClientTypePill", () => {
     expect(claude.fg).not.toBe(sensor.fg);
     expect(claude.border).not.toBe(sensor.border);
   });
+
+  it("every client that sends events has a hue of its own, in both themes", () => {
+    const sending = [
+      ClientType.ClaudeCode,
+      ClientType.FlightdeckSensor,
+      ClientType.ClaudeAgentSdk,
+      ClientType.OpenCode,
+      ClientType.Otlp,
+    ];
+    // Amber and yellow are the closest pair, 18 degrees apart.
+    const APART = 15;
+    for (const theme of THEMES) {
+      const hues = sending.map((c) => hueOf(resolveColor(TOKENS[theme], CLIENT_TYPE_COLOR[c].fg)));
+      hues.forEach((hue, i) => {
+        for (const other of hues.slice(i + 1)) {
+          const gap = Math.abs(hue - other);
+          expect(Math.min(gap, 360 - gap), `${theme}: ${sending[i]}`).toBeGreaterThanOrEqual(APART);
+        }
+      });
+    }
+    // None is the muted treatment of a type that no client sends yet.
+    for (const c of sending) expect(CLIENT_TYPE_COLOR[c]).not.toEqual(CLIENT_TYPE_COLOR[ClientType.Codex]);
+  });
+
+  it.each([ClientType.ClaudeAgentSdk, ClientType.OpenCode, ClientType.Otlp])(
+    "the %s label reads on its tint on every row a pill sits in, in both themes",
+    (clientType) => {
+      const { fg, bg } = CLIENT_TYPE_COLOR[clientType];
+      // A sub-agent's swimlane row, whose tint lies over the page or a card.
+      const childRows = ["var(--bg)", "var(--surface)"].map((under) => ({
+        name: `a sub-agent's row over ${under}`,
+        layers: [under, "var(--swimlane-row-child-bg)"],
+      }));
+      const failures: string[] = [];
+      for (const theme of THEMES) {
+        for (const row of [...BADGE_ROW_SURFACES, ...childRows]) {
+          const ratio = labelRatio(TOKENS[theme], fg, bg, row);
+          if (ratio < TEXT_SAFE_FLOOR) failures.push(`${theme}, ${row.name}: ${ratio.toFixed(3)}:1`);
+        }
+      }
+      expect(failures).toEqual([]);
+    },
+  );
 
   it("honours the testId prop for sidebar / table callers", () => {
     const { getByTestId } = render(

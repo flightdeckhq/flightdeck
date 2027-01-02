@@ -133,14 +133,22 @@ export const CLIENT_TYPE_LABEL = Object.fromEntries(
  *                         analytics provider palette rather than any
  *                         SDK brand.
  *
- *   every other type    → the muted ``--text-secondary`` treatment,
- *                         because none of them has a brand colour (a
- *                         ``themes.css`` token) yet. Clients send
- *                         ``claude_agent_sdk``, ``opencode`` and
- *                         ``otlp`` today; ``codex``, ``copilot``,
- *                         ``gemini_cli`` and ``cursor`` have no
- *                         emitter yet, so they render only once a
- *                         client sends them.
+ *   claude_agent_sdk    → indigo, opencode → green, otlp → yellow:
+ *                         hues no other client type has, each far
+ *                         from the rest in both themes. Indigo keeps
+ *                         an Agent SDK run apart from Claude Code's
+ *                         amber, and green stands beside the violet
+ *                         CODING badge that OpenCode's rows carry. The
+ *                         tint and the border are an event type's hue
+ *                         and the label is that hue's badge text,
+ *                         which reads at 4.6:1 or better in both
+ *                         themes on every row a pill sits in, where
+ *                         the hue itself does not.
+ *
+ *   every other type    → the muted ``--text-secondary`` treatment:
+ *                         ``codex``, ``copilot``, ``gemini_cli`` and
+ *                         ``cursor`` have no emitter yet, so they
+ *                         render only once a client sends them.
  *
  * Adding a new client in the future means adding an entry here. Use
  * existing theme tokens rather than raw hex so dark/light theme
@@ -157,13 +165,22 @@ export interface ClientTypeColor {
   border: string;
 }
 
-/** The muted pill treatment for a client type that has no brand colour
- *  yet, whether or not a client sends it. */
+/** The muted pill treatment for a client type that no client sends yet. */
 const RESERVED_CLIENT_COLOR: ClientTypeColor = {
   bg: "color-mix(in srgb, var(--text-secondary) 14%, transparent)",
   fg: "var(--text-secondary)",
   border: "color-mix(in srgb, var(--text-secondary) 32%, transparent)",
 };
+
+/** A pill in the hue ``token``, its label in ``text``, that hue's shade for
+ *  text on its tint. */
+function tintedPill(token: string, text: string): ClientTypeColor {
+  return {
+    bg: `color-mix(in srgb, ${token} 15%, transparent)`,
+    fg: text,
+    border: `color-mix(in srgb, ${token} 35%, transparent)`,
+  };
+}
 
 export const CLIENT_TYPE_COLOR: Record<ClientType, ClientTypeColor> = {
   [ClientType.ClaudeCode]: {
@@ -176,13 +193,13 @@ export const CLIENT_TYPE_COLOR: Record<ClientType, ClientTypeColor> = {
     fg: "var(--chart-openai)",
     border: "color-mix(in srgb, var(--chart-openai) 35%, transparent)",
   },
-  [ClientType.ClaudeAgentSdk]: RESERVED_CLIENT_COLOR,
+  [ClientType.ClaudeAgentSdk]: tintedPill("var(--event-llm)", "var(--event-llm-badge-text)"),
   [ClientType.Codex]: RESERVED_CLIENT_COLOR,
   [ClientType.Copilot]: RESERVED_CLIENT_COLOR,
-  [ClientType.OpenCode]: RESERVED_CLIENT_COLOR,
+  [ClientType.OpenCode]: tintedPill("var(--success)", "var(--success-badge-text)"),
   [ClientType.GeminiCli]: RESERVED_CLIENT_COLOR,
   [ClientType.Cursor]: RESERVED_CLIENT_COLOR,
-  [ClientType.Otlp]: RESERVED_CLIENT_COLOR,
+  [ClientType.Otlp]: tintedPill("var(--warning)", "var(--warning-badge-text)"),
 };
 
 /**

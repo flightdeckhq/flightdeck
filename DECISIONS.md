@@ -2579,3 +2579,21 @@ model asks, and a process killed with SIGKILL during the tool loses it.
 **Rejected alternative:** sending the event at once and the outcome in a second message,
 folded in by call id (a new wire message, an update in both databases, an answer for an
 outcome that arrives first, a feed that replaces rows); a second event per run (breaks D189).
+
+## D363 -- The live stream is batched in the page, and the hub sends one message per notification
+
+**Date:** 2027-01-02
+**Decision:** the hub broadcasts each fleet notification as a message of its own, in the
+shape it had. The dashboard takes them in batches: every message, in order, one render per
+batch, then 250 ms to itself, or as long as the batch took if that is longer. The hub still
+drops a client whose queue of 64 messages is full. The queue comes on top of the connection's
+buffers, so only a client that stopped reading, or whose link is slower than the stream,
+fills it; a burst does not.
+**Why:** the render per message was the cost, not the message (about 0.1 ms to apply). In a
+burst of 2,050 events the slowest click took 0.3 s with batches and 7.7 to over 30 s without;
+in one of 8,000 the page took in every message, where the hub had dropped it after 2,336.
+**Rejected alternative:** the hub gathering each run's events per interval. It could do with
+three reads per run and interval instead of three per event, and send the session once for
+them, but it needs a new message shape, holds every client to one interval and alone still
+costs the page a render per busy run and interval. Reopen it when those reads load the
+database, or when slow links get dashboards dropped (measured on loopback only).

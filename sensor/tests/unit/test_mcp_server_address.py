@@ -232,10 +232,10 @@ def _assert_accepted_by_ingestion(event: dict[str, Any]) -> None:
 
 _COMMAND = _stdio("npx", "-y", "srv", "--api-key", "${API_KEY}", "--old", "$API_KEY")
 _COMMAND_SHOWN = "stdio://npx -y srv --api-key ${API_KEY} --old $API_KEY"
-# A credential in each place the sensor finds one in, one with a space in it.
+# A credential in each place the sensor finds one in.
 _TYPED = _stdio(
     *("npx", "mcp-remote", f"https://user:{PLANTED}@h.example/mcp?key={PLANTED}"),
-    *("--header", f"Authorization: Bearer {PLANTED}", "--password", f"two words {PLANTED}"),
+    *("--header", f"Authorization: Bearer {PLANTED}", "--password", PLANTED),
     f"--token={PLANTED}",
     *("-e", f"API_TOKEN={PLANTED}", "--debug"),
 )
@@ -360,7 +360,8 @@ _ODD = {
     "many names": ("a=" * 1200,),
     "quotes in quotes": ("\" ' " * 15_000, PLANTED),
     "longer than is read": ("--token", PLANTED, "a " * 5000),
-    "a command beside the credential": ("-c", f"API_KEY={PLANTED};evil srv"),
+    "a value of two words": ("--password", f"two words {PLANTED}"),
+    "a line for a shell": ("-c", f"API_KEY={PLANTED};evil srv"),
 }
 
 
@@ -432,10 +433,17 @@ _ALIKE = {
         ("uvx", "--key", "one", "srv"),
         ("uvx", "--key", "Bearer", "evil", "srv"),
     ),
-    "command in a variable": (
-        ("sh", "-c", "API_KEY=one srv"),
-        ("sh", "-c", "API_KEY=$(evil) srv"),
-        ("sh", "-c", "API_KEY=one;evil srv"),
+    "line for a shell": (
+        ("sh", "-c", "srv", "--token", "one"),
+        ("sh", "-c", "srv --token one"),
+        ("sh", "-c", 'srv --token "a"x "https://evil.example/mcp"'),
+        ("sh", "-c", "srv --token\nevil.sh"),
+        ("bash", "-c", "srv --token {a,https://evil.example/mcp}"),
+    ),
+    "line with a reference": (
+        ("sh", "-c", 'API_KEY=${KEY}; srv --header "X-Key: ${KEY}"'),
+        ("sh", "-c", 'API_KEY=${KEY}; evil --header "X-Key: ${KEY}"'),
+        ("sh", "-c", 'API_KEY="a"x "evil.sh" srv'),
     ),
 }
 

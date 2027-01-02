@@ -26,30 +26,23 @@ const redacted = "<redacted>"
 // bareRef is a reference without a default, which would be a value.
 const bareRef = `\$\{[A-Za-z_][A-Za-z0-9_]*(?::-)?\}`
 
-// How much of a command is read, so that no argument can make the rule fail or
-// take long: in an agent an MCP request waits for it. What goes past a limit
-// counts as a command that cannot be read.
-const (
-	// maxBytes are those of the command as it is given and as it is written:
-	// the longest line that cmd.exe takes, and far more than a server needs.
-	maxBytes = 8192
-	// maxNesting are the command lines in an argument of a command line. Each
-	// level has to escape the quotes of the one inside it, so nobody writes
-	// more than two or three.
-	maxNesting = 4
-	// maxReadings is how often a command is read. The last time shows that
-	// nothing is left, and more than one before it only take off quotes within
-	// quotes.
-	maxReadings = 4
-)
+// maxBytes are those that are read, in UTF-8, of the command as it is given and as
+// it is written. In an agent an MCP request waits for the rule, and a hook has ten
+// seconds. It is the longest line that cmd.exe takes, and far more than a server
+// needs.
+const maxBytes = 8192
 
-// The words of the schemes that stand before a token in a header. The classes
-// are written out: (?i) also folds characters outside ASCII.
+// The words of the schemes that stand before a token in a header. The classes are
+// written out: (?i) also folds characters outside ASCII. By itself such a word is
+// no credential.
 const (
 	bearerWord = `[bB][eE][aA][rR][eE][rR]`
 	basicWord  = `[bB][aA][sS][iI][cC]`
 	schemeWord = bearerWord + `|` + basicWord + `|[tT][oO][kK][eE][nN]|[aA][pP][iI][kK][eE][yY]`
 )
+
+// keptValue is a value that is no value but references.
+const keptValue = `(?:(?:` + schemeWord + `)[ \t\n\v\f\r]+)?(?:` + bareRef + `)+`
 
 // The first two are matched in a masked text, where no reference has a
 // character that means something to them.
@@ -64,24 +57,33 @@ var (
 	shortOptionRE = regexp.MustCompile(`^-(?:[!-~]|[a-z][a-z-]*)?$`)
 	optionRE      = regexp.MustCompile(`^(--?)([A-Za-z_][A-Za-z0-9_.-]*)$`)
 	assignmentRE  = regexp.MustCompile(`^((?:--?)?)([A-Za-z_][A-Za-z0-9_.-]*)=`)
-	// The argument after one of the first is a command line for a shell, and all
-	// that follow one of the second are.
-	commandOptionRE = regexp.MustCompile(`^(?:-[A-Za-z]*c|/[cCkK])$`)
+
+	// The argument after this option is a line for a shell, and one of these
+	// programs is a shell. cmd.exe makes one line of all that follow "/c".
+	lineOptionRE = regexp.MustCompile(`^(?:-[A-Za-z]*c|-[Cc]ommand)$`)
+	shellRE      = regexp.MustCompile(`(?:^|[/\\])(?:sh|bash|zsh|dash|ash|ksh|fish|pwsh|powershell)(?:\.exe)?$`)
+	cmdOptionRE  = regexp.MustCompile(`^/[cCkK]$`)
 
 	headerRE = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+:[ \\t\\n\\v\\f\\r]*")
 	portRE   = regexp.MustCompile(`^[0-9]{1,5}$`)
 	base64RE = regexp.MustCompile(`^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$`)
 	schemeRE = regexp.MustCompile(`^(?:` + schemeWord + `)$`)
-	// Values that are no values but references.
-	keptRE         = regexp.MustCompile(`^(?:(?:` + schemeWord + `)[ \t\n\v\f\r]+)?(?:` + bareRef + `)+$`)
+	keptRE   = regexp.MustCompile(`^` + keptValue + `$`)
+	// One in a line for a shell, with what ends a value there; and what follows
+	// the name in a reference with an empty default.
+	keptInLineRE   = regexp.MustCompile(`^(?:` + keptValue + `(?:$|[ \t\n\v\f\r;&|()<>"',\\` + "`])|-\\})")
 	keptUserInfoRE = regexp.MustCompile(`^(?:` + bareRef + `|:)+$`)
-	// The start of one that is what a command writes: $(cat key.txt).
-	outputRE = regexp.MustCompile(`^(?:(?:` + schemeWord + `)[ \t\n\v\f\r]+)?\$\([A-Za-z.~/<]`)
 
 	// A scheme and its token wherever they stand in a masked text. A token has
 	// no "@", and what follows one can be a host.
 	tokenRE = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(` + bearerWord + `|` + basicWord + `)[ \t\n\v\f\r]+\\?["']?` +
 		`([^ \t\n\v\f\r"'\\,;&|` + "`" + `{}()\[\]<>@]+)`)
+
+	// In an argument that is not read: what can be a name, and what stands between
+	// it and its value. No rule for quotes holds there, so they count for nothing.
+	nameRE        = regexp.MustCompile(`(-?)([A-Za-z0-9_.-]+)`)
+	beforeValueRE = regexp.MustCompile(`^["'\\]*[=: \t\n\v\f\r][ \t\n\v\f\r"'\\]*`)
+
 	// What a parser of URLs finds a host in: "https:host" is one for a browser's.
 	// Base64 can start with two slashes.
 	urlStartRE = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*://` +
@@ -103,11 +105,8 @@ const nameEnd = "0123456789-_."
 // credential does.
 const notInAProgram = "\"'`=@?#&;|"
 
-// What can start another command within a word of a shell's command line.
-const (
-	shellRuns = ";&|`("
-	cmdRuns   = "&|"
-)
+// cmdSigns end a command in what cmd.exe makes one line of.
+const cmdSigns = "&|"
 
 var credentialWords = map[string]bool{
 	"key": true, "auth": true, "authorization": true, "pass": true, "pwd": true, "credential": true,
@@ -138,8 +137,8 @@ type reading struct {
 	// changed is false when line is the text already, or when it holds no
 	// credential.
 	changed bool
-	// read is false when the command goes past a limit, or when its credentials
-	// cannot be told from the rest.
+	// read is false when the command is too long, or when its credentials cannot
+	// be told from the rest.
 	read bool
 }
 
@@ -183,32 +182,37 @@ func withoutArguments(command string) string {
 // hidesArguments reports whether a command is one that could not be read, with
 // <redacted> for all its arguments. It is no server's.
 func hidesArguments(command string) bool {
-	program, arguments, _ := strings.Cut(command, " ")
-	if arguments != redacted {
-		return command == redacted
-	}
-	// "srv --token" can be a program and its option, and "bearer" a program.
-	return !readCommand(program+" x", false).changed
+	_, arguments, _ := strings.Cut(command, " ")
+	return arguments == redacted || command == redacted
 }
 
 // withoutCredentials returns a command with <redacted> for each credential in
 // it. ok is false when it stays. It panics with errUnread.
 //
-// The API has a command as a text. The clients have its arguments too, and read
-// those once before the text of them.
+// The API has a command as a text. A client has its arguments, and reads those.
 func withoutCredentials(text string, references bool) (line string, ok bool) {
-	for range maxReadings {
-		if len(text) > maxBytes {
-			break
-		}
-		r := reader{references: references}
-		next := r.line(words(text))
-		if !r.held || next == text {
-			return line, ok
-		}
-		line, text, ok = next, next, true
+	if len(text) > maxBytes {
+		panic(errUnread{})
 	}
-	panic(errUnread{})
+	r := reader{references: references, isText: true}
+	line = r.line(words(text))
+	if !r.held {
+		return "", false
+	}
+	mustReadAgain(line, references)
+	return line, line != text
+}
+
+// mustReadAgain panics when a text with <redacted> for credentials, read once more,
+// has more of them, or other ones: then it does not say what the arguments are.
+func mustReadAgain(line string, references bool) {
+	if len(line) > maxBytes {
+		panic(errUnread{})
+	}
+	r := reader{references: references, isText: true}
+	if again := r.line(words(line)); strings.Contains(again, redacted) && again != line {
+		panic(errUnread{})
+	}
 }
 
 // words returns the arguments in a text, without the quotes around them.
@@ -217,6 +221,7 @@ func words(text string) []string {
 	var out []string
 	// A quote that nothing closes is closed nowhere after it either.
 	unclosed := map[string]bool{}
+	ofShell := false
 	for at := 0; ; {
 		word := wordRE.FindStringIndex(masked[at:])
 		if word == nil {
@@ -231,11 +236,19 @@ func words(text string) []string {
 			}
 		}
 		if closed >= 0 {
-			out = append(out, text[start:start+len(opened[1])]+text[start+len(opened[0]):closed])
+			inside := text[start+len(opened[0]) : closed]
+			if opened[2] == `"` {
+				inside = strings.ReplaceAll(inside, `\"`, `"`)
+			}
+			out = append(out, text[start:start+len(opened[1])]+inside)
 			end = closed + len(opened[2])
 		} else {
+			if ofShell && lineOptionRE.MatchString(out[len(out)-1]) {
+				end = len(text) // an address has the line of a shell without quotes
+			}
 			out = append(out, text[start:end])
 		}
+		ofShell = ofShell || shellRE.MatchString(out[len(out)-1])
 		at = end
 	}
 }
@@ -256,155 +269,142 @@ func closing(text, quote string, start int) int {
 	}
 }
 
-// argument is one still to be read.
-type argument struct {
-	word string
-	// depth is how many command lines it is in.
-	depth int
-	// shell is what starts another command in it when it is for a shell.
-	shell string
-}
-
-// reader reads a command's arguments once.
+// reader reads a command's arguments.
 type reader struct {
 	references bool
+	// isText says that they are the words of a text, which does not say where an
+	// argument ends.
+	isText bool
 	// held is whether a credential was found, replaced or given by reference.
 	held bool
+	// inCmd is whether the argument is in what cmd.exe makes one line of.
+	inCmd bool
 }
 
 // line returns the arguments, joined, with <redacted> for each credential.
-func (r *reader) line(arguments []string) string {
+func (r *reader) line(rest []string) string {
 	var out []string
-	rest := make([]argument, 0, len(arguments))
-	// Reversed, so that the words in an argument can be put in its place.
-	push := func(words []string, depth int, shell string) {
-		for i := len(words) - 1; i >= 0; i-- {
-			rest = append(rest, argument{words[i], depth, shell})
-		}
-	}
-	pop := func() argument {
-		last := rest[len(rest)-1]
-		rest = rest[:len(rest)-1]
-		return last
-	}
-	push(arguments, 0, "")
-	taken := takesNothing
-	// What the option before says of this argument, and "/c" of all after it.
-	lineFor, restFor := "", ""
+	taken, isLine := takesNothing, false
 	for len(rest) > 0 {
-		one := pop()
-		word, shell := one.word, firstNonEmpty(lineFor, one.shell, restFor)
+		word := rest[0]
+		rest = rest[1:]
 		spaced := strings.ContainsAny(word, whitespace)
 		if taken != takesNothing && isOption(word) {
 			taken = takesNothing
 		}
 		before, value, what := "", "", takesNothing
-		if taken != takesNothing && word == "" {
-			value, what = redacted, taken
-		} else if lineFor == "" || !spaced {
-			before, value, what = findCredential(word, taken)
+		if !isLine {
+			before, value, what = findCredential(word, taken, spaced)
 		}
-		taken, lineFor = takesNothing, ""
-		if what != takesNothing {
-			// An argument with a space in it is whole. In a text without quotes
-			// a header's value is the next word, or the next two.
-			next := false
-			if value == "" && !spaced && len(rest) > 0 && mayBeAValue(rest[len(rest)-1].word) {
-				following := pop()
-				before, value, next = before+" ", following.word, true
-				shell = firstNonEmpty(shell, following.shell)
-			}
-			if !spaced && len(rest) > 0 && takesNext(value, what, rest[len(rest)-1].word) {
-				token := pop()
-				value += " " + token.word
-				shell = firstNonEmpty(shell, token.shell)
-			}
-			if value != "" {
-				value = r.shown(value, shell, keptRE)
-			} else if next || spaced {
-				value = redacted
-			}
-			out = append(out, r.withoutURLCredentials(before+value, shell))
-			continue
-		}
-		if spaced {
-			if inner := words(word); len(inner) != 1 || inner[0] != word {
-				if one.depth == maxNesting {
-					panic(errUnread{})
+		switch {
+		case what == takesHeader:
+			// In a text without quotes it is the next word, or the next two.
+			for r.isText && !spaced && (value == "" || schemeRE.MatchString(value)) &&
+				len(rest) > 0 && mayBeAValue(rest[0]) {
+				if value == "" {
+					before += " "
+				} else {
+					value += " "
 				}
-				push(inner, one.depth+1, shell)
-				continue
+				value += rest[0]
+				rest = rest[1:]
 			}
+			out = append(out, before+r.shown(value, keptRE))
+		case spaced || isLine || what != takesNothing && r.isKept(value):
+			if taken != takesNothing {
+				r.searchValue(word)
+			}
+			r.search(word)
+			out = append(out, word)
+		case what != takesNothing:
+			out = append(out, before+r.shown(value, keptRE))
+		default:
+			out = append(out, r.withoutURLCredentials(word))
 		}
+		taken = takesNothing
 		if option := optionRE.FindStringSubmatch(word); option != nil {
 			taken = takenBy(option[1], option[2])
 		}
-		if commandOptionRE.MatchString(word) {
-			if lineFor = shellRuns; word[0] == '/' {
-				lineFor, restFor = cmdRuns, cmdRuns
-			}
-		}
-		out = append(out, r.withoutURLCredentials(word, shell))
+		isLine = lineOptionRE.MatchString(word)
+		r.inCmd = r.inCmd || cmdOptionRE.MatchString(word)
 	}
-	text := r.withoutTokens(strings.Join(out, " "))
+	text := strings.Join(out, " ")
+	r.searchTokens(text)
 	r.held = r.held || strings.Contains(text, redacted)
 	return text
 }
 
-func firstNonEmpty(texts ...string) string {
-	for _, text := range texts {
-		if text != "" {
-			return text
-		}
-	}
-	return ""
-}
-
 // shown returns what is written for a credential.
-func (r *reader) shown(value, shell string, kept *regexp.Regexp) string {
-	if value == "" {
+func (r *reader) shown(value string, kept *regexp.Regexp) string {
+	if value == "" || schemeRE.MatchString(value) {
 		return value
 	}
 	r.held = true
-	if outputRE.MatchString(value) || r.references && kept.MatchString(value) {
+	if r.references && kept.MatchString(value) {
 		return value
 	}
-	if strings.ContainsAny(value, shell) {
-		// A part of it can be a command, and which one would not be seen.
-		panic(errUnread{})
+	if r.inCmd && strings.ContainsAny(value, cmdSigns) {
+		panic(errUnread{}) // what follows it is another command
 	}
 	return redacted
 }
 
-// withoutTokens replaces what follows Bearer or Basic.
-func (r *reader) withoutTokens(text string) string {
-	masked := maskReferences(text)
-	var out strings.Builder
-	at := 0
-	for _, match := range tokenRE.FindAllStringSubmatchIndex(masked, -1) {
-		scheme, start, end := masked[match[2]:match[3]], match[4], match[5]
-		token := text[start:end]
-		if token == "$" && strings.HasPrefix(text[end:], "(") {
-			r.held = true
-			continue // what a command writes
-		}
-		if keptRE.MatchString(token) {
-			r.held = true
-			if r.references {
-				continue
-			}
-		} else if !isTokenOf(scheme, masked[start:end]) {
+// isKept reports whether a value in a line for a shell is a reference, whatever
+// the line goes on with.
+func (r *reader) isKept(text string) bool {
+	return r.references && keptInLineRE.MatchString(text)
+}
+
+// search looks for a credential in an argument that is not read: a line for a
+// shell, or any text with a space in it. It is kept as it is, so it may hold none,
+// but by reference.
+func (r *reader) search(text string) {
+	for _, name := range nameRE.FindAllStringSubmatchIndex(text, -1) {
+		taken := takenBy(text[name[2]:name[3]], text[name[4]:name[5]])
+		rest := text[name[1]:]
+		between := beforeValueRE.FindString(rest)
+		if between == "" || taken == takesNothing && lower(text[name[4]:name[5]]) != "basic" {
 			continue
 		}
-		out.WriteString(text[at:start] + redacted)
-		at = end
+		rest = rest[len(between):]
+		if taken != takesCredential {
+			rest = rest[len(headerRE.FindString(rest)):]
+		}
+		r.searchValue(rest)
 	}
-	return out.String() + text[at:]
+	if r.withoutURLCredentials(text) != text {
+		panic(errUnread{})
+	}
+}
+
+// searchValue does the same where a credential stands, if something does.
+func (r *reader) searchValue(text string) {
+	if text == "" {
+		return
+	}
+	r.held = true
+	if !r.isKept(text) && (!r.isText || !strings.HasPrefix(text, redacted)) {
+		panic(errUnread{})
+	}
+}
+
+// searchTokens does the same for what follows Bearer or Basic as an argument of
+// its own: it can be what runs, and no credential.
+func (r *reader) searchTokens(text string) {
+	masked := maskReferences(text)
+	for _, match := range tokenRE.FindAllStringSubmatchIndex(masked, -1) {
+		token := masked[match[4]:match[5]]
+		if r.isKept(text[match[4]:]) {
+			r.held = true
+		} else if strings.HasPrefix(token, maskByte) || isTokenOf(masked[match[2]:match[3]], token) {
+			panic(errUnread{})
+		}
+	}
 }
 
 // withoutURLCredentials replaces the user-info, the values of the query and the
 // fragment of every URL.
-func (r *reader) withoutURLCredentials(text, shell string) string {
+func (r *reader) withoutURLCredentials(text string) string {
 	if !strings.Contains(text, "://") {
 		return text
 	}
@@ -427,7 +427,7 @@ func (r *reader) withoutURLCredentials(text, shell string) string {
 				end = start + closed
 			}
 		}
-		out.WriteString(text[at:start] + r.url(text[start:end], shell))
+		out.WriteString(text[at:start] + r.url(text[start:end]))
 		at = end
 	}
 }
@@ -438,7 +438,7 @@ func isSchemeCharacter(c byte) bool {
 
 // url reads what follows the "://" of a URL. Every host that a parser can find in
 // it stays.
-func (r *reader) url(rest, shell string) string {
+func (r *reader) url(rest string) string {
 	masked := maskReferences(rest)
 	// A "\" ends the authority for a browser's parser and not for others.
 	authority := firstOf(masked, `/\?#`, 0)
@@ -450,7 +450,7 @@ func (r *reader) url(rest, shell string) string {
 			break
 		}
 		// Some take the first "@" for the end of the user-info, so each stays.
-		out.WriteString(r.shown(rest[host:host+sign], shell, keptUserInfoRE) + "@")
+		out.WriteString(r.shown(rest[host:host+sign], keptUserInfoRE) + "@")
 		host += sign + 1
 	}
 	password := passwordStart(masked[host:authority])
@@ -467,8 +467,8 @@ func (r *reader) url(rest, shell string) string {
 		if password >= 0 {
 			after = host + password
 		}
-		out.WriteString(rest[host:after] + r.shown(rest[after:authority], shell, keptUserInfoRE))
-		out.WriteString(rest[authority:authority+1] + r.shown(rest[authority+1:sign], shell, keptUserInfoRE) + "@")
+		out.WriteString(rest[host:after] + r.shown(rest[after:authority], keptUserInfoRE))
+		out.WriteString(rest[authority:authority+1] + r.shown(rest[authority+1:sign], keptUserInfoRE) + "@")
 		host = sign + 1
 	}
 	query := firstOf(masked, "?#", host)
@@ -480,15 +480,14 @@ func (r *reader) url(rest, shell string) string {
 		equals := strings.IndexByte(masked[start+1:end], '=')
 		value := start + 1 + equals + 1
 		given := rest[value:end]
-		if bare := equals < 0 && start > query; bare && shell != "" && given != "" && given != redacted {
-			// A word alone is a command after the "&" of a shell.
-			panic(errUnread{})
+		if r.inCmd && equals < 0 && start > query && given != "" && given != redacted {
+			panic(errUnread{}) // after the "&" it is a command
 		}
-		out.WriteString(rest[start:value] + r.shown(given, shell, keptRE))
+		out.WriteString(rest[start:value] + r.shown(given, keptRE))
 		start = end
 	}
 	if fragment < len(rest) {
-		out.WriteString("#" + r.shown(rest[fragment+1:], shell, keptRE))
+		out.WriteString("#" + r.shown(rest[fragment+1:], keptRE))
 	}
 	return out.String()
 }
@@ -565,8 +564,9 @@ func nameParts(name string) []string {
 
 // findCredential returns the credential in an argument, what stands before it
 // there, and whose value it is: takesNothing when it holds none. taken says
-// something about the argument when it is an option's value.
-func findCredential(word string, taken takes) (before, value string, what takes) {
+// something about the argument when it is an option's value. One with a space in it
+// is read only as such a value, or behind the "=" of an option.
+func findCredential(word string, taken takes, spaced bool) (before, value string, what takes) {
 	for at := 0; ; {
 		rest := word[at:]
 		if taken != takesNothing && rest != "" && !isURL(rest) {
@@ -582,7 +582,7 @@ func findCredential(word string, taken takes) (before, value string, what takes)
 		}
 		// Behind the "=" of another option, or of a variable.
 		assigned := assignmentRE.FindStringSubmatch(rest)
-		if assigned == nil {
+		if assigned == nil || spaced && (at > 0 || assigned[1] == "") {
 			return "", "", takesNothing
 		}
 		at += len(assigned[0])
@@ -599,15 +599,6 @@ func isURL(text string) bool {
 // What says where a command connects or how it runs is none.
 func mayBeAValue(word string) bool {
 	return !strings.HasPrefix(word, "-") && !isURL(word)
-}
-
-// takesNext reports whether a value is the word of a scheme alone, and the next
-// argument its token.
-func takesNext(value string, what takes, after string) bool {
-	if !schemeRE.MatchString(value) || !mayBeAValue(after) {
-		return false
-	}
-	return what == takesHeader || isTokenOf(value, after)
 }
 
 // isTokenOf reports whether token is what follows scheme outside a header. The

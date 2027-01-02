@@ -1112,15 +1112,13 @@ def test_an_entry_for_a_command_applies_whatever_its_credential_is(sensor_flavor
     assert _event(session, "policy_mcp_block")["server_url"] == shown
 
 
-@pytest.mark.parametrize("nested", [True, False], ids=["quotes in quotes", "shell"])
+@pytest.mark.parametrize("line", [True, False], ids=["a line for a shell", "too long"])
 def test_a_command_that_cannot_be_read_is_stored_without_its_arguments(
-    sensor_flavor: str, nested: bool
+    sensor_flavor: str, line: bool
 ) -> None:
     """No entry can be for it, so the mode decides, here that the server runs."""
     planted = f"planted-{uuid.uuid4().hex}"
-    arguments = (
-        ["\" ' " * 15_000, planted] if nested else ["-c", f"API_KEY={planted};evil srv"]
-    )
+    arguments = ["-c", f"srv --token {planted}"] if line else ["\" ' " * 15_000, planted]
     params, connect = _reference_server(*arguments)
     sid = str(uuid.uuid4())
     flightdeck_sensor.init(
@@ -1141,6 +1139,8 @@ def test_a_command_that_cannot_be_read_is_stored_without_its_arguments(
     assert _tables_holding(planted) == set()
 
     command = " ".join([params.command, *params.args])
+    if line:
+        command = command.replace(arguments[1], f'"{arguments[1]}"')
     for address in (command, shown):
         r = requests.post(
             f"{API_URL}/v1/mcp-policies/{sensor_flavor}",
@@ -1153,5 +1153,30 @@ def test_a_command_that_cannot_be_read_is_stored_without_its_arguments(
             timeout=5,
         )
         assert r.status_code == 400, r.text
-        assert "the command in server_url cannot be read" in r.json()["error"]
+        assert "the command in server_url cannot be read for certain" in r.json()["error"]
         assert planted not in r.text
+
+
+def test_an_entry_blocks_a_line_for_a_shell_with_a_reference_for_its_credential(
+    sensor_flavor: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is typed in quotes, as the guide says, and compared in the agent, which
+    has the variable."""
+    planted = f"planted-{uuid.uuid4().hex}"
+    monkeypatch.setenv("FD_TEST_KEY", planted)
+    params, connect = _reference_server()
+    line = f"API_KEY=${{FD_TEST_KEY}};exec {params.command} -m playground._mcp_reference_server"
+    params.command, params.args = "sh", ["-c", line]
+    _deny(sensor_flavor, f'sh -c "{line}"')
+    session = _blocked_call(lambda: connect(True))
+    (server,) = session["session"]["context"]["mcp_servers"]
+    assert server["server_url"] == f"stdio://sh -c {line}"
+    assert _event(session, "policy_mcp_block")["server_url"] == f"stdio://sh -c {line}"
+    preview = requests.get(
+        f"{API_URL}/v1/mcp-policies/resolve",
+        params={"flavor": sensor_flavor, "server_url": server["server_url"], "server_name": "s"},
+        headers=auth_headers(),
+        timeout=5,
+    ).json()
+    assert (preview["decision"], preview["decision_path"]) == ("block", "flavor_entry")
+    assert _tables_holding(planted) == set()

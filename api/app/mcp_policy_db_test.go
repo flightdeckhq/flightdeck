@@ -266,17 +266,30 @@ func TestAnEntryForACommandIsStoredWithoutTheCredentialInItsArguments(t *testing
 		// No entry can be for a command that cannot be read, however it is typed.
 		for address, shown := range map[string]string{
 			"npx srv --token " + secret + strings.Repeat(` " '`, 15_000): "stdio://npx <redacted>",
-			"sh -c API_KEY=" + secret + ";evil srv":                      "stdio://sh <redacted>",
+			"sh -c \"srv --token " + secret + "\"":                       "stdio://sh <redacted>",
 			"npx <redacted>":                                             "stdio://npx <redacted>",
 		} {
 			code, body := c.put(add(address, "unread"))
-			if code != http.StatusBadRequest || !strings.Contains(body, "the command in server_url cannot be read") ||
+			if code != http.StatusBadRequest || !strings.Contains(body, "the command in server_url cannot be read for certain") ||
 				strings.Contains(body, secret) {
 				t.Errorf("an entry for %.40q: %d %.300s", address, code, body)
 			}
 			if r := resolve(address); r.ServerURL != shown || r.DecisionPath != "mode_default" {
 				t.Errorf("resolve %.40q: %+v", address, r)
 			}
+		}
+
+		// A line for a shell is kept as it is when its credential is a reference,
+		// and the preview finds the entry as an event shows the server.
+		const line = `sh -c API_KEY=${API_KEY};srv --header "X-Key: ${API_KEY}"`
+		if code, body := c.put(add(`sh -c "API_KEY=${API_KEY};srv --header \"X-Key: ${API_KEY}\""`, "line")); code != http.StatusOK {
+			t.Fatalf("a line with a reference: %d %s", code, body)
+		}
+		if got := c.addresses(); !slices.Contains(got, line) {
+			t.Errorf("the policy holds %q, want %q", got, line)
+		}
+		if r := resolve("stdio://" + line); r.ServerURL != "stdio://"+line || r.DecisionPath != "flavor_entry" {
+			t.Errorf("the preview of a line with a reference: %+v", r)
 		}
 	})
 }

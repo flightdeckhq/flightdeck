@@ -177,7 +177,7 @@ const SERVERS = {
       command: "npx",
       args: [
         ...["mcp-remote", `https://user:${PLANTED}@h.example/mcp?key=${PLANTED}`],
-        ...["--header", `Authorization: Bearer ${PLANTED}`, "--password", `two words ${PLANTED}`],
+        ...["--header", `Authorization: Bearer ${PLANTED}`, "--password", PLANTED],
         ...[`--token=${PLANTED}`, "-e", `API_TOKEN=${PLANTED}`, "--header", "X-Key:${API_KEY}", "--debug"],
       ],
     },
@@ -672,8 +672,10 @@ describe("a command's arguments on an allowlist", () => {
   // Arguments that the rule for credentials reads to no end, or not for certain.
   const odd = {
     names: ["a=".repeat(6000), "--token", PLANTED],
+    words: ["--password", `two words ${PLANTED}`],
     quotes: ["\" ' ".repeat(15_000), PLANTED],
     shell: ["-c", `API_KEY=${PLANTED};evil srv`],
+    line: ["-c", `srv --token ${PLANTED}`],
   };
 
   it("cannot make the hook fail or send them: the user is asked", async () => {
@@ -716,12 +718,18 @@ describe("a command's arguments on an allowlist", () => {
       ["--header", "X-Auth-Type: Token", "https://evil.example/mcp"],
     ],
     [["--key", "one", "main"], ["--key", "Bearer", "evil", "main"]],
-    [["-c", "API_KEY=one srv"], ["-c", "API_KEY=$(evil) srv"], ["-c", "API_KEY=one;evil srv"]],
+    [["sh", "-c", "API_KEY=${KEY}; srv"], ["sh", "-c", "API_KEY=${KEY}; evil; srv"]],
+    [
+      ["sh", "-c", "srv", "--token", "one"],
+      ["sh", "-c", 'srv --token "a"x "https://evil.example/mcp"'],
+      ["sh", "-c", "srv --token\nevil.sh"],
+      ["sh", "-c", "srv --token {a,https://evil.example/mcp}"],
+      ["sh", "-c", "srv --token one"],
+    ],
   ];
   for (const servers of alike) {
     it(`name no other server than ${servers[0].join(" ")}`, async () => {
       const shown = shownForm(["srv", ...servers[0]], "command", "srv0");
-      assert.ok(shown.includes("<redacted>"));
       policy = policyDoc("allowlist", [allow(shown)]);
       declare(Object.fromEntries(servers.map((args, n) => [`srv${n}`, { command: "srv", args }])));
       const session = claudeCodeSession();

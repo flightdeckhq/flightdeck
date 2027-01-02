@@ -16,7 +16,7 @@ from __future__ import annotations
 import base64
 import functools
 import re
-from typing import TYPE_CHECKING, Literal, NamedTuple, TypeAlias
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from flightdeck_sensor.core.tool_capture import REDACTED
 
@@ -36,19 +36,10 @@ _REF_RE = re.compile(REF)
 # One without a default, which would be a value.
 _BARE_REF = r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::-)?\}"
 
-# How much of a command is read, so that no argument can make the rule fail or
-# take long: an MCP request waits for it, and a hook has ten seconds. What goes
-# past a limit counts as a command that cannot be read.
-#
-# The bytes in UTF-8, of the command as it is given and as it is written: the
+# The bytes in UTF-8 that are read, of the command as it is given and as it is
+# written. An MCP request waits for the rule, and a hook has ten seconds. It is the
 # longest line that cmd.exe takes, and far more than a server needs.
 _MAX_BYTES = 8192
-# Command lines in an argument of a command line. Each level has to escape the
-# quotes of the one inside it, so nobody writes more than two or three.
-_MAX_NESTING = 4
-# How often a command is read. The last time shows that nothing is left, and more
-# than one before it only take off quotes within quotes.
-_MAX_READINGS = 4
 
 # These are matched in a masked text, where no reference has a character that
 # means something to them.
@@ -63,9 +54,14 @@ _LONG_OPTION_RE = re.compile(r"--[A-Za-z]")
 _SHORT_OPTION_RE = re.compile(r"-(?:[!-~]|[a-z][a-z-]*)?")
 _OPTION_RE = re.compile(r"(--?)([A-Za-z_][A-Za-z0-9_.-]*)")
 _ASSIGNMENT_RE = re.compile(r"((?:--?)?)([A-Za-z_][A-Za-z0-9_.-]*)=")
-# The argument after one of the first is a command line for a shell, and all that
-# follow one of the second are.
-_COMMAND_OPTION_RE = re.compile(r"-[A-Za-z]*c|/[cCkK]")
+
+# The argument after this option is a line for a shell, and one of these programs
+# is a shell. cmd.exe makes one line of all that follow "/c".
+_LINE_OPTION_RE = re.compile(r"-[A-Za-z]*c|-[Cc]ommand")
+_SHELL_RE = re.compile(r"(?:\A|[/\\])(?:sh|bash|zsh|dash|ash|ksh|fish|pwsh|powershell)(?:\.exe)?\Z")
+_CMD_OPTION_RE = re.compile(r"/[cCkK]")
+# What ends a command in that line.
+_CMD_SIGN_RE = re.compile(r"[&|]")
 
 # The end of a name that says nothing of it: API_KEY_2.
 _NAME_END = "0123456789-_."
@@ -87,19 +83,19 @@ _PORT_RE = re.compile(r"[0-9]{1,5}")
 _BASE64_RE = re.compile(
     r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)"
 )
-# The words of the schemes that stand before a token in a header.
-_SCHEME = "bearer|basic|token|apikey"
 _ANY_CASE = re.IGNORECASE | re.ASCII
+# The words of the schemes that stand before a token in a header. By itself such a
+# word is no credential.
+_SCHEME = "bearer|basic|token|apikey"
 _SCHEME_RE = re.compile(_SCHEME, _ANY_CASE)
 # Values that are no values but references.
 _KEPT_RE = re.compile(rf"(?:(?:{_SCHEME})[{WHITESPACE}]+)?(?:{_BARE_REF})+", _ANY_CASE)
 _KEPT_USER_INFO_RE = re.compile(rf"(?:{_BARE_REF}|:)+")
-# The start of one that is what a command writes: ``$(cat key.txt)``.
-_OUTPUT_RE = re.compile(rf"(?:(?:{_SCHEME})[{WHITESPACE}]+)?\$\([A-Za-z.~/<]", _ANY_CASE)
-
-# What can start another command within a word of a shell's command line.
-_SHELL_RE = re.compile(r"[;&|`(]")
-_CMD_RE = re.compile(r"[&|]")
+# One in a line for a shell, with what ends a value there; and what follows the
+# name in a reference with an empty default.
+_KEPT_IN_LINE_RE = re.compile(
+    rf"{_KEPT_RE.pattern}(?:$|[{WHITESPACE};&|()<>\"'`,\\])|-\}}", _ANY_CASE
+)
 
 # A scheme and its token wherever they stand in a text. A token has no "@", and
 # what follows one can be a host.
@@ -108,6 +104,11 @@ _TOKEN_RE = re.compile(
     rf"([^{WHITESPACE}\"'\\,;&|`{{}}()\[\]<>@]+)",
     _ANY_CASE,
 )
+# In an argument that is not read: what can be a name, and what stands between it
+# and its value. No rule for quotes holds there, so they count for nothing.
+_NAME_RE = re.compile(r"(-?)([A-Za-z0-9_.-]+)")
+_BEFORE_VALUE_RE = re.compile(rf"[\"'\\]*[=:{WHITESPACE}][{WHITESPACE}\"'\\]*")
+
 # What a parser of URLs finds a host in: ``https:host`` is one for a browser's.
 # Base64 can start with two slashes.
 _URL_RE = re.compile(
@@ -126,17 +127,6 @@ _NO_PROGRAM_RE = re.compile(r"[\"'`=@?#&;|]")
 # What an option says about the argument after it.
 _Takes = Literal["header", "host or header", "credential"]
 
-# What a word is to the one after it. A client knows where an argument ends, and
-# there a credential does too, but for an option's value. A word that is an
-# argument of its own is not hidden for the one before it: it can be what runs.
-_UNKNOWN = 0  # of a text, or not the last of its argument
-_ARGUMENT = 1  # an argument of its own
-_LAST = 2  # the last in an argument that is read as words
-
-# A word still to be read: its text, how many command lines it is in, what starts
-# another command in it when it is for a shell, and what it is to the next one.
-_Word: TypeAlias = "tuple[str, int, re.Pattern[str] | None, int]"
-
 
 class Reading(NamedTuple):
     """What the rule makes of a command.
@@ -145,9 +135,9 @@ class Reading(NamedTuple):
     arguments joined by spaces, without the quotes of a text. None when that is
     the text already, or when it holds no credential.
 
-    Without ``read`` the command goes past a limit, or its credentials cannot be
-    told from the rest. Then ``line`` is the program with :data:`REDACTED` for all
-    its arguments, which may be shown and names no server.
+    Without ``read`` the command is too long, or its credentials cannot be told
+    from the rest. Then ``line`` is the program with :data:`REDACTED` for all its
+    arguments, which may be shown and names no server.
     """
 
     line: str | None
@@ -194,25 +184,22 @@ def _without_arguments(command: str | tuple[str, ...]) -> str:
 
 
 def _without_credentials(command: str | tuple[str, ...], references: bool) -> str | None:
-    result = None
-    if isinstance(command, str):
-        text, words = command, None
-    else:
-        # Read once as they are, which says where one with a space in it ends.
-        text, words = " ".join(command), command
-    for _ in range(_MAX_READINGS):
-        if is_too_long(text):
-            raise _UnreadError
-        reader = _Reader(references)
-        line = (
-            reader.line(_words(text), _UNKNOWN) if words is None else reader.line(words, _ARGUMENT)
-        )
-        if reader.held and line != text:
-            result = text = line
-        elif words is None:
-            return result
-        words = None
-    raise _UnreadError
+    if is_too_long(command):
+        raise _UnreadError
+    is_text = isinstance(command, str)
+    text = command if isinstance(command, str) else " ".join(command)
+    reader = _Reader(references, is_text)
+    line = reader.line(_words(text) if is_text else command)
+    if is_text and not reader.held:
+        return None
+    # What is shown and what is stored is a text. Where more would be hidden in that
+    # of the arguments, or otherwise, it does not say what they are.
+    if is_too_long(line):
+        raise _UnreadError
+    again = _Reader(references, is_text=True).line(_words(line))
+    if REDACTED in again and again != line:
+        raise _UnreadError
+    return line if line != text else None
 
 
 def _mask(text: str) -> str:
@@ -229,6 +216,7 @@ def _words(text: str) -> list[str]:
     words: list[str] = []
     # A quote that nothing closes is closed nowhere after it either.
     unclosed: set[str] = set()
+    of_shell = False
     word = _WORD_RE.search(masked)
     while word:
         start, end = word.span()
@@ -237,12 +225,18 @@ def _words(text: str) -> list[str]:
         if opened and opened[2] not in unclosed:
             closed = _closing(masked, opened[2], opened.end())
         if opened and closed >= 0:
-            words.append(text[start : opened.start(2)] + text[opened.end() : closed])
+            inside = text[opened.end() : closed]
+            if opened[2] == '"':
+                inside = inside.replace('\\"', '"')
+            words.append(text[start : opened.start(2)] + inside)
             end = closed + len(opened[2])
         else:
+            if of_shell and _LINE_OPTION_RE.fullmatch(words[-1]):
+                end = len(text)  # an address has the line of a shell without quotes
             words.append(text[start:end])
             if opened:
                 unclosed.add(opened[2])
+        of_shell = of_shell or _SHELL_RE.search(words[-1]) is not None
         word = _WORD_RE.search(masked, end)
     return words
 
@@ -269,127 +263,110 @@ class _Found(NamedTuple):
 
 
 class _Reader:
-    """Reads a command's arguments once."""
+    """Reads a command's arguments."""
 
-    __slots__ = ("held", "references")
-
-    def __init__(self, references: bool) -> None:
+    def __init__(self, references: bool, is_text: bool) -> None:
         self.references = references
+        # They are the words of a text, which does not say where one of them ends.
+        self.is_text = is_text
         # Whether a credential was found, replaced or given by reference.
         self.held = False
+        # Whether the argument is in what cmd.exe makes one line of.
+        self.in_cmd = False
 
-    def line(self, words: Sequence[str], each: int) -> str:
-        """The arguments, joined, with :data:`REDACTED` for each credential.
-        ``each`` is what the words are: :data:`_ARGUMENT` or :data:`_UNKNOWN`."""
+    def line(self, words: Sequence[str]) -> str:
+        """The arguments, joined, with :data:`REDACTED` for each credential."""
         out: list[str] = []
-        # Where the arguments start in what is joined, when that is known.
-        starts: set[int] = set()
-        length = 0
-        # Reversed, so that the words in an argument can be put in its place.
-        rest: list[_Word] = [(word, 0, None, each) for word in reversed(words)]
+        rest = list(reversed(words))
         takes: _Takes | None = None
-        # What the option before says of this argument, and "/c" of all after it.
-        line_for: re.Pattern[str] | None = None
-        rest_for: re.Pattern[str] | None = None
-        ends = each
+        is_line = False
         while rest:
-            if ends:
-                starts.add(length)
-            word, depth, shell, ends = rest.pop()
-            shell = line_for or shell or rest_for
+            word = rest.pop()
             spaced = _SPACE_RE.search(word) is not None
-            found = None
-            if takes and not word:
-                found = _Found("", REDACTED, takes)
-            elif not (line_for and spaced):
-                found = _find(word, None if takes and _is_option(word) else takes)
-            own_line = line_for is not None
-            takes = line_for = None
-            if found:
-                value, gap = found.value, ""
-                # An argument with a space in it is whole. In a text without
-                # quotes a header's value is the next word, or the next two.
-                if not value and not spaced and rest and _may_be_a_value(rest[-1][0]):
-                    if ends:
-                        raise _UnreadError
-                    value, _, other, ends = rest.pop()
-                    gap, shell = " ", shell or other
-                if not spaced and rest and _takes_next(value, found.what, rest[-1][0]):
-                    if ends:
-                        raise _UnreadError
-                    token, _, other, ends = rest.pop()
-                    value, shell = f"{value} {token}", shell or other
-                if value or gap or spaced:
-                    value = self.shown(value, shell) or REDACTED
-                out.append(self.without_url_credentials(found.before + gap + value, shell))
-                length += len(out[-1]) + 1
-                continue
-            if spaced and (inner := _words(word)) != [word]:
-                if depth == _MAX_NESTING:
-                    raise _UnreadError
-                is_what = _LAST if ends else _UNKNOWN
-                for one in reversed(inner):
-                    rest.append((one, depth + 1, shell, is_what))
-                    # A shell parts its line into arguments.
-                    is_what = _ARGUMENT if ends and own_line else _UNKNOWN
-                if inner:
-                    ends = _UNKNOWN  # the first of them starts where it does
-                continue
-            if option := _OPTION_RE.fullmatch(word):
-                takes = _taken_by(option[1], option[2])
-                if takes and ends == _LAST and rest:
-                    after = rest[-1][0]
-                    if not _is_option(after) and not _is_url(after):
-                        raise _UnreadError
-            if _COMMAND_OPTION_RE.fullmatch(word):
-                if word[0] == "/":
-                    line_for = rest_for = _CMD_RE
-                else:
-                    line_for = _SHELL_RE
-            out.append(self.without_url_credentials(word, shell))
-            length += len(out[-1]) + 1
-        text = self.without_tokens(" ".join(out), starts)
+            if takes and _is_option(word):
+                takes = None
+            found = None if is_line else _find(word, takes, spaced)
+            if found and found.what == "header":
+                before, value = found.before, found.value
+                # In a text without quotes it is the next word, or the next two.
+                while (
+                    self.is_text
+                    and not spaced
+                    and (not value or _SCHEME_RE.fullmatch(value))
+                    and rest
+                    and _may_be_a_value(rest[-1])
+                ):
+                    if value:
+                        value = f"{value} {rest.pop()}"
+                    else:
+                        before, value = f"{before} ", rest.pop()
+                out.append(before + self.shown(value))
+            elif spaced or is_line or (found and self.is_kept(found.value)):
+                if takes:
+                    self.search_value(word, 0)
+                self.search(word)
+                out.append(word)
+            elif found:
+                out.append(found.before + self.shown(found.value))
+            else:
+                out.append(self.without_url_credentials(word))
+            option = _OPTION_RE.fullmatch(word)
+            takes = _taken_by(option[1], option[2]) if option else None
+            is_line = _LINE_OPTION_RE.fullmatch(word) is not None
+            self.in_cmd = self.in_cmd or _CMD_OPTION_RE.fullmatch(word) is not None
+        text = " ".join(out)
+        self.search_tokens(text)
         self.held = self.held or REDACTED in text
         return text
 
-    def shown(
-        self, value: str, shell: re.Pattern[str] | None, kept: re.Pattern[str] = _KEPT_RE
-    ) -> str:
+    def shown(self, value: str, kept: re.Pattern[str] = _KEPT_RE) -> str:
         """What is written for a credential."""
-        if not value:
+        if not value or _SCHEME_RE.fullmatch(value):
             return value
         self.held = True
-        if _OUTPUT_RE.match(value) or (self.references and kept.fullmatch(value)):
+        if self.references and kept.fullmatch(value):
             return value
-        if shell and shell.search(value):
-            # A part of it can be a command, and which one would not be seen.
-            raise _UnreadError
+        if self.in_cmd and _CMD_SIGN_RE.search(value):
+            raise _UnreadError  # what follows it is another command
         return REDACTED
 
-    def without_tokens(self, text: str, starts: set[int]) -> str:
-        """Replace what follows ``Bearer`` or ``Basic``. ``starts`` is where an
-        argument does."""
-        out: list[str] = []
-        at = 0
-        for match in _TOKEN_RE.finditer(_mask(text)):
-            start, end = match.span(2)
-            token = text[start:end]
-            if token == "$" and text.startswith("(", end):
-                self.held = True
-                continue  # what a command writes
-            if _KEPT_RE.fullmatch(token):
-                self.held = True
-                if self.references:
-                    continue
-            elif not _is_token_of(match[1], match[2]):
-                continue
-            if starts and not starts.isdisjoint(range(match.end(1), start + 1)):
-                raise _UnreadError
-            out += text[at:start], REDACTED
-            at = end
-        return "".join(out) + text[at:]
+    def is_kept(self, text: str, at: int = 0) -> bool:
+        """Whether a value in a line for a shell is a reference, whatever the
+        line goes on with."""
+        return self.references and _KEPT_IN_LINE_RE.match(text, at) is not None
 
-    def without_url_credentials(self, text: str, shell: re.Pattern[str] | None) -> str:
+    def search(self, text: str) -> None:
+        """Look for a credential in an argument that is not read: a line for a
+        shell, or any text with a space in it. It is kept as it is, so it may hold
+        none, but by reference."""
+        for name in _NAME_RE.finditer(text):
+            takes = _taken_by(name[1], name[2])
+            between = _BEFORE_VALUE_RE.match(text, name.end())
+            if between and (takes or name[2].lower() == "basic"):
+                at = between.end()
+                if takes != "credential" and (header := _HEADER_RE.match(text, at)):
+                    at = header.end()
+                self.search_value(text, at)
+        if self.without_url_credentials(text) != text:
+            raise _UnreadError
+
+    def search_value(self, text: str, at: int) -> None:
+        """The same where a credential stands, if something does."""
+        if at < len(text):
+            self.held = True
+            if not self.is_kept(text, at) and not (self.is_text and text.startswith(REDACTED, at)):
+                raise _UnreadError
+
+    def search_tokens(self, text: str) -> None:
+        """The same for what follows ``Bearer`` or ``Basic`` as an argument of its
+        own: it can be what runs, and no credential."""
+        for match in _TOKEN_RE.finditer(_mask(text)):
+            if self.is_kept(text, match.start(2)):
+                self.held = True
+            elif match[2].startswith("\0") or _is_token_of(match[1], match[2]):
+                raise _UnreadError
+
+    def without_url_credentials(self, text: str) -> str:
         """Replace the user-info, the values of the query and the fragment of
         every URL."""
         if "://" not in text:
@@ -407,11 +384,11 @@ class _Reader:
             quote = masked[scheme - 1] if scheme else ""
             if quote in ("'", '"') and (closed := masked.find(quote, start, end)) >= 0:
                 end = closed
-            out += text[at:start], self.url(text[start:end], shell)
+            out += text[at:start], self.url(text[start:end])
             at = end
         return "".join(out) + text[at:]
 
-    def url(self, rest: str, shell: re.Pattern[str] | None) -> str:
+    def url(self, rest: str) -> str:
         """What follows the ``://`` of a URL. Every host that a parser can find in
         it stays."""
         masked = _mask(rest)
@@ -421,7 +398,7 @@ class _Reader:
         host = 0
         while (sign := masked.find("@", host, end)) >= 0:
             # Some take the first "@" for the end of the user-info, so each stays.
-            out += self.shown(rest[host:sign], shell, _KEPT_USER_INFO_RE), "@"
+            out += self.shown(rest[host:sign], _KEPT_USER_INFO_RE), "@"
             host = sign + 1
         password = _password_start(masked[host:end])
         sign = -1
@@ -432,8 +409,8 @@ class _Reader:
             sign = masked.rfind("@", end)
         if sign >= 0:
             after = end if password is None else host + password
-            out += rest[host:after], self.shown(rest[after:end], shell, _KEPT_USER_INFO_RE)
-            out += rest[end], self.shown(rest[end + 1 : sign], shell, _KEPT_USER_INFO_RE), "@"
+            out += rest[host:after], self.shown(rest[after:end], _KEPT_USER_INFO_RE)
+            out += rest[end], self.shown(rest[end + 1 : sign], _KEPT_USER_INFO_RE), "@"
             host = sign + 1
         query = _first_of(masked, "?#", host)
         fragment = _first_of(masked, "#", query)
@@ -444,15 +421,13 @@ class _Reader:
             end = masked.find("&", start + 1, fragment)
             end = fragment if end < 0 else end
             value = (masked.find("=", start + 1, end) + 1) or start + 1
-            # A setting that is a word alone is a command after the "&" of a shell.
-            bare = value == start + 1 and start > query
             given = rest[value:end]
-            if bare and shell and given not in ("", REDACTED):
-                raise _UnreadError
-            out += rest[start:value], self.shown(given, shell)
+            if self.in_cmd and value == start + 1 > query + 1 and given not in ("", REDACTED):
+                raise _UnreadError  # after the "&" it is a command
+            out += rest[start:value], self.shown(given)
             start = end
         if fragment < len(rest):
-            out += "#", self.shown(rest[fragment + 1 :], shell)
+            out += "#", self.shown(rest[fragment + 1 :])
         return "".join(out)
 
 
@@ -487,9 +462,10 @@ def _taken_by(dashes: str, name: str) -> _Takes | None:
     return None
 
 
-def _find(word: str, takes: _Takes | None) -> _Found | None:
+def _find(word: str, takes: _Takes | None, spaced: bool) -> _Found | None:
     """The credential in an argument, which ``takes`` says something about when
-    it is an option's value."""
+    it is an option's value. One with a space in it is read only as such a value,
+    or behind the ``=`` of an option."""
     at = 0
     while True:
         if takes and at < len(word) and not _is_url(word[at:]):
@@ -502,7 +478,7 @@ def _find(word: str, takes: _Takes | None) -> _Found | None:
                 return _Found(word[: header.end()], word[header.end() :], "header")
         # Behind the "=" of another option, or of a variable.
         assigned = _ASSIGNMENT_RE.match(word, at)
-        if not assigned:
+        if not assigned or (spaced and (at or not assigned[1])):
             return None
         at, takes = assigned.end(), _taken_by(assigned[1], assigned[2])
 
@@ -516,14 +492,6 @@ def _may_be_a_value(word: str) -> bool:
     """Whether an argument can be the rest of the one before it. What says where
     a command connects or how it runs is none."""
     return not word.startswith("-") and not _is_url(word)
-
-
-def _takes_next(value: str, what: _Takes, after: str) -> bool:
-    """Whether a value is the word of a scheme alone, and the next argument its
-    token."""
-    if not _SCHEME_RE.fullmatch(value) or not _may_be_a_value(after):
-        return False
-    return what == "header" or _is_token_of(value, after)
 
 
 def _is_token_of(scheme: str, token: str) -> bool:

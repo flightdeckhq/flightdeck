@@ -84,7 +84,7 @@ describe("a server's address holds no value of a variable", () => {
       [
         "demo.srv",
         ["npx", "srv", "https://planted:planted@h.example/mcp?key=planted", "--header", "X-Key: planted planted"].concat(
-          ["--header", "Authorization: Bearer planted-0123", "--password", "a planted word", "--dir", "/srv/my data"],
+          ["--header", "Authorization: Bearer planted-0123", "--password", "planted-word", "--dir", "/srv/my data"],
         ),
       ],
     ]);
@@ -93,6 +93,12 @@ describe("a server's address holds no value of a variable", () => {
       "npx srv https://<redacted>@h.example/mcp?key=<redacted> --header X-Key: <redacted>"
         + " --header Authorization: Bearer ${PROBE_TOKEN} --password <redacted> --dir /srv/my data",
     );
+    assert.deepEqual(texts(events).filter((text) => PLANTED.test(text)), []);
+  });
+
+  it("nor one in a line for a shell, which is not read", async (t) => {
+    const events = await sentWith(t, [["demo.srv", ["sh", "-c", "API_KEY=planted srv"]]]);
+    assert.equal(events[0].context.mcp_servers[0].server_url, "sh <redacted>");
     assert.deepEqual(texts(events).filter((text) => PLANTED.test(text)), []);
   });
 

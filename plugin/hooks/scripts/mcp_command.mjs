@@ -21,19 +21,10 @@ const REF_RE = new RegExp(REF, "g");
 // One without a default, which would be a value.
 const BARE_REF = String.raw`\$\{[A-Za-z_][A-Za-z0-9_]*(?::-)?\}`;
 
-// How much of a command is read, so that no argument can make the rule fail or
-// take long: an MCP request waits for it, and a hook has ten seconds. What goes
-// past a limit counts as a command that cannot be read.
-//
-// The bytes in UTF-8, of the command as it is given and as it is written: the
+// The bytes in UTF-8 that are read, of the command as it is given and as it is
+// written. An MCP request waits for the rule, and a hook has ten seconds. It is the
 // longest line that cmd.exe takes, and far more than a server needs.
 const MAX_BYTES = 8192;
-// Command lines in an argument of a command line. Each level has to escape the
-// quotes of the one inside it, so nobody writes more than two or three.
-const MAX_NESTING = 4;
-// How often a command is read. The last time shows that nothing is left, and
-// more than one before it only take off quotes within quotes.
-const MAX_READINGS = 4;
 
 // What the identity algorithm calls whitespace, for a character class.
 const SPACE = String.raw` \t\n\v\f\r`;
@@ -51,9 +42,14 @@ const LONG_OPTION_RE = /^--[A-Za-z]/;
 const SHORT_OPTION_RE = /^-(?:[!-~]|[a-z][a-z-]*)?$/;
 const OPTION_RE = /^(--?)([A-Za-z_][A-Za-z0-9_.-]*)$/;
 const ASSIGNMENT_RE = /((?:--?)?)([A-Za-z_][A-Za-z0-9_.-]*)=/y;
-// The argument after one of the first is a command line for a shell, and all
-// that follow one of the second are.
-const COMMAND_OPTION_RE = /^(?:-[A-Za-z]*c|\/[cCkK])$/;
+
+// The argument after this option is a line for a shell, and one of these programs
+// is a shell. cmd.exe makes one line of all that follow "/c".
+const LINE_OPTION_RE = /^(?:-[A-Za-z]*c|-[Cc]ommand)$/;
+const SHELL_RE = /(?:^|[/\\])(?:sh|bash|zsh|dash|ash|ksh|fish|pwsh|powershell)(?:\.exe)?$/;
+const CMD_OPTION_RE = /^\/[cCkK]$/;
+// What ends a command in that line.
+const CMD_SIGN_RE = /[&|]/;
 
 // The end of a name that says nothing of it: API_KEY_2.
 const NAME_END = "0123456789-_.";
@@ -66,18 +62,17 @@ const CREDENTIAL_RE = new RegExp(
 const HEADER_RE = new RegExp("[!#$%&'*+.^_`|~0-9A-Za-z-]+:" + `[${SPACE}]*`, "y");
 const PORT_RE = /^[0-9]{1,5}$/;
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$/;
-// The words of the schemes that stand before a token in a header.
+// The words of the schemes that stand before a token in a header. By itself such a
+// word is no credential.
 const SCHEME = "bearer|basic|token|apikey";
 const SCHEME_RE = new RegExp(`^(?:${SCHEME})$`, "i");
 // Values that are no values but references.
-const KEPT_RE = new RegExp(`^(?:(?:${SCHEME})[${SPACE}]+)?(?:${BARE_REF})+$`, "i");
+const KEPT = `(?:(?:${SCHEME})[${SPACE}]+)?(?:${BARE_REF})+`;
+const KEPT_RE = new RegExp(`^${KEPT}$`, "i");
+// One in a line for a shell, with what ends a value there; and what follows the name
+// in a reference with an empty default.
+const KEPT_IN_LINE_RE = new RegExp(`${KEPT}(?:$|[${SPACE}` + String.raw`;&|()<>"',\\` + "`])|-\\}", "iy");
 const KEPT_USER_INFO_RE = new RegExp(`^(?:${BARE_REF}|:)+$`);
-// The start of one that is what a command writes: $(cat key.txt).
-const OUTPUT_RE = new RegExp(String.raw`^(?:(?:${SCHEME})[${SPACE}]+)?\$\([A-Za-z.~/<]`, "i");
-
-// What can start another command within a word of a shell's command line.
-const SHELL_RE = /[;&|`(]/;
-const CMD_RE = /[&|]/;
 
 // A scheme and its token wherever they stand in a text. A token has no "@", and
 // what follows one can be a host.
@@ -85,6 +80,11 @@ const TOKEN_RE = new RegExp(
   String.raw`(^|[^A-Za-z0-9_-])(bearer|basic)([${SPACE}]+\\?["']?)([^${SPACE}"'\\,;&|` + "`" + String.raw`{}()\[\]<>@]+)`,
   "gi",
 );
+// In an argument that is not read: what can be a name, and what stands between it
+// and its value. No rule for quotes holds there, so they count for nothing.
+const NAME_RE = /(-?)([A-Za-z0-9_.-]+)/g;
+const BEFORE_VALUE_RE = new RegExp(String.raw`["'\\]*[=:${SPACE}][${SPACE}"'\\]*`, "y");
+
 // What a parser of URLs finds a host in: "https:host" is one for a browser's.
 // Base64 can start with two slashes.
 const URL_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:https?|wss?|ftp):|file:[/\\]{2}|\/\/[a-z0-9+/]*[^a-z0-9+/=])/i;
@@ -97,13 +97,6 @@ const PORT_END_RE = /^:[0-9\0]*$/;
 // What the name of a program does not hold, as a text with a credential does.
 const NO_PROGRAM_RE = /["'`=@?#&;|]/;
 
-// What a word is to the one after it. A client knows where an argument ends, and
-// there a credential does too, but for an option's value. A word that is an
-// argument of its own is not hidden for the one before it: it can be what runs.
-const UNKNOWN = 0; // of a text, or not the last of its argument
-const ARGUMENT = 1; // an argument of its own
-const LAST = 2; // the last in an argument that is read as words
-
 /** A command cannot be read. */
 class UnreadError extends Error {}
 
@@ -115,9 +108,9 @@ class UnreadError extends Error {}
  * the text already, or when it holds no credential. The line read again gives
  * itself, so a text copied from an event names the server the event is about.
  *
- * Without `read` the command goes past a limit, or its credentials cannot be
- * told from the rest. Then `line` is the program with `<redacted>` for all its
- * arguments, which may be shown and names no server.
+ * Without `read` the command is too long, or its credentials cannot be told from
+ * the rest. Then `line` is the program with `<redacted>` for all its arguments,
+ * which may be shown and names no server.
  *
  * Never throws: a hook that fails lets a call through.
  *
@@ -151,20 +144,17 @@ function textOf(command) {
 }
 
 function withoutCredentials(command, references) {
-  let text = textOf(command);
-  let result = null;
-  // The arguments are read once as they are, which says where one with a space
-  // in it ends.
-  let given = Array.isArray(command) ? command : null;
-  for (let reading = 0; reading < MAX_READINGS; reading++) {
-    if (isTooLong(text)) throw new UnreadError();
-    const reader = new Reader(references);
-    const line = given ? reader.line(given, ARGUMENT) : reader.line(words(text), UNKNOWN);
-    if (reader.held && line !== text) result = text = line;
-    else if (given === null) return result;
-    given = null;
-  }
-  throw new UnreadError();
+  if (isTooLong(command)) throw new UnreadError();
+  const isText = !Array.isArray(command);
+  const reader = new Reader(references, isText);
+  const line = reader.line(isText ? words(command) : command);
+  if (isText && !reader.held) return null;
+  // What is shown and what is stored is a text. Where more would be hidden in that
+  // of the arguments, or otherwise, it does not say what they are.
+  if (isTooLong(line)) throw new UnreadError();
+  const again = new Reader(references, true).line(words(line));
+  if (again.includes(REDACTED) && again !== line) throw new UnreadError();
+  return line === textOf(command) ? null : line;
 }
 
 /**
@@ -183,6 +173,7 @@ function words(text) {
   const out = [];
   // A quote that nothing closes is closed nowhere after it either.
   const unclosed = new Set();
+  let ofShell = false;
   const word = new RegExp(WORD_RE);
   for (let found; (found = word.exec(masked)); ) {
     const start = found.index;
@@ -193,11 +184,15 @@ function words(text) {
       if (closed < 0) unclosed.add(quote);
     }
     if (closed >= 0) {
-      out.push(text.slice(start, start + before.length) + text.slice(start + opened.length, closed));
+      const inside = text.slice(start + opened.length, closed);
+      out.push(text.slice(start, start + before.length) + (quote === '"' ? inside.replaceAll('\\"', '"') : inside));
       word.lastIndex = closed + quote.length;
     } else {
-      out.push(text.slice(start, start + found[0].length));
+      // An address has the line of a shell without quotes.
+      if (ofShell && LINE_OPTION_RE.test(out.at(-1))) word.lastIndex = text.length;
+      out.push(text.slice(start, word.lastIndex));
     }
+    ofShell ||= SHELL_RE.test(out.at(-1));
   }
   return out;
 }
@@ -212,140 +207,110 @@ function closing(text, quote, start) {
   return -1;
 }
 
-/** Reads a command's arguments once. */
+/** Reads a command's arguments. */
 class Reader {
   /** Whether a credential was found, replaced or given by reference. */
   held = false;
+  /** Whether the argument is in what cmd.exe makes one line of. */
+  inCmd = false;
 
-  constructor(references) {
+  /** `isText`: the words are a text's, which does not say where an argument ends. */
+  constructor(references, isText) {
     this.references = references;
+    this.isText = isText;
   }
 
-  /**
-   * The arguments, joined, with `<redacted>` for each credential. `each` is what
-   * the words are: ARGUMENT or UNKNOWN.
-   */
-  line(command, each) {
+  /** The arguments, joined, with `<redacted>` for each credential. */
+  line(command) {
     const out = [];
-    // Where the arguments start in what is joined, when that is known.
-    const starts = new Set();
-    let length = 0;
-    // Each with how many command lines it is in, what starts another command in
-    // it when it is for a shell, and what it is to the next one. Reversed, so
-    // that the words in an argument can be put in its place.
-    const rest = command.map((word) => ({ word, depth: 0, shell: null, ends: each })).reverse();
+    const rest = command.toReversed();
     let takes = null;
-    // What the option before says of this argument, and "/c" of all after it.
-    let lineFor = null;
-    let restFor = null;
-    let ends = each;
+    let isLine = false;
     while (rest.length) {
-      if (ends) starts.add(length);
-      let { word, depth, shell } = rest.at(-1);
-      ends = rest.pop().ends;
-      shell = lineFor ?? shell ?? restFor;
+      const word = rest.pop();
       const spaced = SPACE_RE.test(word);
-      let found = null;
-      if (takes !== null && word === "") found = { before: "", value: REDACTED, what: takes };
-      else if (!(lineFor && spaced)) found = find(word, takes !== null && isOption(word) ? null : takes);
-      const ownLine = lineFor !== null;
-      takes = lineFor = null;
-      if (found) {
-        let { value } = found;
-        let gap = "";
-        // An argument with a space in it is whole. In a text without quotes a
-        // header's value is the next word, or the next two.
-        if (value === "" && !spaced && rest.length && mayBeAValue(rest.at(-1).word)) {
-          if (ends) throw new UnreadError();
-          const next = rest.pop();
-          value = next.word;
-          gap = " ";
-          shell ??= next.shell;
-          ends = next.ends;
+      if (takes !== null && isOption(word)) takes = null;
+      const found = isLine ? null : find(word, takes, spaced);
+      if (found?.what === "header") {
+        let { before, value } = found;
+        // In a text without quotes it is the next word, or the next two.
+        while (
+          this.isText && !spaced && (value === "" || SCHEME_RE.test(value))
+          && rest.length && mayBeAValue(rest.at(-1))
+        ) {
+          if (value === "") before += " ";
+          value += (value && " ") + rest.pop();
         }
-        if (!spaced && rest.length && takesNext(value, found.what, rest.at(-1).word)) {
-          if (ends) throw new UnreadError();
-          const token = rest.pop();
-          value += ` ${token.word}`;
-          shell ??= token.shell;
-          ends = token.ends;
-        }
-        if (value !== "" || gap !== "" || spaced) value = this.shown(value, shell) || REDACTED;
-        out.push(this.withoutUrlCredentials(found.before + gap + value, shell));
-        length += out.at(-1).length + 1;
-        continue;
-      }
-      if (spaced) {
-        const inner = words(word);
-        if (inner.length !== 1 || inner[0] !== word) {
-          if (depth === MAX_NESTING) throw new UnreadError();
-          let isWhat = ends ? LAST : UNKNOWN;
-          for (const one of inner.reverse()) {
-            rest.push({ word: one, depth: depth + 1, shell, ends: isWhat });
-            // A shell parts its line into arguments.
-            isWhat = ends && ownLine ? ARGUMENT : UNKNOWN;
-          }
-          if (inner.length) ends = UNKNOWN; // the first of them starts where it does
-          continue;
-        }
-      }
+        out.push(before + this.shown(value));
+      } else if (spaced || isLine || (found && this.isKept(found.value))) {
+        if (takes !== null) this.searchValue(word, 0);
+        this.search(word);
+        out.push(word);
+      } else if (found) out.push(found.before + this.shown(found.value));
+      else out.push(this.withoutUrlCredentials(word));
       const option = OPTION_RE.exec(word);
-      if (option) {
-        takes = takenBy(option[1], option[2]);
-        const after = rest.at(-1)?.word;
-        if (takes !== null && ends === LAST && after !== undefined && !isOption(after) && !isUrl(after)) {
-          throw new UnreadError();
-        }
-      }
-      if (COMMAND_OPTION_RE.test(word)) {
-        if (word[0] === "/") lineFor = restFor = CMD_RE;
-        else lineFor = SHELL_RE;
-      }
-      out.push(this.withoutUrlCredentials(word, shell));
-      length += out.at(-1).length + 1;
+      takes = option && takenBy(option[1], option[2]);
+      isLine = LINE_OPTION_RE.test(word);
+      this.inCmd ||= CMD_OPTION_RE.test(word);
     }
-    const text = this.withoutTokens(out.join(" "), starts);
+    const text = out.join(" ");
+    this.searchTokens(text);
     this.held ||= text.includes(REDACTED);
     return text;
   }
 
   /** What is written for a credential. */
-  shown(value, shell, kept = KEPT_RE) {
-    if (value === "") return value;
+  shown(value, kept = KEPT_RE) {
+    if (value === "" || SCHEME_RE.test(value)) return value;
     this.held = true;
-    if (OUTPUT_RE.test(value) || (this.references && kept.test(value))) return value;
-    // A part of it can be a command, and which one would not be seen.
-    if (shell?.test(value)) throw new UnreadError();
+    if (this.references && kept.test(value)) return value;
+    // What follows it is another command.
+    if (this.inCmd && CMD_SIGN_RE.test(value)) throw new UnreadError();
     return REDACTED;
   }
 
-  /** Replace what follows Bearer or Basic. `starts` is where an argument does. */
-  withoutTokens(text, starts) {
-    let out = "";
-    let at = 0;
-    for (const { index, 0: all, 2: scheme, 3: gap, 4: masked } of mask(text).matchAll(TOKEN_RE)) {
-      const end = index + all.length;
-      const start = end - masked.length;
-      const token = text.slice(start, end);
-      if (token === "$" && text[end] === "(") {
-        this.held = true;
-        continue; // what a command writes
-      }
-      if (KEPT_RE.test(token)) {
-        this.held = true;
-        if (this.references) continue;
-      } else if (!isTokenOf(scheme, masked)) continue;
-      for (let between = start - gap.length; starts.size && between <= start; between++) {
-        if (starts.has(between)) throw new UnreadError();
-      }
-      out += text.slice(at, start) + REDACTED;
-      at = end;
+  /** Whether a value in a line for a shell is a reference, whatever the line goes on with. */
+  isKept(text, at = 0) {
+    return this.references && matchAt(KEPT_IN_LINE_RE, text, at) !== null;
+  }
+
+  /**
+   * Look for a credential in an argument that is not read: a line for a shell, or
+   * any text with a space in it. It is kept as it is, so it may hold none, but by
+   * reference.
+   */
+  search(text) {
+    for (const { index, 0: all, 1: dash, 2: name } of text.matchAll(NAME_RE)) {
+      const takes = takenBy(dash, name);
+      const between = matchAt(BEFORE_VALUE_RE, text, index + all.length);
+      if (!between || (takes === null && name.toLowerCase() !== "basic")) continue;
+      let at = index + all.length + between[0].length;
+      if (takes !== "credential") at += matchAt(HEADER_RE, text, at)?.[0].length ?? 0;
+      this.searchValue(text, at);
     }
-    return out + text.slice(at);
+    if (this.withoutUrlCredentials(text) !== text) throw new UnreadError();
+  }
+
+  /** The same where a credential stands, if something does. */
+  searchValue(text, at) {
+    if (at >= text.length) return;
+    this.held = true;
+    if (!this.isKept(text, at) && !(this.isText && text.startsWith(REDACTED, at))) throw new UnreadError();
+  }
+
+  /**
+   * The same for what follows Bearer or Basic as an argument of its own: it can be
+   * what runs, and no credential.
+   */
+  searchTokens(text) {
+    for (const { index, 0: all, 2: scheme, 4: token } of mask(text).matchAll(TOKEN_RE)) {
+      if (this.isKept(text, index + all.length - token.length)) this.held = true;
+      else if (token.startsWith("\0") || isTokenOf(scheme, token)) throw new UnreadError();
+    }
   }
 
   /** Replace the user-info, the values of the query and the fragment of every URL. */
-  withoutUrlCredentials(text, shell) {
+  withoutUrlCredentials(text) {
     if (!text.includes("://")) return text;
     const masked = mask(text);
     let out = "";
@@ -362,7 +327,7 @@ class Reader {
         const closed = masked.slice(start, end).indexOf(quote);
         if (closed >= 0) end = start + closed;
       }
-      out += text.slice(at, start) + this.url(text.slice(start, end), shell);
+      out += text.slice(at, start) + this.url(text.slice(start, end));
       at = end;
     }
     return out + text.slice(at);
@@ -372,7 +337,7 @@ class Reader {
    * What follows the "://" of a URL. Every host that a parser can find in it
    * stays.
    */
-  url(rest, shell) {
+  url(rest) {
     const masked = mask(rest);
     // A "\" ends the authority for a browser's parser and not for others.
     const authority = firstOf(masked, /[/\\?#]/);
@@ -380,7 +345,7 @@ class Reader {
     let host = 0;
     for (let sign; (sign = masked.slice(0, authority).indexOf("@", host)) >= 0; host = sign + 1) {
       // Some take the first "@" for the end of the user-info, so each stays.
-      out += `${this.shown(rest.slice(host, sign), shell, KEPT_USER_INFO_RE)}@`;
+      out += `${this.shown(rest.slice(host, sign), KEPT_USER_INFO_RE)}@`;
     }
     const password = passwordStart(masked.slice(host, authority));
     let sign = -1;
@@ -391,8 +356,8 @@ class Reader {
     if (sign < authority && host === 0 && password !== null) sign = masked.lastIndexOf("@");
     if (sign > authority) {
       const after = password === null ? authority : host + password;
-      out += rest.slice(host, after) + this.shown(rest.slice(after, authority), shell, KEPT_USER_INFO_RE);
-      out += `${rest[authority]}${this.shown(rest.slice(authority + 1, sign), shell, KEPT_USER_INFO_RE)}@`;
+      out += rest.slice(host, after) + this.shown(rest.slice(after, authority), KEPT_USER_INFO_RE);
+      out += `${rest[authority]}${this.shown(rest.slice(authority + 1, sign), KEPT_USER_INFO_RE)}@`;
       host = sign + 1;
     }
     const query = firstOf(masked, /[?#]/, host);
@@ -405,13 +370,12 @@ class Reader {
       const equals = masked.slice(start + 1, end).indexOf("=");
       const value = start + 1 + equals + 1;
       const given = rest.slice(value, end);
-      // A setting that is a word alone is a command after the "&" of a shell.
-      const bare = equals < 0 && start > query;
-      if (bare && shell && given !== "" && given !== REDACTED) throw new UnreadError();
-      out += rest.slice(start, value) + this.shown(given, shell);
+      // After the "&" it is a command.
+      if (this.inCmd && equals < 0 && start > query && !["", REDACTED].includes(given)) throw new UnreadError();
+      out += rest.slice(start, value) + this.shown(given);
       start = end;
     }
-    if (fragment < rest.length) out += `#${this.shown(rest.slice(fragment + 1), shell)}`;
+    if (fragment < rest.length) out += `#${this.shown(rest.slice(fragment + 1))}`;
     return out;
   }
 }
@@ -450,9 +414,10 @@ function takenBy(dashes, name) {
 /**
  * The credential in an argument, as { before, value, what }: what stands before
  * it there, and whose value it is. Null for an argument without one. `takes`
- * says something about it when it is an option's value.
+ * says something about it when it is an option's value. One with a space in it is
+ * read only as such a value, or behind the "=" of an option.
  */
-function find(word, takes) {
+function find(word, takes, spaced) {
   for (let at = 0; ; ) {
     if (takes !== null && at < word.length && !isUrl(word.slice(at))) {
       if (takes === "credential") return { before: word.slice(0, at), value: word.slice(at), what: takes };
@@ -467,7 +432,7 @@ function find(word, takes) {
     }
     // Behind the "=" of another option, or of a variable.
     const assigned = matchAt(ASSIGNMENT_RE, word, at);
-    if (!assigned) return null;
+    if (!assigned || (spaced && (at || !assigned[1]))) return null;
     at += assigned[0].length;
     takes = takenBy(assigned[1], assigned[2]);
   }
@@ -490,12 +455,6 @@ function isUrl(text) {
  */
 function mayBeAValue(word) {
   return !word.startsWith("-") && !isUrl(word);
-}
-
-/** Whether a value is the word of a scheme alone, and the next argument its token. */
-function takesNext(value, what, after) {
-  if (!SCHEME_RE.test(value) || !mayBeAValue(after)) return false;
-  return what === "header" || isTokenOf(value, after);
 }
 
 /**

@@ -51,9 +51,10 @@ var (
 		"with an IPv6 address in brackets and an international host in its xn-- form")
 	ErrNamedAddress = errors.New("a named:// address is named://<authority>/<name>, " +
 		"the authority one of claude-code, claude.ai, litellm, openai, unidentified")
-	ErrUnreadableCommand = errors.New("the command in server_url cannot be read: it has more than " +
-		strconv.Itoa(maxBytes) + " bytes or quotes nested too deep, or a credential in a line for a shell holds " +
-		"a character that can start another command (give it as ${NAME}), or <redacted> stands for all its arguments")
+	ErrUnreadableCommand = errors.New("the command in server_url cannot be read for certain: an argument with a " +
+		"space in it, such as a line for a shell, holds a credential, or one goes on in the next argument, or the " +
+		"command has more than " + strconv.Itoa(maxBytes) + " bytes or <redacted> for all its arguments; write " +
+		"${NAME} for the credential, or give it in the server's environment")
 )
 
 const (
@@ -184,7 +185,7 @@ func HasQuotedCredential(storedForm string) bool {
 	if readsAsURL(text) || couldBeURL(text) {
 		return false
 	}
-	r := readCommand(text, false)
+	r := readCommand(text, true)
 	return r.read && r.changed && collapse(strings.Join(words(text), " ")) != collapse(text)
 }
 

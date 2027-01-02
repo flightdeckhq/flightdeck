@@ -3277,12 +3277,12 @@ paths:
         among the arguments, in the query as in the entries; an entry that was stored
         with its credential by version 0.12.2 or earlier is found for a command with
         any other in its place, where a client finds it for that credential only.
-        A command that cannot be read (more than 8,192 bytes, quotes nested too deep,
-        or in a line for a shell a credential with a character that can start another
-        command) has <redacted> for all its arguments and gets the mode default; no
-        entry can be for it. server_url in the answer is the address as events show
-        it. A URL that cannot be read for certain matches no entry: it gets the strictest
-        of the mode default and what the policies'' URL entries decide, allow entries
+        A command that cannot be read (more than 8,192 bytes, or a credential in an
+        argument with a space in it, such as a line for a shell, or in two arguments)
+        has <redacted> for all its arguments and gets the mode default; no entry can
+        be for it. server_url in the answer is the address as events show it. A URL
+        that cannot be read for certain matches no entry: it gets the strictest of
+        the mode default and what the policies'' URL entries decide, allow entries
         counting for nothing.'
       parameters:
       - description: Agent flavor; omit to resolve against global only

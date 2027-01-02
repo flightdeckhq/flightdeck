@@ -3282,7 +3282,8 @@ go through them), and the `run` method of `InputGuardrail`,
   whose `mcp_tool_call` has both already, a hand-off, or a tool the
   provider hosts. The time runs from the SDK's `on_tool_start` hook, once
   the application's own has returned, to its `on_tool_end` hook, so the
-  tool's output guardrails are in it. A failure is read where the SDK
+  tool's output guardrails are in it, or to the moment the tool raised. A
+  failure is read where the SDK
   puts it on the tool's trace span (`attach_error_to_current_span`, called
   while the exception is being handled, whether tracing is on or off),
   since a tool's `failure_error_function` turns the exception into a
@@ -15102,13 +15103,14 @@ gives a call (a chat tool call's `id`, a Responses function call's
 **How a local tool ended.** A model's response asks for a tool before the
 tool runs. When the agent's framework runs it in the same process, and
 the framework's wrap follows its tools (the OpenAI Agents SDK's,
-LangGraph's and CrewAI's: see Sub-agent framework coverage), the sensor keeps the call's `tool_call`
-until the tool has run (`core/tool_runs.py`) and then sends it, once,
-with:
+LangGraph's and CrewAI's: see Sub-agent framework coverage), the sensor
+keeps the call's `tool_call` until the tool has run (`core/tool_runs.py`)
+and then sends it, once, with:
 
 - `duration_ms` (integer, milliseconds) and `latency_ms` (the same
   value): how long the tool ran;
-- `error` (object, when the tool raised): `error_type` (`other`),
+- `error` (object, when the tool raised, or told its framework that it
+  failed): `error_type` (`other`),
   `error_class` (the exception's class name) and `message` (its text, cut
   at 1000 characters plus an ellipsis, without the credentials a request
   gave a hosted tool; `<redacted>` with `capture_prompts` off). The
@@ -15123,12 +15125,13 @@ is, and `originating_event_id` still names the `post_call` whose response
 asked for it. A call whose tool has not ended is sent without these
 fields and with the time the model asked: when the run ends, fails or is
 cancelled first, and when the session ends, a SIGTERM or SIGINT
-included; the OpenAI Agents SDK's wrap also sends a call whose tool never
-started (a guardrail refused it) when the agent's next model call
-starts. A process that is killed outright loses the call it
-keeps, as it loses whatever else it has not sent. Every other `tool_call`
-is sent as soon as the model's response is read, and has none of these
-fields.
+included. A call whose tool the framework does not run after all is sent
+the same way, as soon as the wrap knows: at the agent's next model call
+when a guardrail of the OpenAI Agents SDK refused it, at once when CrewAI
+answered it without the tool. A process that is killed outright loses the
+call it keeps, as it loses whatever else it has not sent. A tool a model's
+response asks for that no wrap follows is reported as soon as the response
+is read, without these fields.
 
 For a chat completion the invocations are `choices[0].message.tool_calls`
 (`tool_name` is the function name). For the Responses API

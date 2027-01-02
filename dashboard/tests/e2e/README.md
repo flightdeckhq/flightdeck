@@ -128,6 +128,11 @@ the swimlane↔table parity assertion). The current journeys:
 | `T210-agents-page-figures-are-current-on-return.spec.ts` | On an agent of its own, two runs, with the page's stream answered by `page.routeWebSocket` and never connected to the server: an LLM call stored while the user is on the Events page, which holds no stream, is in the Agents row's tokens when they come back through the navigation; the row shows its old figure while the answer is held, and each visit asks for the row's summary once |
 | `T211-runs-tab-counts-a-run-s-failures.spec.ts` | On an agent of its own, one run with a tool call that worked, four failed ones of one error type and a rate-limited model call: the agent drawer's Runs tab shows `5` in the run's Errors cell and names the two types in the cell's tooltip |
 | `T212-a-refused-request-shows-the-api-s-reason.spec.ts` | A text the dashboard's own checks let through and the API answers with a 400: the MCP entry dialog, the create access token dialog and the Events table each show the API's reason, and nothing is stored |
+| `T213-large-fleet-an-old-agent-is-found.spec.ts` | On a large fleet, an agent outside the 200 seen most recently is found by its name, its status chip opens its swimlane and its row its drawer; the drawer stays open when the search shows others, and opens again from its address; a user filter lists as many agents as it counts, this one among them |
+| `T214-large-fleet-paging-reaches-every-agent.spec.ts` | On a large fleet, paging from the first page to the last shows each agent once, the one seen longest ago last, and back gives the same pages |
+| `T215-large-fleet-a-family-is-whole.spec.ts` | On a large fleet, a sub-agent seen longer ago than any other agent is listed under its parent; found alone, the parent still counts it and its drawer links it, and it names its parent |
+| `T216-large-fleet-the-page-keeps-its-place.spec.ts` | On the second page of a large fleet, an agent of its own that starts and sorts first leaves the rows, their order and the scroll position as they are; the count goes up, and **Update** moves the page by one |
+| `T217-agents-page-shows-agents-as-they-start.spec.ts` | On agents of its own that fit one page: an agent that starts joins the list at its sorted place, a sub-agent under its parent, without a reload, and one that ends changes its status where it stands |
 
 The `_fixtures.ts` helper exports shared fixture metadata (agent
 names, flavors, role timeline offsets) and locator helpers:
@@ -234,7 +239,7 @@ how many runs and agents it removed.
 What it removes: the private runs, told apart by the host they send,
 one exact host per producer (`createPrivateAgent` and its
 `postPrivate*` calls, `createPrivateSubAgent`, `_tool-content-run.ts`'s
-`newRun`, T130, T149, T150, T164; the list is `PRIVATE_FIXTURE_HOSTS`),
+`newRun`, T130, T149, T150, T164, `writeLargeFleet`; the list is `PRIVATE_FIXTURE_HOSTS`),
 with an agent named `e2e-...`: the sessions, their events, content,
 directives and start receipts, and each agent they leave with no run.
 A helper or spec that makes runs of its own takes its host from that
@@ -327,9 +332,13 @@ with `fanout_group` are pinned by `seed.py::_refresh_fanout` in one
 psql statement, so they share one NOW(), on the full seed and on every
 keep-alive cycle, which also posts the coordinator's spawn event 1 s
 before the workers' events. Every fan-out role declares
-`skip_subagent_refresh`, so `--refresh-subagent-events` (T56 always,
-T113 when its sub-agents are not among the agents seen most recently)
+`skip_subagent_refresh`, so `--refresh-subagent-events` (T56)
 never moves it, and the lost run is pinned once by the full seed.
+
+The large fleet (`_large-fleet.ts`) is 252 agents that were seen longer
+ago than any seeded one, more than the 200 that the Fleet page loads. Each
+`Tnn-large-fleet-...` spec writes one of its own with psql before its test
+(`writeLargeFleet`) and removes it after it (`removeLargeFleet`).
 
 The run-glyph lane fixtures (`LANE_FIXTURES`, the `e2e-test-run-*`
 agents) are roles that declare `lane_segments`: the run's segments as

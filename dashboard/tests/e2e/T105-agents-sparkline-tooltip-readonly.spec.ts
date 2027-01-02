@@ -59,6 +59,9 @@ test.describe("T105 — /agents sparkline tooltip + read-only click", () => {
     await page.setViewportSize({ width: 1700, height: 1000 });
     await page.goto("/agents");
     await page.getByTestId("agents-search-input").fill(agent.agentName);
+    // Until the API has answered the search, the whole list stays, and the
+    // agent's row would move from under the pointer when the answer lands.
+    await expect(page.locator('[data-testid^="agent-row-"][data-agent-id]')).toHaveCount(1);
     // The Sessions column counts the one run on each of the two days, so
     // its tile is the chart, not the dash, once the summary has loaded.
     const chart = page

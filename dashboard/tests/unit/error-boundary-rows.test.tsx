@@ -210,8 +210,14 @@ describe("the Agents page's table", () => {
   const table = (second: Record<string, unknown> = {}) => (
     <MemoryRouter>
       <AgentTable
-        agents={[row("one"), row("two", second), row("three")]}
-        summariesByAgentId={new Map()}
+        rows={[row("one"), row("two", second), row("three")].map((agent) => ({ agent, rootId: null }))}
+        offset={0}
+        total={3}
+        loading={false}
+        error={null}
+        sort={{ column: "state", direction: "desc" }}
+        onSort={() => {}}
+        onTurnTo={() => {}}
         onOpenDrawer={() => {}}
         onOpenSwimlaneModal={() => {}}
       />

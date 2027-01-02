@@ -15,7 +15,7 @@ import { test, expect } from "@playwright/test";
  * sub-agents (``e2e-test-crewai-researcher`` and
  * ``e2e-test-crewai-writer``). All three are seeded into the
  * canonical dataset and their ``recent_sessions`` carry the
- * parent_session_id linkage that drives ``deriveFamilyDescendantSet``.
+ * parent_session_id linkage the API groups the families by.
  *
  * Theme-agnostic — both Playwright projects.
  */

@@ -133,8 +133,9 @@ type SessionsParams struct {
 	//     listed value. Free-form (UUIDs).
 	//   * OriginatingCallContexts: events whose
 	//     payload.originating_call_context matches any listed value.
-	//     Vocabulary is the MCP method name (call_tool, read_resource,
-	//     list_tools, ...) but free-form so plugin-side variations land.
+	//     Vocabulary is the request that was held (tool_call,
+	//     read_resource, list_tools, ...) but free-form so plugin-side
+	//     variations land.
 	CloseReasons            []string
 	EstimatedVias           []string
 	TerminalOnly            bool

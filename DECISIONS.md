@@ -2510,3 +2510,36 @@ users of LiteLLM's proxy server, which the sensor does not use.
 **Rejected alternative:** `litellm>=1.101.3`, the lowest later stable release with none
 listed. It shuts out applications that pin 1.95.0 to 1.101.2 over a server the sensor
 does not use, and still admits 1.102.0 and 1.103.0, which have one of the three.
+
+## D359 -- An undelivered directive expires after seven days, and the reads decide it
+
+**Date:** 2027-01-01
+**Decision:** a directive nobody fetched within seven days
+(`storage.DirectiveLifetime`) is neither delivered nor pending, whatever its action
+and issuer. The statements that look for a pending one compare `issued_at`; nothing
+marks or deletes the row. D349's reason "directives never expire" no longer holds; its
+decision does, since two stops can still be pending within the seven days.
+**Why:** a session id can come back weeks later, and the resumed run was stopped by
+what an operator had decided about the earlier one. Seven days outlast a weekend.
+**Cost accepted:** an expired warn or degrade is not written again while the worker
+remembers having written it; a block limit's stop is, by the next call.
+**Rejected alternative:** one day, the reaper's default for a silent run (a Stop of Friday
+would be gone on Monday, and nobody told); ending a directive with its session (the same
+loss); an `expires_at` column or a sweep (a migration and writes for one comparison).
+
+## D360 -- The Agents page has a listing endpoint of its own
+
+**Date:** 2027-01-01
+**Decision:** `GET /v1/agents/families` lists every agent of the fleet in whole families,
+with the page's filters, search, sorts and facets. `GET /v1/agents` and `GET /v1/fleet`
+stay as they are. The store reads one light row per agent and the newest runs of each,
+and matches, groups, sorts and cuts the page in Go.
+**Why:** the page worked on the 200 agents seen most recently, so others could not be
+found. Which agent heads a family depends on which of its ancestors match, a page must not
+split a family, and the facets count every agent: each needs the whole roster for any page.
+With 5,000 agents and 100,000 runs an answer took 0.2 to 0.3 s on both databases, and up to
+2.7 s sorted by a 7-day figure (cost, over 500,000 calls in the week).
+**Rejected alternative:** more parameters on `/v1/agents` (it pages agent by agent, and its
+`os` matches any run of an agent, the page's the run its row shows); deciding in SQL (a
+recursive walk per request, and the storage module's `ILike` folds ASCII letters only); all
+agents in the browser (megabytes per visit); re-sorting live (rows moved under the pointer).

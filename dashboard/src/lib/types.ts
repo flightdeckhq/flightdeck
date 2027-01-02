@@ -750,6 +750,36 @@ export interface AgentSummary {
   recent_sessions?: RecentSession[];
 }
 
+/** One agent of GET /v1/agents/families: its row, and the agent that
+ *  heads its family, absent on the head itself. */
+export interface AgentFamilyRow extends AgentSummary {
+  root_agent_id?: string;
+}
+
+/** The agents of the whole fleet per value of one filter: the most common
+ *  values, and how many further ones there are. */
+export interface AgentFacet {
+  values: { value: string; count: number }[];
+  more: number;
+}
+
+/** A page of the Agents page's listing. See the API docs of
+ *  GET /v1/agents/families. */
+export interface AgentFamiliesResponse {
+  agents: AgentFamilyRow[];
+  /** The members of the page's families that the filters left out. */
+  relatives: AgentSummary[];
+  /** How many agents match, and how many there are. */
+  total: number;
+  fleet_total: number;
+  limit: number;
+  /** The place of the page's first agent: at or before the one asked for. */
+  offset: number;
+  has_more: boolean;
+  /** Per filter, by its name as a query parameter. */
+  facets: Record<string, AgentFacet>;
+}
+
 /**
  * Lean session projection embedded in
  * ``AgentSummary.recent_sessions``. Shape is the subset of

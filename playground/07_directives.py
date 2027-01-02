@@ -71,6 +71,9 @@ def main() -> None:
             break
         time.sleep(0.3)
     assert registered, f"playground_echo never registered for flavor {flavor!r}"
+    # The API refuses a directive for a session it does not have, and the
+    # worker stores this one a moment after init returned.
+    assert_event_landed(session_id, "session_start", timeout=15)
     _api(
         "POST",
         "/v1/directives",

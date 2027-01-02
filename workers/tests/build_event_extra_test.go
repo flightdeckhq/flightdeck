@@ -45,6 +45,41 @@ func TestBuildEventExtra_LLMError_SerializesStructuredError(t *testing.T) {
 	}
 }
 
+// The reason a client sends beside policy_decision is stored on a
+// policy_warn and a policy_block, as it was sent, and on no other event.
+func TestBuildEventExtra_ReasonIsStoredOnPolicyWarnAndBlock(t *testing.T) {
+	for eventType, want := range map[string]any{
+		"policy_warn":      "token_budget_warning",
+		"policy_block":     "token_budget_warning",
+		"policy_degrade":   nil,
+		"policy_mcp_block": nil,
+		"directive_result": nil,
+		"post_call":        nil,
+	} {
+		var e consumer.EventPayload
+		wire := `{"event_type":"` + eventType + `","source":"server","reason":"token_budget_warning",
+			"policy_decision":{"reason":"Token usage crossed the warn threshold"}}`
+		if err := json.Unmarshal([]byte(wire), &e); err != nil {
+			t.Fatal(err)
+		}
+		out, err := processor.BuildEventExtra(e)
+		if err != nil {
+			t.Fatalf("%s: %v", eventType, err)
+		}
+		var stored map[string]any
+		if err := json.Unmarshal(out, &stored); err != nil {
+			t.Fatalf("%s: %v", eventType, err)
+		}
+		if stored["reason"] != want {
+			t.Errorf("%s: payload.reason = %v, want %v", eventType, stored["reason"], want)
+		}
+		decision, _ := stored["policy_decision"].(map[string]any)
+		if decision["reason"] != "Token usage crossed the warn threshold" {
+			t.Errorf("%s: policy_decision = %v", eventType, decision)
+		}
+	}
+}
+
 func TestBuildEventExtra_Streaming_SerializesSubObject(t *testing.T) {
 	e := consumer.EventPayload{
 		SessionID: "x",

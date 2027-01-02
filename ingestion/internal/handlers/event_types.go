@@ -73,6 +73,7 @@ type wireEvent struct {
 	FromModel              string               `json:"from_model"`
 	ToModel                string               `json:"to_model"`
 	IntendedModel          string               `json:"intended_model"`
+	Reason                 string               `json:"reason"`
 	Context                map[string]any       `json:"context"`
 	TokenID                string               `json:"token_id"`
 	TokenName              string               `json:"token_name"`

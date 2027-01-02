@@ -1,8 +1,8 @@
 /**
  * T86 — the /agents page has a top-of-page free-text search bar.
  *
- * Polish Batch 2 Fix 4 — the /agents page gains a client-side
- * search input (`agents-search-input`). Typing narrows the agent
+ * The /agents page has a search input (`agents-search-input`), which
+ * searches the whole fleet through the API. Typing narrows the agent
  * table rows to those whose name / agent_type / client_type /
  * framework / recent-session model match the query
  * (case-insensitive substring). Pressing Escape clears the input
@@ -55,6 +55,8 @@ test.describe("T86 — /agents search bar narrows the roster", () => {
     // (because fixture names are distinct) at most a handful of
     // siblings, so the count never grows.
     await search.fill(name);
+    // Until the API has answered the search, the whole list stays.
+    await expect(page.getByTestId("agents-count")).toHaveText(/^\d+ of \d+ agents$/);
     await expect
       .poll(async () => rows.count(), { timeout: 10_000 })
       .toBeLessThanOrEqual(before);
@@ -72,11 +74,13 @@ test.describe("T86 — /agents search bar narrows the roster", () => {
       .toBe(0);
 
     // Press Escape — the input clears and the unfiltered roster is
-    // restored.
+    // restored. That is another answer, with the agents other specs
+    // started meanwhile, so it need not have as many rows as before.
     await search.press("Escape");
     await expect(search).toHaveValue("");
+    await expect(page.getByTestId("agents-count")).toHaveText(/^\d+ agents$/);
     await expect
       .poll(async () => rows.count(), { timeout: 10_000 })
-      .toBe(before);
+      .toBeGreaterThan(1);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { fetchAgentSummary } from "@/lib/api";
 import { isErrorEvent } from "@/lib/events";
 import type {
@@ -145,9 +145,8 @@ function agentIdOfKey(key: string): string {
 
 /**
  * Ensure the summary of ``key`` is settled, on its way, or about to be
- * fetched again. Shared by both the single-agent and the bulk hooks so a
- * tuple is fetched at most once regardless of how many components
- * subscribe.
+ * fetched again, so a tuple is fetched at most once regardless of how
+ * many components subscribe.
  */
 function ensureAgentSummary(key: string): void {
   if (settledKeys.has(key) || agentSummaryInflight.has(key) || awaitingPause.has(key)) return;
@@ -164,8 +163,8 @@ function ensureAgentSummary(key: string): void {
  * then asks for every summary on screen.
  *
  * A failed fetch leaves the entry as it was until the next open or
- * reconnect: the table's hook runs again at every live event, and would
- * ask a failing server each time. With no entry yet the next run retries.
+ * reconnect: a row mounts again each time the user comes back to its page
+ * of the table. With no entry yet the next mount retries.
  */
 function startFetch(key: string, followUps = 0): void {
   if (useFleetStore.getState().liveStream === "opening") return;
@@ -346,62 +345,6 @@ export function useAgentSummary(
     summary,
     loading: agentId !== "" && summary === null,
   };
-}
-
-/**
- * Bulk variant — subscribes to the summaries for every agent_id
- * in `agentIds` and returns a `Map<agent_id, AgentSummaryResponse>`
- * of whichever ones have landed. Used by the `/agents` table so
- * the KPI columns (tokens / latency / errors / cost) sort on real
- * values rather than the all-zero fallback.
- *
- * Each tuple is fetched at most once via the shared
- * `ensureAgentSummary` cache, so this hook and the per-row
- * `useAgentSummary` calls never double-fetch the same agent. The
- * returned map's identity changes whenever a new summary lands or
- * a WS event patches a cached entry, so a parent memoising on it
- * re-sorts naturally.
- */
-export function useAgentSummaries(
-  agentIds: string[],
-  opts: SummaryOpts,
-): Map<string, AgentSummaryResponse> {
-  // Changes whenever the cache does; the returned-map memo keys on it.
-  const version = useSyncExternalStore(subscribeToCache, getCacheVersion);
-  // Destructure the opts fields so the effect / memo deps are the
-  // stable primitive literals rather than the per-render `opts`
-  // object identity (the caller passes `opts` as an inline
-  // object — listing `opts` itself would thrash every render).
-  const { period, bucket } = opts;
-
-  // `agentIds` is a `useMemo`-derived stable reference in the
-  // caller (`Agents.tsx` derives it from the filtered agent list),
-  // so it sits directly in the effect dep arrays without
-  // thrashing — it changes identity only when membership changes.
-  useEffect(() => {
-    const keys = agentIds.map((agentId) => cacheKey(agentId, period, bucket));
-    for (const key of keys) ensureAgentSummary(key);
-    return showKeys(keys);
-  }, [agentIds, period, bucket]);
-
-  // Rebuild the map only when the agent set, the period/bucket, or the
-  // cache (via `version`) changes — cheap either way (a few dozen
-  // Map.get calls) but the memo keeps the returned map's identity
-  // stable across unrelated re-renders so the caller's sort memo
-  // doesn't thrash.
-  return useMemo(() => {
-    const out = new Map<string, AgentSummaryResponse>();
-    for (const agentId of agentIds) {
-      const resp = agentSummaryCache.get(cacheKey(agentId, period, bucket));
-      if (resp) out.set(agentId, resp);
-    }
-    return out;
-    // ESLint flags `version` as unnecessary because the memo body never
-    // reads it — but it is the load-bearing cache-change signal: the
-    // module-level cache is patched in place, so the version bump is
-    // the only thing that tells the memo to re-read it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentIds, period, bucket, version]);
 }
 
 export function __resetAgentSummaryCacheForTests(): void {

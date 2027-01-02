@@ -86,8 +86,12 @@ definitions:
       degrade_to:
         type: string
       scope:
+        description: org, flavor or session.
         type: string
       scope_value:
+        description: |-
+          The flavor's name, or the session's id (a UUID, also of a session
+          that has not started yet). Empty for org.
         type: string
       token_limit:
         type: integer
@@ -174,6 +178,158 @@ definitions:
       name:
         type: string
       prefix:
+        type: string
+    type: object
+  store.AgentFacet:
+    properties:
+      more:
+        type: integer
+      values:
+        items:
+          $ref: '#/definitions/store.ContextFacetValue'
+        type: array
+    type: object
+  store.AgentFamiliesResponse:
+    properties:
+      agents:
+        description: |-
+          Agents are the page's rows: each family's head followed by the rest
+          of its family, with recent_sessions as on GET /v1/fleet.
+        items:
+          $ref: '#/definitions/store.AgentFamilyRow'
+        type: array
+      facets:
+        additionalProperties:
+          $ref: '#/definitions/store.AgentFacet'
+        description: |-
+          Facets counts every agent of the fleet, whatever the filters, per
+          dimension (AgentFacetKeys).
+        type: object
+      fleet_total:
+        type: integer
+      has_more:
+        type: boolean
+      limit:
+        type: integer
+      offset:
+        description: |-
+          Offset is the place of the page's first agent, which is at or before
+          the offset asked for.
+        type: integer
+      relatives:
+        description: |-
+          Relatives are the members of the page's families that the filters
+          left out, so a client can name the parent and the sub-agents of
+          every row.
+        items:
+          $ref: '#/definitions/store.AgentSummary'
+        type: array
+      total:
+        description: Total is how many agents match; FleetTotal is how many there
+          are.
+        type: integer
+    type: object
+  store.AgentFamilyRow:
+    properties:
+      agent_id:
+        type: string
+      agent_name:
+        type: string
+      agent_role:
+        description: |-
+          AgentRole is the framework-supplied sub-agent role string
+          (CrewAI Agent.role, LangGraph node name, Claude Code Task
+          agent_type) when this agent represents a sub-agent identity;
+          nil for root agents. Read from any one of the agent's sessions
+          — by the identity derivation every session under an agent_id shares
+          the same 6-tuple input, so agent_role is uniform across them.
+        type: string
+      agent_type:
+        type: string
+      arch:
+        type: string
+      client_type:
+        type: string
+      first_seen_at:
+        type: string
+      git_branch:
+        type: string
+      git_repo:
+        type: string
+      hostname:
+        type: string
+      last_seen_at:
+        type: string
+      orchestration:
+        type: string
+      os:
+        description: |-
+          Runtime-context slice from the agent's MOST RECENT session's
+          `sessions.context` JSON. An agent that ran across
+          multiple hosts / branches surfaces its latest session's values
+          here — facets are single-valued per agent. Each field is null
+          when the latest session's context is absent or the JSON key
+          is missing. Sourced via one correlated lookup of the agent's
+          latest session; the per-agent overhead is bounded by the page
+          size. `Hostname` and `UserName`
+          above remain the authoritative single-valued slices for those
+          two dims (sourced from agents-table columns); these are the
+          JSON-only slices the operator slices the roster by.
+        type: string
+      process_name:
+        type: string
+      python_version:
+        type: string
+      recent_sessions:
+        description: |-
+          RecentSessions carries the agent's most-recent sessions
+          (newest first, by started_at). Populated by /v1/fleet so the
+          swimlane row renders event circles regardless of whether the
+          session falls inside the paginated /v1/sessions window. The
+          per-agent cap is RecentSessionsPerAgent. Empty for agents with
+          no sessions; ``omitempty`` keeps the wire shape lean when the
+          helper is not run (e.g. on /v1/agents which keeps the leaner
+          projection).
+        items:
+          $ref: '#/definitions/store.RecentSession'
+        type: array
+      root_agent_id:
+        type: string
+      state:
+        description: |-
+          State rollup: "active" when any session under this agent is
+          currently active; otherwise the most-recent session's state.
+          Empty string when the agent has no sessions yet (freshly
+          upserted agent row awaiting its first session linkage).
+        type: string
+      telemetry:
+        description: |-
+          Telemetry is the latest session's `context.telemetry`: "otlp"
+          when its events were reported over OpenTelemetry, null for a
+          session a hook plugin or the sensor reports. The dashboard
+          labels the agent's source from it.
+        type: string
+      topology:
+        description: |-
+          Topology classifies this agent's place in the sub-agent graph:
+            "lone"   — none of this agent's sessions carry a
+                       parent_session_id and no other agent's sessions
+                       reference one of ours as a parent
+            "child"  — at least one session has parent_session_id IS NOT
+                       NULL (i.e. this agent runs as a sub-agent under
+                       someone else's parent session). Wins over "parent"
+                       when both apply: a sub-agent role's defining
+                       property is that its sessions are spawned by a
+                       parent, secondary nesting is incidental.
+            "parent" — this agent's sessions are referenced as a
+                       parent_session_id by at least one other session,
+                       and the agent itself is not a child.
+        type: string
+      total_sessions:
+        type: integer
+      total_tokens:
+        type: integer
+      user:
         type: string
     type: object
   store.AgentListResponse:
@@ -1031,7 +1187,8 @@ definitions:
           HasPendingDirective is true when an undelivered shutdown will reach
           this session: one addressed to it, or to its flavor with no
           session. One addressed to another session of the flavor does not
-          count.
+          count, nor does one that has expired, seven days after it was
+          issued.
         type: boolean
       host:
         type: string
@@ -1874,6 +2031,159 @@ paths:
       summary: Get per-agent activity summary
       tags:
       - agents
+  /v1/agents/families:
+    get:
+      description: |-
+        The listing of the dashboard's Agents page. Every agent that matches the filters is listed once, in families: an agent, then the matching sub-agents under it at any depth. A sub-agent whose parent does not match heads a family of its own. `sort` and `order` order the families by their first agent and the sub-agents within each. A page holds whole families, at most `limit` agents (a larger family is a page of its own), so pages differ in length: `offset` names a page by the place of any agent on it, the answer's `offset` is the place of the page's first agent, and the next page is at that plus the number of `agents`. An `offset` past the end gives the last page. Each row is as on `GET /v1/fleet`, with `recent_sessions`, and carries `root_agent_id`, the agent that heads its family, unless it heads it itself. `relatives` holds the members of the page's families that the filters left out. `total` counts the agents that match and `fleet_total` all agents. `facets` counts all agents, whatever the filters, per value of each filter but `agent_id` and `q`: the 50 highest counts, highest first, then by value, and the values the request filters by; `more` is how many further values there are.
+        Filters are repeatable: one value of a filter is enough, and all filters apply together. The runtime-context filters (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) match the context of the agent's latest run, and `framework` any of its five newest runs, as the row shows them.
+      parameters:
+      - description: 'Free text: agents whose name, type, client, framework, host,
+          user, runtime context or model (of the five newest runs) contains it, in
+          any letter case'
+        in: query
+        name: q
+        type: string
+      - collectionFormat: multi
+        description: Only these agents (UUID, at most 100)
+        in: query
+        items:
+          type: string
+        name: agent_id
+        type: array
+      - collectionFormat: multi
+        description: 'Rolled-up state: active, idle, stale, closed, lost'
+        in: query
+        items:
+          type: string
+        name: state
+        type: array
+      - collectionFormat: multi
+        description: 'Agent type: coding, production'
+        in: query
+        items:
+          type: string
+        name: agent_type
+        type: array
+      - collectionFormat: multi
+        description: 'Client type: claude_code, flightdeck_sensor, claude_agent_sdk,
+          codex, copilot, opencode, gemini_cli, cursor, otlp'
+        in: query
+        items:
+          type: string
+        name: client_type
+        type: array
+      - collectionFormat: multi
+        description: Framework of one of the five newest runs
+        in: query
+        items:
+          type: string
+        name: framework
+        type: array
+      - collectionFormat: multi
+        description: Host name
+        in: query
+        items:
+          type: string
+        name: hostname
+        type: array
+      - collectionFormat: multi
+        description: User name
+        in: query
+        items:
+          type: string
+        name: user
+        type: array
+      - collectionFormat: multi
+        description: Operating system of the latest run
+        in: query
+        items:
+          type: string
+        name: os
+        type: array
+      - collectionFormat: multi
+        description: Architecture of the latest run
+        in: query
+        items:
+          type: string
+        name: arch
+        type: array
+      - collectionFormat: multi
+        description: Git branch of the latest run
+        in: query
+        items:
+          type: string
+        name: git_branch
+        type: array
+      - collectionFormat: multi
+        description: Git repository of the latest run
+        in: query
+        items:
+          type: string
+        name: git_repo
+        type: array
+      - collectionFormat: multi
+        description: Orchestration platform of the latest run
+        in: query
+        items:
+          type: string
+        name: orchestration
+        type: array
+      - collectionFormat: multi
+        description: Python version of the latest run
+        in: query
+        items:
+          type: string
+        name: python_version
+        type: array
+      - collectionFormat: multi
+        description: Process name of the latest run
+        in: query
+        items:
+          type: string
+        name: process_name
+        type: array
+      - description: 'Sort column (default last_seen_at): agent_name, state, topology,
+          tokens_7d, latency_p95_7d, errors_7d, sessions_7d, cost_usd_7d, last_seen_at.
+          The _7d columns are the totals of GET /v1/agents/summaries with period=7d'
+        in: query
+        name: sort
+        type: string
+      - description: asc or desc (default desc)
+        in: query
+        name: order
+        type: string
+      - description: Agents per page (default 25, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: The place of an agent on the page asked for, from 0 (default
+          0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/store.AgentFamiliesResponse'
+        "400":
+          description: Invalid filter value, agent_id, sort column, order, limit or
+            offset
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+        "401":
+          description: Missing or invalid bearer token
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+        "500":
+          description: Database error
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+      summary: List the fleet's agents in families
+      tags:
+      - agents
   /v1/agents/summaries:
     get:
       description: Returns the summary of `GET /v1/agents/{agent_id}/summary` for
@@ -2068,8 +2378,9 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "404":
-          description: No live session of the flavor (for custom, none that is not
-            a sub-agent) or of the agent can take the directive
+          description: No session has the session_id, or no live session of the flavor
+            (for custom, none that is not a sub-agent) or of the agent can take the
+            directive. Nothing is stored.
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "422":
@@ -3063,8 +3374,8 @@ paths:
           schema:
             $ref: '#/definitions/store.Policy'
         "400":
-          description: invalid body, thresholds, or a degrade_to that is not a current,
-            priced model
+          description: invalid body, scope_value (not a UUID for a session) or thresholds,
+            or a degrade_to that is not a current, priced model
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3135,8 +3446,8 @@ paths:
           schema:
             $ref: '#/definitions/store.Policy'
         "400":
-          description: id is not a UUID, or the body, the thresholds or a changed
-            degrade_to is not valid
+          description: id is not a UUID, or the body, the scope_value (not a UUID
+            for a session), the thresholds or a changed degrade_to is not valid
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3235,7 +3546,8 @@ paths:
           schema:
             $ref: '#/definitions/store.SearchResults'
         "400":
-          description: Bad Request
+          description: q is missing, longer than 200 characters, or holds a null character
+            (U+0000)
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "401":
@@ -3442,8 +3754,8 @@ paths:
         type: string
       - description: 'Filter to sessions that emitted at least one event with originating_call_context
           matching one of the listed values (repeatable/comma; OR within, AND across
-          dimensions). Vocabulary: call_tool, read_resource, list_tools, get_prompt,
-          list_resources, list_prompts.'
+          dimensions). Vocabulary: tool_call, list_tools, read_resource, get_prompt,
+          list_resources, list_prompts, session_boot, other_request.'
         in: query
         name: originating_call_context
         type: string

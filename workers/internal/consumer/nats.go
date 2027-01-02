@@ -152,6 +152,11 @@ type EventPayload struct {
 	FromModel     string `json:"from_model,omitempty"`
 	ToModel       string `json:"to_model,omitempty"`
 	IntendedModel string `json:"intended_model,omitempty"`
+	// Reason is the reason of the directive a policy_warn or a
+	// policy_block reports ("token_budget_exceeded"), sent by the clients
+	// that apply a directive through hooks. It is stored on those two
+	// event types only.
+	Reason string `json:"reason,omitempty"`
 
 	// Runtime context collected by the sensor at init() time and by
 	// the Claude Code plugin on every hook invocation. Populated on

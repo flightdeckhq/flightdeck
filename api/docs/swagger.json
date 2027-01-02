@@ -414,6 +414,216 @@
                 }
             }
         },
+        "/v1/agents/families": {
+            "get": {
+                "description": "The listing of the dashboard's Agents page. Every agent that matches the filters is listed once, in families: an agent, then the matching sub-agents under it at any depth. A sub-agent whose parent does not match heads a family of its own. `sort` and `order` order the families by their first agent and the sub-agents within each. A page holds whole families, at most `limit` agents (a larger family is a page of its own), so pages differ in length: `offset` names a page by the place of any agent on it, the answer's `offset` is the place of the page's first agent, and the next page is at that plus the number of `agents`. An `offset` past the end gives the last page. Each row is as on `GET /v1/fleet`, with `recent_sessions`, and carries `root_agent_id`, the agent that heads its family, unless it heads it itself. `relatives` holds the members of the page's families that the filters left out. `total` counts the agents that match and `fleet_total` all agents. `facets` counts all agents, whatever the filters, per value of each filter but `agent_id` and `q`: the 50 highest counts, highest first, then by value, and the values the request filters by; `more` is how many further values there are.\nFilters are repeatable: one value of a filter is enough, and all filters apply together. The runtime-context filters (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) match the context of the agent's latest run, and `framework` any of its five newest runs, as the row shows them.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agents"
+                ],
+                "summary": "List the fleet's agents in families",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Free text: agents whose name, type, client, framework, host, user, runtime context or model (of the five newest runs) contains it, in any letter case",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only these agents (UUID, at most 100)",
+                        "name": "agent_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Rolled-up state: active, idle, stale, closed, lost",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Agent type: coding, production",
+                        "name": "agent_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Client type: claude_code, flightdeck_sensor, claude_agent_sdk, codex, copilot, opencode, gemini_cli, cursor, otlp",
+                        "name": "client_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Framework of one of the five newest runs",
+                        "name": "framework",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Host name",
+                        "name": "hostname",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "User name",
+                        "name": "user",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Operating system of the latest run",
+                        "name": "os",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Architecture of the latest run",
+                        "name": "arch",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Git branch of the latest run",
+                        "name": "git_branch",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Git repository of the latest run",
+                        "name": "git_repo",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Orchestration platform of the latest run",
+                        "name": "orchestration",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Python version of the latest run",
+                        "name": "python_version",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Process name of the latest run",
+                        "name": "process_name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort column (default last_seen_at): agent_name, state, topology, tokens_7d, latency_p95_7d, errors_7d, sessions_7d, cost_usd_7d, last_seen_at. The _7d columns are the totals of GET /v1/agents/summaries with period=7d",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "asc or desc (default desc)",
+                        "name": "order",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Agents per page (default 25, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The place of an agent on the page asked for, from 0 (default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/store.AgentFamiliesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid filter value, agent_id, sort column, order, limit or offset",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Database error",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/agents/summaries": {
             "get": {
                 "description": "Returns the summary of `GET /v1/agents/{agent_id}/summary` for 1 to 100 agents at once, in the order asked for, so a page of agents asks once. `agent_id` accepts comma-separated values and repeated query params; an id given twice counts once. An agent with no activity in the window has zero totals and an empty series; an id that names no agent is left out. `period` and `bucket` are as on the single route.",
@@ -712,7 +922,7 @@
                         }
                     },
                     "404": {
-                        "description": "No live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive",
+                        "description": "No session has the session_id, or no live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive. Nothing is stored.",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2078,7 +2288,7 @@
                         }
                     },
                     "400": {
-                        "description": "invalid body, thresholds, or a degrade_to that is not a current, priced model",
+                        "description": "invalid body, scope_value (not a UUID for a session) or thresholds, or a degrade_to that is not a current, priced model",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2137,7 +2347,7 @@
                         }
                     },
                     "400": {
-                        "description": "id is not a UUID, or the body, the thresholds or a changed degrade_to is not valid",
+                        "description": "id is not a UUID, or the body, the scope_value (not a UUID for a session), the thresholds or a changed degrade_to is not valid",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2322,7 +2532,7 @@
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "q is missing, longer than 200 characters, or holds a null character (U+0000)",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2559,7 +2769,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "Filter to sessions that emitted at least one event with originating_call_context matching one of the listed values (repeatable/comma; OR within, AND across dimensions). Vocabulary: call_tool, read_resource, list_tools, get_prompt, list_resources, list_prompts.",
+                        "description": "Filter to sessions that emitted at least one event with originating_call_context matching one of the listed values (repeatable/comma; OR within, AND across dimensions). Vocabulary: tool_call, list_tools, read_resource, get_prompt, list_resources, list_prompts, session_boot, other_request.",
                         "name": "originating_call_context",
                         "in": "query"
                     },
@@ -2925,9 +3135,11 @@
                     "type": "string"
                 },
                 "scope": {
+                    "description": "org, flavor or session.",
                     "type": "string"
                 },
                 "scope_value": {
+                    "description": "The flavor's name, or the session's id (a UUID, also of a session\nthat has not started yet). Empty for org.",
                     "type": "string"
                 },
                 "token_limit": {
@@ -3062,6 +3274,146 @@
                     "type": "string"
                 },
                 "prefix": {
+                    "type": "string"
+                }
+            }
+        },
+        "store.AgentFacet": {
+            "type": "object",
+            "properties": {
+                "more": {
+                    "type": "integer"
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.ContextFacetValue"
+                    }
+                }
+            }
+        },
+        "store.AgentFamiliesResponse": {
+            "type": "object",
+            "properties": {
+                "agents": {
+                    "description": "Agents are the page's rows: each family's head followed by the rest\nof its family, with recent_sessions as on GET /v1/fleet.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.AgentFamilyRow"
+                    }
+                },
+                "facets": {
+                    "description": "Facets counts every agent of the fleet, whatever the filters, per\ndimension (AgentFacetKeys).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/store.AgentFacet"
+                    }
+                },
+                "fleet_total": {
+                    "type": "integer"
+                },
+                "has_more": {
+                    "type": "boolean"
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "description": "Offset is the place of the page's first agent, which is at or before\nthe offset asked for.",
+                    "type": "integer"
+                },
+                "relatives": {
+                    "description": "Relatives are the members of the page's families that the filters\nleft out, so a client can name the parent and the sub-agents of\nevery row.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.AgentSummary"
+                    }
+                },
+                "total": {
+                    "description": "Total is how many agents match; FleetTotal is how many there are.",
+                    "type": "integer"
+                }
+            }
+        },
+        "store.AgentFamilyRow": {
+            "type": "object",
+            "properties": {
+                "agent_id": {
+                    "type": "string"
+                },
+                "agent_name": {
+                    "type": "string"
+                },
+                "agent_role": {
+                    "description": "AgentRole is the framework-supplied sub-agent role string\n(CrewAI Agent.role, LangGraph node name, Claude Code Task\nagent_type) when this agent represents a sub-agent identity;\nnil for root agents. Read from any one of the agent's sessions\n— by the identity derivation every session under an agent_id shares\nthe same 6-tuple input, so agent_role is uniform across them.",
+                    "type": "string"
+                },
+                "agent_type": {
+                    "type": "string"
+                },
+                "arch": {
+                    "type": "string"
+                },
+                "client_type": {
+                    "type": "string"
+                },
+                "first_seen_at": {
+                    "type": "string"
+                },
+                "git_branch": {
+                    "type": "string"
+                },
+                "git_repo": {
+                    "type": "string"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "orchestration": {
+                    "type": "string"
+                },
+                "os": {
+                    "description": "Runtime-context slice from the agent's MOST RECENT session's\n`sessions.context` JSON. An agent that ran across\nmultiple hosts / branches surfaces its latest session's values\nhere — facets are single-valued per agent. Each field is null\nwhen the latest session's context is absent or the JSON key\nis missing. Sourced via one correlated lookup of the agent's\nlatest session; the per-agent overhead is bounded by the page\nsize. `Hostname` and `UserName`\nabove remain the authoritative single-valued slices for those\ntwo dims (sourced from agents-table columns); these are the\nJSON-only slices the operator slices the roster by.",
+                    "type": "string"
+                },
+                "process_name": {
+                    "type": "string"
+                },
+                "python_version": {
+                    "type": "string"
+                },
+                "recent_sessions": {
+                    "description": "RecentSessions carries the agent's most-recent sessions\n(newest first, by started_at). Populated by /v1/fleet so the\nswimlane row renders event circles regardless of whether the\nsession falls inside the paginated /v1/sessions window. The\nper-agent cap is RecentSessionsPerAgent. Empty for agents with\nno sessions; ``omitempty`` keeps the wire shape lean when the\nhelper is not run (e.g. on /v1/agents which keeps the leaner\nprojection).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.RecentSession"
+                    }
+                },
+                "root_agent_id": {
+                    "type": "string"
+                },
+                "state": {
+                    "description": "State rollup: \"active\" when any session under this agent is\ncurrently active; otherwise the most-recent session's state.\nEmpty string when the agent has no sessions yet (freshly\nupserted agent row awaiting its first session linkage).",
+                    "type": "string"
+                },
+                "telemetry": {
+                    "description": "Telemetry is the latest session's `context.telemetry`: \"otlp\"\nwhen its events were reported over OpenTelemetry, null for a\nsession a hook plugin or the sensor reports. The dashboard\nlabels the agent's source from it.",
+                    "type": "string"
+                },
+                "topology": {
+                    "description": "Topology classifies this agent's place in the sub-agent graph:\n  \"lone\"   — none of this agent's sessions carry a\n             parent_session_id and no other agent's sessions\n             reference one of ours as a parent\n  \"child\"  — at least one session has parent_session_id IS NOT\n             NULL (i.e. this agent runs as a sub-agent under\n             someone else's parent session). Wins over \"parent\"\n             when both apply: a sub-agent role's defining\n             property is that its sessions are spawned by a\n             parent, secondary nesting is incidental.\n  \"parent\" — this agent's sessions are referenced as a\n             parent_session_id by at least one other session,\n             and the agent itself is not a child.",
+                    "type": "string"
+                },
+                "total_sessions": {
+                    "type": "integer"
+                },
+                "total_tokens": {
+                    "type": "integer"
+                },
+                "user": {
                     "type": "string"
                 }
             }
@@ -4150,7 +4502,7 @@
                     "type": "string"
                 },
                 "has_pending_directive": {
-                    "description": "HasPendingDirective is true when an undelivered shutdown will reach\nthis session: one addressed to it, or to its flavor with no\nsession. One addressed to another session of the flavor does not\ncount.",
+                    "description": "HasPendingDirective is true when an undelivered shutdown will reach\nthis session: one addressed to it, or to its flavor with no\nsession. One addressed to another session of the flavor does not\ncount, nor does one that has expired, seven days after it was\nissued.",
                     "type": "boolean"
                 },
                 "host": {

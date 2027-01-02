@@ -370,8 +370,10 @@ func seedEquivalenceFixture(t *testing.T, s *Store) eqvFixture {
 		VALUES ($1, $2, 'https://mcp.example.com/evil', 'evil', 'fp-evil', 'deny', 'block', $3)`, eqvUUID(901), eqvUUID(900), eqvBase)
 	exec(`INSERT INTO mcp_policy_entries (id, policy_id, server_url_canonical, server_name, fingerprint, entry_kind, enforcement, created_at)
 		VALUES ($1, $2, 'https://mcp.example.com/fs', 'fs', 'fp-fs', 'allow', NULL, $3)`, eqvUUID(902), eqvUUID(900), eqvBase.Add(time.Minute))
+	// Issued now, unlike every other row: one as old as the fixture has
+	// expired and would not be pending. No result shows the time.
 	exec(`INSERT INTO directives (id, session_id, flavor, action, reason, grace_period_ms, issued_by, issued_at)
-		VALUES ($1, $2, NULL, 'shutdown', 'eqv', 5000, 'dashboard', $3)`, eqvUUID(401), f.parent, eqvBase.Add(2*time.Hour))
+		VALUES ($1, $2, NULL, 'shutdown', 'eqv', 5000, 'dashboard', $3)`, eqvUUID(401), f.parent, time.Now().UTC())
 	exec(`INSERT INTO custom_directives (id, fingerprint, name, description, flavor, parameters, registered_at, last_seen_at)
 		VALUES ($1, 'fp-eqv-1', 'eqv_pause', 'pause the run', $2, '{"seconds": {"type": "integer"}}', $3, $3)`, eqvUUID(501), f.flavorA, eqvBase)
 	return f

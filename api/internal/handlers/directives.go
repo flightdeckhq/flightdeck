@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -73,7 +74,7 @@ type DirectiveRequest struct {
 // @Header       201  {integer}  X-Directive-Count  "Number of directive rows created: 1 for one session, one per session reached for a flavor or an agent"
 // @Failure      400  {object}  ErrorResponse  "The body is not valid JSON, its targets do not fit the action, or its session_id or agent_id is not a UUID"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse  "No live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive"
+// @Failure      404  {object}  ErrorResponse  "No session has the session_id, or no live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive. Nothing is stored."
 // @Failure      422  {object}  ErrorResponse  "Unknown custom directive fingerprint"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/directives [post]
@@ -114,6 +115,10 @@ func CreateDirectiveHandler(s store.Querier) http.HandlerFunc {
 			tmpl.SessionID = &req.SessionID
 			result, err := s.CreateDirective(r.Context(), tmpl)
 			if err != nil {
+				if errors.Is(err, store.ErrSessionNotFound) {
+					writeError(w, http.StatusNotFound, "session not found")
+					return
+				}
 				if request.Cancelled(r, err) {
 					return
 				}

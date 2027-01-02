@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -34,6 +33,7 @@ var idRequests = []struct {
 	{"GET", "/v1/sessions/ID/turns", "", "session id", http.StatusNotFound},
 	{"GET", "/v1/agents/ID/summary", "", "agent_id", http.StatusNotFound},
 	{"GET", "/v1/agents/summaries?agent_id=ID", "", "agent_id", http.StatusOK},
+	{"GET", "/v1/agents/families?agent_id=ID", "", "agent_id", http.StatusOK},
 	{"GET", "/v1/events?from=2026-01-01T00:00:00Z&session_id=ID", "", "session_id", http.StatusOK},
 	{"GET", "/v1/events?from=2026-01-01T00:00:00Z&facets=true&session_id=ID", "", "session_id", http.StatusOK},
 	{"GET", "/v1/events?from=2026-01-01T00:00:00Z&agent_id=ID", "", "agent_id", http.StatusOK},
@@ -45,7 +45,7 @@ var idRequests = []struct {
 	{"DELETE", "/v1/policies/ID", "", "policy id", http.StatusNotFound},
 	{"PATCH", "/v1/access-tokens/ID", `{"name":"malformed-ids-test"}`, "token id", http.StatusNotFound},
 	{"DELETE", "/v1/access-tokens/ID", "", "token id", http.StatusNotFound},
-	{"POST", "/v1/directives", `{"action":"shutdown","session_id":"ID"}`, "session_id", http.StatusCreated},
+	{"POST", "/v1/directives", `{"action":"shutdown","session_id":"ID"}`, "session_id", http.StatusNotFound},
 	{"POST", "/v1/directives", `{"action":"shutdown","agent_id":"ID"}`, "agent_id", http.StatusNotFound},
 }
 
@@ -69,12 +69,6 @@ func TestAnIDThatIsNotAUUIDIsRefused(t *testing.T) {
 		bus := storage.NewBus(db)
 		t.Cleanup(func() { _ = bus.Close() })
 		s := store.New(db, bus)
-		// A directive for an unknown session is stored.
-		t.Cleanup(func() {
-			if _, err := db.ExecContext(context.Background(), "DELETE FROM directives WHERE session_id = $1", unknownID); err != nil {
-				t.Errorf("remove the test's directives: %v", err)
-			}
-		})
 		api := server.NewForTesting(":0", s, ws.NewHub(s), "*", nil).Handler
 		serve := func(method, target, body, id string) *httptest.ResponseRecorder {
 			escape := url.PathEscape

@@ -15,9 +15,10 @@ import {
 } from "@/hooks/useAgentSummary";
 import { useFleetStore } from "@/store/fleet";
 
-// A failed tool call (the Claude Code plugin's PostToolUseFailure, or
-// Claude Code's OpenTelemetry tool_result with success=false) is stored
-// as a tool_call carrying an error object. These tests pin that every
+// A failed tool call (the Claude Code plugin's PostToolUseFailure,
+// Claude Code's OpenTelemetry tool_result with success=false, or a tool
+// an agent framework ran under the sensor) is stored as a tool_call
+// carrying an error object. These tests pin that every
 // dashboard surface counting errors treats it as one: the shared
 // isErrorEvent predicate, the drawer row's indicator, detail and
 // expanded rows, and the agent summary's live errors patch.
@@ -124,6 +125,24 @@ describe("tool_call row text", () => {
   it("marks a failed tool call in the detail line", () => {
     expect(getEventDetail(failedTool())).toBe("Bash · failed");
     expect(getEventDetail(okTool())).toBe("Bash");
+  });
+
+  it("says how long the tool ran, when the event does", () => {
+    const ok = makeEvent("tool_call", { duration_ms: 30250 });
+    const failed = makeEvent("tool_call", { duration_ms: 0, error: { ...FAILURE } });
+    expect(getEventDetail(ok)).toBe("Bash · 30250ms");
+    expect(getEventDetail(failed)).toBe("Bash · failed · 0ms");
+    expect(getSummaryRows(ok)).toEqual([
+      ["Tool", "Bash"],
+      ["Duration", `${(30250).toLocaleString()}ms`],
+    ]);
+    expect(getSummaryRows(failed).slice(0, 3)).toEqual([
+      ["Tool", "Bash"],
+      ["Duration", "0ms"],
+      ["Error type", "other"],
+    ]);
+    // A call whose tool did not end, or whose client reported no time.
+    expect(getEventDetail(makeEvent("tool_call", { duration_ms: null }))).toBe("Bash");
   });
 
   it("lists the error in the expanded rows", () => {

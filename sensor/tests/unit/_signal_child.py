@@ -32,6 +32,8 @@ child begins to wait. The ``gap`` mode shows that case on purpose. Modes:
 - ``inflight``: queues one ``INFLIGHT_EVENT_TYPE`` event before READY, so
   that against a capture server that holds its responses the drain
   thread's POST of it is under way when the signal lands.
+- ``tool``: has the model's call of a tool the framework runs, which has
+  not ended, when READY is printed (``core/tool_runs.py``).
 - ``chain``: installs an application SIGTERM handler before ``init()``;
   it posts a marker to the capture server and exits with
   ``APP_EXIT_CODE``.
@@ -114,6 +116,8 @@ SHORT_WAIT_SECS = 1.0
 APP_EXIT_CODE = 7
 # The event ``inflight`` queues (test_signal_shutdown.py looks for it).
 INFLIGHT_EVENT_TYPE = "tool_call"
+# The tool ``tool`` leaves running.
+RUNNING_TOOL = "slow_tool"
 # The ``imports`` option that computes in C after READY (see the module
 # docstring), and how much: tens of milliseconds and more, far longer
 # than the test takes to send its signal once it reads READY.
@@ -449,6 +453,15 @@ def main() -> None:
         session.event_queue.enqueue(
             {"event_type": INFLIGHT_EVENT_TYPE, "session_id": session.config.session_id}
         )
+        print("READY", flush=True)
+    elif mode == "tool":
+        from flightdeck_sensor.core.tool_runs import ToolRuns
+        from flightdeck_sensor.core.types import EventType
+
+        runs = ToolRuns(session, lambda _name: True)
+        payload = session._build_payload(EventType.TOOL_CALL, tool_name=RUNNING_TOOL)
+        assert runs.hold("call_1", RUNNING_TOOL, payload)
+        runs.started("call_1")
         print("READY", flush=True)
     elif mode == "gap":
         read_end, write_end = os.pipe()

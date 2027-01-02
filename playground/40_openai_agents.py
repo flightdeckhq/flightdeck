@@ -1,6 +1,6 @@
 """The sensor's OpenAI Agents SDK wrap against a real model and the dev stack.
 
-Four runs, each its own sensor session, through ``flightdeck_sensor``'s
+Five runs, each its own sensor session, through ``flightdeck_sensor``'s
 native wrap (``Provider.OPENAI_AGENTS``) and the OpenAI patch:
 
 1. hand-off: ``triage_agent`` hands off to ``weather_agent``. Two sibling
@@ -17,6 +17,10 @@ native wrap (``Provider.OPENAI_AGENTS``) and the OpenAI patch:
    raises, the ``guardrail_tripwire`` signal lands on the child, which
    ends in error), then a tool input guardrail that rejects a call (the
    signal lands and the run goes on).
+5. tool outcomes: ``desk_agent`` calls a tool that raises and a tool that
+   takes a second and a half. Each call lands once, with how long its
+   tool ran; the failed one has the exception's class and text and counts
+   as an error of the run, which itself goes on and succeeds.
 
 Model: ``gpt-4.1-nano`` unless ``PLAYGROUND_OPENAI_AGENTS_MODEL`` names
 another; when the account cannot use it, ``gpt-4o-mini``. Needs
@@ -40,6 +44,7 @@ from _helpers import (
     API_TOKEN,
     API_URL,
     MS_PER_S,
+    fetch_event_content,
     fetch_events_for_session,
     init_sensor,
     instant,
@@ -65,6 +70,8 @@ EVENTS_LANDED_S = 15.0
 API_TIMEOUT_S = 5.0
 # How much of a payload a failure message quotes.
 FAILURE_DUMP_CHARS = 2000
+# How long the slow tool takes, and how much of that its call must show.
+SLOW_TOOL_S = 1.5
 # What the input guardrail looks for in the input: an arithmetic
 # operator marks a maths question, which the history tutor refuses.
 MATH_MARKER = "+"
@@ -399,6 +406,70 @@ def section_guardrails(sdk: Any, settings: Any, model: str) -> None:
     )
 
 
+def section_tool_outcomes(sdk: Any, settings: Any, model: str) -> None:
+    root = _start("tool outcomes")
+
+    @sdk.function_tool
+    def look_up_order(order_id: str) -> str:
+        """Look up an order by its id."""
+        raise LookupError(f"order {order_id} is not in the database")
+
+    @sdk.function_tool
+    async def count_stock(item: str) -> str:
+        """Count how many of an item are in stock."""
+        await asyncio.sleep(SLOW_TOOL_S)
+        return f"12 {item} in stock"
+
+    desk = sdk.Agent(
+        name="desk_agent",
+        instructions=(
+            "Call look_up_order once with order_id A-17 and count_stock once with item "
+            "lamps. Call both tools in your first reply. Never call a tool twice. Then say "
+            "in one sentence what you found, and what did not work."
+        ),
+        tools=[look_up_order, count_stock],
+        model=model,
+        model_settings=settings,
+    )
+    result = sdk.Runner.run_sync(desk, "Go.")
+    print_result("the run went on after its tool failed", bool(result.final_output), 0)
+    _end()
+
+    calls = _of_type(root, "tool_call", 2)
+    failed = _one("one call of the tool that raised", _named(calls, "look_up_order"), calls)
+    slow = _one("one call of the slow tool", _named(calls, "count_stock"), calls)
+    error = failed["payload"].get("error") or {}
+    _check(
+        "the failed call names the exception and its text",
+        error.get("error_type") == "other"
+        and error.get("error_class") == "LookupError"
+        and "is not in the database" in error.get("message", ""),
+        failed,
+    )
+    _check("the slow call did not fail", "error" not in slow["payload"], slow)
+    _check(
+        "each call says how long its tool ran",
+        failed["payload"]["duration_ms"] == failed["latency_ms"] < SLOW_TOOL_S * MS_PER_S
+        and slow["payload"]["duration_ms"] == slow["latency_ms"] >= SLOW_TOOL_S * MS_PER_S,
+        (failed, slow),
+    )
+    content = fetch_event_content(slow["id"])
+    _check(
+        "the call's content has the tool's input and output",
+        content.get("tool_input") == {"item": "lamps"}
+        and content.get("tool_output") == "12 lamps in stock",
+        content,
+    )
+    runs = [
+        r for r in _get(f"/v1/sessions?q={root}&limit=10")["sessions"] if r["session_id"] == root
+    ]
+    _check("the run counts one error", [r.get("error_count") for r in runs] == [1], runs)
+
+
+def _named(calls: list[dict[str, Any]], tool: str) -> list[dict[str, Any]]:
+    return [c for c in calls if c.get("tool_name") == tool]
+
+
 def main() -> None:
     require_env("OPENAI_API_KEY")
     try:
@@ -418,6 +489,7 @@ def main() -> None:
         section_tools(sdk, settings, model)
         section_streamed(sdk, settings, model)
         section_guardrails(sdk, settings, model)
+        section_tool_outcomes(sdk, settings, model)
     finally:
         # A section that failed before its own teardown leaves the
         # sensor initialised; teardown is idempotent.

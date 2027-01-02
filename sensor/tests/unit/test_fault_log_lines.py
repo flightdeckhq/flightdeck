@@ -848,8 +848,13 @@ def _crewai(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session, "emit_subagent_session_start", _raising)
     monkeypatch.setattr(session, "emit_subagent_session_end", _raising)
     crewai.patch_crewai_classes(quiet=True)
-    task = types.SimpleNamespace(description=CONTENT, expected_output=CONTENT)
-    assert Agent().execute_task(task) == CONTENT
+    try:
+        task = types.SimpleNamespace(description=CONTENT, expected_output=CONTENT)
+        assert Agent().execute_task(task) == CONTENT
+    finally:
+        # The wrap also replaces what runs an agent's tools, on CrewAI's own
+        # classes.
+        crewai.unpatch_crewai_classes()
 
 
 def _patching(_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,6 +8,12 @@ section drives ``ToolNode`` against tools loaded via
 ``langchain-mcp-adapters``; the sensor sees the call through the
 patched ``ClientSession`` regardless of the surrounding graph runtime.
 
+The tool outcome section gives a model node and a ``ToolNode``, on a
+session of its own, a tool that raises and a tool that takes a second and
+a half: each call lands once, with how long its tool ran; the failed one
+has the exception's class and text and counts as an error of the run,
+which itself goes on and succeeds.
+
 The Gemini section runs a tool loop built from a model node
 (``ChatGoogleGenerativeAI`` on ``gemini-3.1-flash-lite`` with the tool
 bound) and a ``ToolNode``, on a session of its own: one tool round, the
@@ -46,6 +52,8 @@ from _helpers import (
     assert_event_landed,
     assert_gemini_calls,
     child_sessions,
+    events_landed,
+    fetch_event_content,
     fetch_events_for_session,
     init_sensor,
     mcp_server_params,
@@ -61,6 +69,15 @@ WEATHER_PROMPT = "What is the weather in Paris? Use the get_weather tool."
 # The round's second request passes back the question, the model's call
 # and the result: three contents.
 TOOL_ROUND_CONTENTS = 3
+# The tool outcome section: room for two tool calls and a sentence, and how
+# long the slow tool takes.
+OUTCOMES_MAX_TOKENS = 300
+SLOW_TOOL_S = 1.5
+OUTCOMES_PROMPT = (
+    "Call look_up_order with order_id A-17 and count_stock with item lamps, both in your "
+    "first reply and each only once. Then say in one sentence what you found and what "
+    "did not work."
+)
 # The graph's nodes, by name.
 MODEL_NODE = "model"
 TOOLS_NODE = "tools"
@@ -172,6 +189,69 @@ def _check(label: str, ok: bool, detail: object = "") -> None:
     print_result(label, ok, 0, "" if ok else str(detail))
     if not ok:
         raise AssertionError(f"{label}: {detail}")
+
+
+def _run_tool_outcomes() -> None:
+    """A tool that raises and a slow one, run by a ``ToolNode`` (see the
+    module docstring)."""
+    from langchain_core.tools import tool
+    from langgraph.graph import MessagesState
+    from langgraph.prebuilt import ToolNode, tools_condition
+
+    @tool
+    def look_up_order(order_id: str) -> str:
+        """Look up an order by its id."""
+        raise LookupError(f"order {order_id} is not in the database")
+
+    @tool
+    def count_stock(item: str) -> str:
+        """Count how many of an item are in stock."""
+        time.sleep(SLOW_TOOL_S)
+        return f"12 {item} in stock"
+
+    session_id = str(uuid.uuid4())
+    init_sensor(session_id, flavor="playground-langgraph")
+    flightdeck_sensor.patch(quiet=True)
+    print(f"[playground:04_langgraph] tool outcomes session_id={session_id}")
+    tools = [look_up_order, count_stock]
+    llm = ChatAnthropic(model="claude-haiku-4-5-20251001", max_tokens=OUTCOMES_MAX_TOKENS)
+    with_tools = llm.bind_tools(tools)
+    graph = StateGraph(MessagesState)
+    graph.add_node(MODEL_NODE, lambda state: {"messages": [with_tools.invoke(state["messages"])]})
+    graph.add_node(TOOLS_NODE, ToolNode(tools, handle_tool_errors=True))
+    graph.add_edge(START, MODEL_NODE)
+    graph.add_conditional_edges(MODEL_NODE, tools_condition, {"tools": TOOLS_NODE, "__end__": END})
+    graph.add_edge(TOOLS_NODE, MODEL_NODE)
+    try:
+        result = graph.compile().invoke({"messages": [("user", OUTCOMES_PROMPT)]})
+    finally:
+        flightdeck_sensor.teardown()
+    _check("the run went on after its tool failed", bool(result["messages"][-1].text), result)
+
+    calls = {e["tool_name"]: e for e in events_landed(session_id, "tool_call", 2)}
+    _check("one call per tool", set(calls) == {"look_up_order", "count_stock"}, calls)
+    failed, slow = calls["look_up_order"], calls["count_stock"]
+    error = failed["payload"].get("error") or {}
+    _check(
+        "the failed call names the exception and its text",
+        error.get("error_class") == "LookupError"
+        and "is not in the database" in error.get("message", ""),
+        failed,
+    )
+    _check("the slow call did not fail", "error" not in slow["payload"], slow)
+    _check(
+        "each call says how long its tool ran",
+        failed["latency_ms"] < SLOW_TOOL_S * MS_PER_S <= slow["latency_ms"]
+        and all(c["payload"]["duration_ms"] == c["latency_ms"] for c in (failed, slow)),
+        (failed, slow),
+    )
+    content = fetch_event_content(slow["id"])
+    _check(
+        "the call's content has the tool's input and output",
+        content.get("tool_input") == {"item": "lamps"}
+        and content.get("tool_output") == "12 lamps in stock",
+        content,
+    )
 
 
 def _run_gemini() -> None:
@@ -287,6 +367,7 @@ def main() -> None:
 
     flightdeck_sensor.teardown()
 
+    _run_tool_outcomes()
     _run_gemini()
 
 

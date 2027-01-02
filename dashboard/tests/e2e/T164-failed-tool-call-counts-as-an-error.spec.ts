@@ -10,7 +10,8 @@
  *
  * - the run drawer marks the failed row with the error indicator, its
  *   detail reads "<tool> · failed" and the expanded row names the
- *   error class; the successful row carries none of it;
+ *   error class; the successful row carries none of it; both say how
+ *   long the tool ran;
  * - the Agents row's errors count and the agent drawer's Runs-tab
  *   errors column count the failure, and the session listing's
  *   error_types[] and error_type filter carry it.
@@ -148,14 +149,16 @@ test.describe("T164 — a failed tool call counts as an error", () => {
     // The seeded message is the capture-off marker, so the label names
     // the error class instead.
     await expect(indicator).toHaveAttribute("aria-label", "Tool call failed: PluginToolError");
-    await expect(failedRow).toContainText("Bash · failed");
+    await expect(failedRow).toContainText("Bash · failed · 31ms");
+    await expect(okRow).toContainText("Read · 4ms");
     await expect(okRow.getByTestId(`tool-error-indicator-${ok.id}`)).toHaveCount(0);
     await expect(okRow).not.toContainText("failed");
 
-    // The expanded row lists the error's type and class.
+    // The expanded row lists the tool's time and the error's type and class.
     await failedRow.click();
     await expect(drawer.getByText("PluginToolError")).toBeVisible();
     await expect(drawer.getByText("Error class")).toBeVisible();
+    await expect(drawer.getByText("31ms", { exact: true })).toBeVisible();
   });
 
   test("the Agents row, the agent drawer and the session listing count the failure", async ({

@@ -20,7 +20,9 @@ LangGraph's do. This wrap adds the run's structure around them:
   guarded agent's child, names only;
 * the child's ``context`` carries the run's conversation id as
   ``gen_ai_conversation_id``: the run's ``conversation_id``, else its SDK
-  memory session's ``session_id``, else ``run_config.group_id``.
+  memory session's ``session_id``, else ``run_config.group_id``;
+* the ``tool_call`` of a function tool says how long the tool ran and,
+  when it raised, with which exception (see Function tools).
 
 Seam. ``AgentRunner.run`` and ``AgentRunner.run_streamed`` are patched on
 the class (``Runner.run`` and ``Runner.run_streamed`` call them, and
@@ -45,6 +47,21 @@ cannot await: it hands the closing posts to the loop's executor and
 registers them with the session, whose ``end()`` waits for them; only when
 the loop can no longer run them does it post in place.
 
+Function tools. The OpenAI patch's ``tool_call`` of a function tool is
+kept until the tool has run (:mod:`flightdeck_sensor.core.tool_runs`), and
+the run hooks time it: ``on_tool_start`` and ``on_tool_end`` carry the
+call's id. They do not say that the tool raised: the SDK turns the
+exception into a string for the model (``failure_error_function``) inside
+the tool. It records the exception on the tool's trace span there, though,
+and again where one leaves the tool and ends the run, both times from the
+``except`` block that handles it. So
+``_error_tracing.attach_error_to_current_span`` is patched to read the
+exception being handled, and the current span, which the start hook saw
+too, says whose it is; with tracing off the SDK's spans are no-ops, and
+still one per call. A tool past its own ``timeout`` raises nothing on that
+path, so the construction of ``ToolTimeoutError``, which the SDK does in
+the same place, is read too.
+
 Enforcement. A model call's ``pre_call`` raises ``DirectiveError`` or
 ``BudgetExceededError`` out of ``Runner.run`` (or out of
 ``stream_events()``). Once a shutdown directive has arrived the hooks
@@ -64,6 +81,7 @@ import dataclasses
 import functools
 import importlib.metadata
 import logging
+import sys
 import threading
 import uuid
 from datetime import UTC, datetime
@@ -80,6 +98,7 @@ from flightdeck_sensor.core.session import (
     _handoff_agent_label,
     subagent_error,
 )
+from flightdeck_sensor.core.tool_runs import ToolRuns
 from flightdeck_sensor.core.types import SubagentMessage
 from flightdeck_sensor.interceptor import _double_count
 
@@ -139,6 +158,15 @@ _TRIPWIRE_ERROR_TYPES = {
     GuardrailKind.TOOL_INPUT: "ToolInputGuardrailTripwireTriggered",
     GuardrailKind.TOOL_OUTPUT: "ToolOutputGuardrailTripwireTriggered",
 }
+
+# Where the SDK records an exception on the current trace span, and the
+# exception it builds for a tool that ran into its ``timeout`` (releases
+# that have tool timeouts): the two places a failed tool is seen.
+_ERROR_TRACING_MODULE = "agents.util._error_tracing"
+_ATTACH_ERROR_FUNCTION = "attach_error_to_current_span"
+_EXCEPTIONS_MODULE = "agents.exceptions"
+_TOOL_TIMEOUT_ERROR = "ToolTimeoutError"
+_INIT_METHOD = "__init__"
 
 # The prefix of every hook method the SDK's RunHooksBase defines.
 _HOOK_PREFIX = "on_"
@@ -244,6 +272,11 @@ class _RunScope:
         self.tripwire_error: dict[str, str] | None = None
         self.started = False
         self.closed = False
+        # The agent whose model call is being made, and the calls of its
+        # function tools, each with the trace span the tool runs in.
+        self.calling_agent: Any = None
+        self.tool_runs = ToolRuns(session, self._runs_tool)
+        self.tool_spans: dict[str, Any] = {}
         self._lock: asyncio.Lock | None = None
 
     def lock(self) -> asyncio.Lock:
@@ -251,6 +284,15 @@ class _RunScope:
         if self._lock is None:
             self._lock = asyncio.Lock()
         return self._lock
+
+    def _runs_tool(self, name: str) -> bool:
+        """Whether the calling agent has a function tool called ``name``. A
+        hosted tool and a hand-off are no function tools, and an MCP
+        server's tools are not in the agent's ``tools``."""
+        from agents.tool import FunctionTool
+
+        tools = getattr(self.calling_agent, "tools", None) or ()
+        return any(isinstance(tool, FunctionTool) and tool.name == name for tool in tools)
 
     def new_child(self, agent: Any) -> _Child:
         role = _agent_label(agent)
@@ -294,11 +336,13 @@ class _RunScope:
         await asyncio.to_thread(_end_child, self.session, child, None)
 
     def close_all(self, error: BaseException | None) -> None:
-        """Close every child still open, in error when the run raised or
-        a guardrail stopped it, once. Posts in place."""
+        """Send the tool calls still kept and close every child still
+        open, in error when the run raised or a guardrail stopped it, once.
+        Posts in place."""
         if self.closed:
             return
         self.closed = True
+        self.tool_runs.close()
         err = subagent_error(error) if error is not None else self.tripwire_error
         for child in list(self.open):
             _end_child(self.session, child, err)
@@ -439,6 +483,31 @@ def _make_hooks_class() -> type[Any]:
             await scope.end_child(child)
         await self._fd_forward("on_handoff", context, from_agent, to_agent)
 
+    async def on_llm_start(self: Any, context: Any, agent: Any, *args: Any) -> None:
+        scope: _RunScope = self._fd_scope
+        # The tools of the agent's last response have ended, so a call still
+        # kept is of one that never ran (a guardrail refused it).
+        scope.tool_runs.flush()
+        scope.calling_agent = agent
+        await self._fd_forward("on_llm_start", context, agent, *args)
+
+    async def on_tool_start(self: Any, context: Any, agent: Any, tool: Any) -> None:
+        await self._fd_forward("on_tool_start", context, agent, tool)
+        # After the caller's hook, whose time is not the tool's.
+        call_id = _call_id(context)
+        if call_id is not None:
+            scope: _RunScope = self._fd_scope
+            scope.tool_spans[call_id] = _current_span()
+            scope.tool_runs.started(call_id)
+
+    async def on_tool_end(self: Any, context: Any, agent: Any, tool: Any, result: Any) -> None:
+        call_id = _call_id(context)
+        if call_id is not None:
+            scope: _RunScope = self._fd_scope
+            scope.tool_spans.pop(call_id, None)
+            scope.tool_runs.finished(call_id, result)
+        await self._fd_forward("on_tool_end", context, agent, tool, result)
+
     async def _fd_forward(self: Any, name: str, *args: Any) -> None:
         inner = self._fd_inner
         if inner is not None:
@@ -464,6 +533,9 @@ def _make_hooks_class() -> type[Any]:
         "on_agent_start": on_agent_start,
         "on_agent_end": on_agent_end,
         "on_handoff": on_handoff,
+        "on_llm_start": on_llm_start,
+        "on_tool_start": on_tool_start,
+        "on_tool_end": on_tool_end,
     }
     for name in dir(_RunHooksBase):
         if name.startswith(_HOOK_PREFIX) and name not in namespace:
@@ -561,6 +633,88 @@ def _wrap_guardrail_run(kind: GuardrailKind, original: Callable[..., Any]) -> Ca
 
 
 # ----------------------------------------------------------------------
+# Failed function tools
+# ----------------------------------------------------------------------
+
+
+def _call_id(context: Any) -> str | None:
+    """The call a tool hook's context is of. The hooks of a tool that is no
+    function tool (a shell, a computer) get a context that names none."""
+    call_id = getattr(context, "tool_call_id", None)
+    return call_id if isinstance(call_id, str) else None
+
+
+def _current_span() -> Any:
+    """The SDK's current trace span; None when it cannot be read."""
+    try:
+        from agents.tracing import get_current_span
+
+        return get_current_span()
+    except Exception as exc:  # noqa: BLE001 - fail open: a failed tool is not seen
+        log_fault(_log, "read the trace span an OpenAI Agents tool runs in", exc)
+        return None
+
+
+def _note_tool_failure(error: BaseException | None) -> None:
+    """Record ``error`` on the call whose tool the current span is, if it is
+    one of the current run's."""
+    scope = _RUN_SCOPE.get()
+    if scope is None or error is None or not scope.tool_spans:
+        return
+    # A guardrail of this run refusing what the tool returned, which ends the
+    # run: the tool itself has ended and did not fail.
+    refused = (
+        scope.tripwire_error is not None
+        and type(error).__name__ == _TRIPWIRE_ERROR_TYPES[GuardrailKind.TOOL_OUTPUT]
+    )
+    span = _current_span()
+    for call_id, tool_span in list(scope.tool_spans.items()):
+        if tool_span is not None and tool_span is span:
+            if refused:
+                scope.tool_runs.finished(call_id)
+            else:
+                scope.tool_runs.failed(call_id, error)
+            return
+
+
+def _wrap_attach_error(original: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(original)
+    def attach_error_to_current_span(*args: Any, **kwargs: Any) -> Any:
+        _note_tool_failure(sys.exc_info()[1])
+        return original(*args, **kwargs)
+
+    return attach_error_to_current_span
+
+
+def _wrap_timeout_init(original: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(original)
+    def init(self: Any, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        _note_tool_failure(self)
+
+    return init
+
+
+def _failure_seams() -> list[tuple[Any, str, Callable[..., Any]]]:
+    """Where a failed tool is seen: the owner, the name and the wrapper of
+    each, for those this release has."""
+    seams = []
+    for module_name, class_name, name, wrapper in (
+        (_ERROR_TRACING_MODULE, None, _ATTACH_ERROR_FUNCTION, _wrap_attach_error),
+        (_EXCEPTIONS_MODULE, _TOOL_TIMEOUT_ERROR, _INIT_METHOD, _wrap_timeout_init),
+    ):
+        try:
+            owner: Any = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        if class_name is not None:
+            owner = getattr(owner, class_name, None)
+        if owner is not None and name in owner.__dict__:
+            seams.append((owner, name, wrapper))
+    return seams
+
+
+# ----------------------------------------------------------------------
 # Runner wrappers
 # ----------------------------------------------------------------------
 
@@ -577,13 +731,14 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
             return await original(self, starting_agent, input, **kwargs)
         kwargs["hooks"] = hooks
         _check_double_count(session, kwargs.get("run_config"))
-        token = _RUN_SCOPE.set(scope)
+        token, runs_token = _RUN_SCOPE.set(scope), scope.tool_runs.enter()
         try:
             result = await original(self, starting_agent, input, **kwargs)
         except BaseException as exc:
             await _close_quietly(scope, exc)
             raise
         finally:
+            scope.tool_runs.leave(runs_token)
             _RUN_SCOPE.reset(token)
         await _close_quietly(scope, None)
         return result
@@ -614,13 +769,14 @@ def _wrap_run_streamed(original: Callable[..., Any]) -> Callable[..., Any]:
         _check_double_count(session, kwargs.get("run_config"))
         # The run loop's task is created inside the call and copies the
         # context then, scope included.
-        token = _RUN_SCOPE.set(scope)
+        token, runs_token = _RUN_SCOPE.set(scope), scope.tool_runs.enter()
         try:
             result = original(self, starting_agent, input, **kwargs)
         except BaseException as exc:
             _close_off_loop(scope, exc, _running_loop())
             raise
         finally:
+            scope.tool_runs.leave(runs_token)
             _RUN_SCOPE.reset(token)
         task = _run_loop_task(result)
         if task is None:
@@ -796,7 +952,8 @@ def _unpatch_method(cls: Any, name: str) -> None:
 
 
 def patch_openai_agents(*, quiet: bool = False) -> None:
-    """Install the wrap on the OpenAI Agents SDK's runner and guardrails.
+    """Install the wrap on the OpenAI Agents SDK's runner and guardrails,
+    and on the two places that see a tool fail.
 
     Idempotent; a silent no-op when the ``agents`` module is not the
     OpenAI Agents SDK.
@@ -815,10 +972,14 @@ def patch_openai_agents(*, quiet: bool = False) -> None:
         if not cls.__dict__.get(_PATCHED_SENTINEL, False) and _GUARDRAIL_METHOD in cls.__dict__:
             _patch_method(cls, _GUARDRAIL_METHOD, functools.partial(_wrap_guardrail_run, kind))
             setattr(cls, _PATCHED_SENTINEL, True)
+    for owner, name, wrapper in _failure_seams():
+        if not owner.__dict__.get(_PATCHED_SENTINEL, False):
+            _patch_method(owner, name, wrapper)
+            setattr(owner, _PATCHED_SENTINEL, True)
 
 
 def unpatch_openai_agents() -> None:
-    """Restore the SDK's runner and guardrails. Idempotent."""
+    """Restore what :func:`patch_openai_agents` replaced. Idempotent."""
     global _double_count_checked
     if not _ensure_imported():
         return
@@ -831,4 +992,8 @@ def unpatch_openai_agents() -> None:
         if cls.__dict__.get(_PATCHED_SENTINEL, False):
             _unpatch_method(cls, _GUARDRAIL_METHOD)
             delattr(cls, _PATCHED_SENTINEL)
+    for owner, name, _wrapper in _failure_seams():
+        if owner.__dict__.get(_PATCHED_SENTINEL, False):
+            _unpatch_method(owner, name)
+            delattr(owner, _PATCHED_SENTINEL)
     _double_count_checked = False

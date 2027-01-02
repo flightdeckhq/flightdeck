@@ -343,6 +343,35 @@ describe("PerAgentSwimlaneModal", () => {
     ).toBeInTheDocument();
   });
 
+  it("adds every live event of its runs to the feed, however many one batch brings", async () => {
+    const live = (id: string, run: string): AgentEvent =>
+      ({ id, session_id: run, event_type: "tool_call", occurred_at: new Date().toISOString() }) as AgentEvent;
+    const run = { session_id: "run-in-scope", state: "active", started_at: new Date().toISOString() } as Session;
+    useFleetStore.setState({
+      flavors: [
+        { flavor: "agent-live", agent_id: "agent-live", agent_name: "agent-live", agent_type: "coding", sessions: [run] } as FlavorSummary,
+      ],
+    });
+    render(
+      <MemoryRouter>
+        <PerAgentSwimlaneModal agent={mkAgent({ agent_id: "agent-live", topology: "lone" })} onClose={() => {}} />
+      </MemoryRouter>,
+    );
+    await act(async () => {});
+    const count = () => screen.getByTestId("livefeed-stub").getAttribute("data-event-count");
+
+    const batch = [live("a", "run-in-scope"), live("x", "another-run"), live("b", "run-in-scope"), live("c", "run-in-scope")];
+    act(() => useFleetStore.getState().setLastEvents(batch));
+    expect(count()).toBe("3");
+    expect(eventsCache.get("run-in-scope")?.map((e) => e.id).sort()).toEqual(["a", "b", "c"]);
+    // One it holds already is not added again.
+    act(() => useFleetStore.getState().setLastEvents([batch[3]!, live("d", "run-in-scope")]));
+    expect(count()).toBe("4");
+
+    eventsCache.delete("run-in-scope");
+    useFleetStore.setState({ flavors: [], lastEvents: [] });
+  });
+
   it("LiveFeed receives only events inside the picker time window", async () => {
     // The picker controls a wall-clock window. The modal feeds
     // LiveFeed a projection of ``feedEvents`` filtered by

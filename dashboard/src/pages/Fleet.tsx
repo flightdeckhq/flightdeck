@@ -32,7 +32,7 @@ import {
 } from "@/lib/constants";
 import { useLeftPanelWidth } from "@/lib/leftPanelWidth";
 import { useSwimlaneScroll } from "@/lib/useSwimlaneScroll";
-import { mergeFeedEvents, mergeIntoEventsCache, mergeSessionEvents } from "@/hooks/useSessionEvents";
+import { mergeFeedEvents, mergeIntoEventsCache } from "@/hooks/useSessionEvents";
 
 /**
  * Timeline view mode. The "bars" stacked-histogram variant was
@@ -120,6 +120,18 @@ export function bucketAssignments(
   return map;
 }
 
+/** ``versions`` with those of the ``changed`` runs moved on. */
+function bumpVersions(
+  versions: Record<string, number>,
+  changed: ReadonlySet<string>,
+): Record<string, number> {
+  const next = { ...versions };
+  changed.forEach((sessionId) => {
+    next[sessionId] = (next[sessionId] ?? 0) + 1;
+  });
+  return next;
+}
+
 export function Fleet() {
   // S-SWIM. Horizontal scroll affordances for the swimlane: the
   // hook drives Fleet's main-content div as the H scroll container,
@@ -153,29 +165,24 @@ export function Fleet() {
   // if multiple events arrive in the same millisecond.
   const arrivalCounter = useRef(0);
 
-  const handleNewEvent = useCallback((event: AgentEvent) => {
+  const handleNewEvents = useCallback((events: AgentEvent[]) => {
     // Merge into eventsCache for the swimlane (instant update via
-    // version bump); the merge keeps the run's list in order and drops
-    // an event it already holds.
-    const sid = event.session_id;
-    if (mergeSessionEvents(sid, [event])) {
-      setSessionVersions((prev) => ({ ...prev, [sid]: (prev[sid] ?? 0) + 1 }));
-    }
+    // version bump); the merge keeps each run's list in order and drops
+    // the events it already holds.
+    const changed = mergeIntoEventsCache(events);
+    if (changed.size > 0) setSessionVersions((prev) => bumpVersions(prev, changed));
 
     // Stamp arrivedAt NOW — monotonic counter avoids same-millisecond collisions
-    arrivalCounter.current += 1;
-    const fe: FeedEvent = { arrivedAt: Date.now() + arrivalCounter.current * 0.001, event };
+    const arrived: FeedEvent[] = events.map((event) => {
+      arrivalCounter.current += 1;
+      return { arrivedAt: Date.now() + arrivalCounter.current * 0.001, event };
+    });
 
-    // Add to live feed — direct setState, no batch timer.
-    // React 18 automatic batching handles multiple setState calls in the same tick.
+    // Add the batch to the live feed, or to the queue while it is paused.
     if (pausedRef.current) {
-      setPauseQueue((prev) => {
-        if (prev.some((p) => p.event.id === event.id)) return prev;
-        const next = [...prev, fe];
-        return next.length > PAUSE_QUEUE_MAX_EVENTS ? next.slice(-PAUSE_QUEUE_MAX_EVENTS) : next;
-      });
+      setPauseQueue((prev) => mergeFeedEvents(prev, arrived, PAUSE_QUEUE_MAX_EVENTS));
     } else {
-      setFeedEvents((prev) => mergeFeedEvents(prev, [fe], FEED_MAX_EVENTS));
+      setFeedEvents((prev) => mergeFeedEvents(prev, arrived, FEED_MAX_EVENTS));
     }
   }, []);
 
@@ -201,7 +208,7 @@ export function Fleet() {
     loading,
     error,
     windowEvents: historicalEvents,
-  } = useFleetWindow(timeRange, handleNewEvent);
+  } = useFleetWindow(timeRange, handleNewEvents);
   const contextFacets = useFleetStore((s) => s.contextFacets);
 
   // The per-agent swimlane modal a row's runs chip opens (a row whose
@@ -347,13 +354,7 @@ export function Fleet() {
     // cache write and cannot move into render.
     if (changed.size > 0) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setSessionVersions((prev) => {
-        const next = { ...prev };
-        changed.forEach((sessionId) => {
-          next[sessionId] = (next[sessionId] ?? 0) + 1;
-        });
-        return next;
-      });
+      setSessionVersions((prev) => bumpVersions(prev, changed));
     }
 
     // Seed the live feed from the same events.

@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LONG_RUN_FIXTURE } from "./_fixtures";
+import { longRunSeeder } from "./_long-run";
 import { clearPrivateFixtures, describeCleared } from "./_private-fixtures";
 import { BASE_URL, STACK_CONFIGURATION_ERROR } from "./_stack";
 
@@ -98,26 +99,13 @@ async function runEventCount(api: string, sessionId: string): Promise<number> {
 // the worker has stored every event of it. The needle is posted last,
 // so a stack whose needle is searchable was seeded by an earlier run.
 // Here, not in the spec that reads it: see LONG_RUN_FIXTURE.
-async function ensureLongRun(baseURL: string, python: string, repoRoot: string): Promise<void> {
+async function ensureLongRun(baseURL: string): Promise<void> {
   const api = `${baseURL}/api`;
   if ((await longRunSession(api)) === null) {
-    // The seeder posts through the fixtures module, which takes the
-    // stack from the FLIGHTDECK_TEST_* variables. Every other
-    // FLIGHTDECK_* variable is a sensor or plugin setting of the
-    // developer's own shell and stays out of the child, except the
-    // FLIGHTDECK_DEV_* that say where this checkout's dev stack is.
-    const env = { ...process.env };
-    for (const key of Object.keys(env)) {
-      if (/^FLIGHTDECK_(?!TEST_|DEV_)/.test(key)) delete env[key];
-    }
-    const script = resolve(repoRoot, "tests", "e2e-fixtures", "seed_long_run.py");
-    const result = spawnSync(
-      python,
-      [script, LONG_RUN_FIXTURE.needle, String(LONG_RUN_FIXTURE.calls)],
-      { cwd: repoRoot, env, encoding: "utf8" },
-    );
+    const [command, args, options] = longRunSeeder([LONG_RUN_FIXTURE.needle, String(LONG_RUN_FIXTURE.calls)]);
+    const result = spawnSync(command, args, { ...options, encoding: "utf8" });
     if (result.error) {
-      throw new Error(`globalSetup: failed to spawn ${python} for seed_long_run.py: ${result.error.message}`);
+      throw new Error(`globalSetup: failed to spawn ${command} for seed_long_run.py: ${result.error.message}`);
     }
     if (result.status !== 0) {
       throw new Error(`globalSetup: seed_long_run.py exited ${result.status}: ${result.stderr}`);
@@ -197,7 +185,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   console.log(`[playwright globalSetup] seed complete in ${elapsed}s`);
 
   const tLongRun = Date.now();
-  await ensureLongRun(baseURL, python, repoRoot);
+  await ensureLongRun(baseURL);
   console.log(
     `[playwright globalSetup] long-run fixture stored after ${((Date.now() - tLongRun) / 1000).toFixed(1)}s`,
   );

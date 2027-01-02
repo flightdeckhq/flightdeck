@@ -146,6 +146,15 @@ interface FleetState {
    */
   setLastEvent: (event: AgentEvent | null, agentId?: string | null) => void;
   /**
+   * The events of the last batch of live updates, in the order they
+   * arrived: each of them has been ``lastEvent`` in turn. For a component
+   * that reads them as it renders: it renders once per batch, and
+   * ``lastEvent`` would show it only the last of them. A store subscriber
+   * hears of each ``lastEvent``.
+   */
+  lastEvents: AgentEvent[];
+  setLastEvents: (events: AgentEvent[]) => void;
+  /**
    * The latest state the live stream reported for a session, any
    * session, recorded before ``applyUpdate`` so it covers runs the
    * page does not show. The run drawer refetches when the run it
@@ -541,6 +550,7 @@ export const useFleetStore = create<FleetState>((set, get) => ({
   flavorFilter: null,
   lastEvent: null,
   lastEventAgentId: null,
+  lastEvents: [],
   lastSessionChange: null,
   liveStream: "none",
   resyncSeq: 0,
@@ -991,6 +1001,8 @@ export const useFleetStore = create<FleetState>((set, get) => ({
 
   setLastEvent: (event, agentId = null) =>
     set({ lastEvent: event, lastEventAgentId: agentId }),
+
+  setLastEvents: (events) => set({ lastEvents: events }),
 
   noteSessionChange: (session) =>
     set({

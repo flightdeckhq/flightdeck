@@ -53,6 +53,7 @@ import {
   useAgentSummary,
   __resetAgentSummaryCacheForTests,
 } from "@/hooks/useAgentSummary";
+import { openLiveBatches } from "@/lib/live-batch";
 import { useFleetStore, type LiveStream } from "@/store/fleet";
 
 beforeEach(() => {
@@ -430,6 +431,24 @@ describe("a summary an event overtook on its way", () => {
     await wait(60 * AGENT_PAUSE_MS);
     expect(held.asked).toHaveLength(2);
     expect(result.current.summary!.totals.tokens).toBe(157);
+  });
+
+  it("counts an event that waits for its batch once, when the answer has it", async () => {
+    const held = holdAnswers();
+    const live = openLiveBatches((tokens) => tokens.forEach((n) => call("agent-37", Number(n))));
+    const { result } = renderHook(() => useAgentSummary("agent-37", OPTS));
+    // The first event comes at once; the second waits while the answer,
+    // which counts it, lands.
+    live.receive("1");
+    await held.answer(0, 101);
+    await wait(AGENT_PAUSE_MS);
+    live.receive("2");
+    live.receive("4");
+    await held.answer(1, 107);
+    expect(result.current.summary!.totals.tokens).toBe(107);
+    await wait(AGENT_PAUSE_MS - 1);
+    expect(result.current.summary!.totals.tokens).toBe(107);
+    live.end();
   });
 
   it("is fetched once more when the fetch was the one after a reconnect", async () => {

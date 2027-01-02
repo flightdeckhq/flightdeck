@@ -269,8 +269,8 @@ export const FANOUT_FIXTURE = {
  *  the worker has stored it, before any spec starts. It is not seeded
  *  from a spec: the worker announces every event it stores on the live
  *  stream, so a run seeded while specs run sends about 2,050 frames to
- *  every page that has the stream on, and that page stops answering
- *  for seconds. */
+ *  every page that has the stream on, and pushes what another spec waits
+ *  for out of that page's live feed. */
 export const LONG_RUN_FIXTURE = {
   needle: "e2e-long-run-needle",
   calls: 2050,

@@ -23,6 +23,7 @@ vi.mock("@/lib/api", () => ({
 import { fetchFleet } from "@/lib/api";
 import { RESYNC_DELAY_MS, STREAM_OPEN_WAIT_MS, useFleet } from "@/hooks/useFleet";
 import { INITIAL_BACKOFF_MS } from "@/hooks/useWebSocket";
+import { LIVE_BATCH_MS } from "@/lib/constants";
 import { useFleetStore } from "@/store/fleet";
 import type { AgentEvent, FleetUpdate, Session } from "@/lib/types";
 
@@ -95,6 +96,14 @@ function mkEvent(over: Partial<AgentEvent> = {}): AgentEvent {
   };
 }
 
+/** Deliver an update and let its batch come. */
+function deliver(socket: FakeSocket, update: FleetUpdate): void {
+  act(() => {
+    socket.deliver(update);
+    vi.advanceTimersByTime(LIVE_BATCH_MS);
+  });
+}
+
 /** Let the mount's load() and any refetch settle. */
 async function flush(): Promise<void> {
   await act(async () => {
@@ -138,6 +147,7 @@ afterEach(() => {
     agents: [],
     lastEvent: null,
     lastEventAgentId: null,
+    lastEvents: [],
     lastSessionChange: null,
     liveStream: "none",
     resyncSeq: 0,
@@ -146,8 +156,8 @@ afterEach(() => {
 
 describe("useFleet live stream", () => {
   it("records each session's state first and drops the event of a run the page does not show", async () => {
-    const onEvent = vi.fn();
-    renderHook(() => useFleet(onEvent));
+    const onEvents = vi.fn();
+    renderHook(() => useFleet(onEvents));
     await flush();
     seedHeldRun();
     const socket = FakeSocket.instances[0]!;
@@ -167,7 +177,7 @@ describe("useFleet live stream", () => {
         agent_state: "active",
       }),
     );
-    expect(onEvent).not.toHaveBeenCalled();
+    expect(onEvents).not.toHaveBeenCalled();
     expect(useFleetStore.getState().lastEvent).toBeNull();
     // A drawer open on that run still learns it closed.
     expect(useFleetStore.getState().lastSessionChange).toEqual({
@@ -178,19 +188,82 @@ describe("useFleet live stream", () => {
 
     // An event of the run the page holds reaches the live feed.
     const call = mkEvent({ id: "held-call" });
-    act(() => socket.deliver({ type: "session_update", session: mkSession(), last_event: call }));
-    expect(onEvent).toHaveBeenCalledWith(call);
+    deliver(socket, { type: "session_update", session: mkSession(), last_event: call });
+    expect(onEvents).toHaveBeenCalledWith([call]);
     expect(useFleetStore.getState().lastEvent).toEqual(call);
     // The event names no agent; the agent_id of the session the
     // broadcast carried goes with it, for the per-agent summaries.
     expect(useFleetStore.getState().lastEventAgentId).toBe("agent-one");
 
     // A state change of the held run carries no event; its state is recorded.
-    act(() =>
-      socket.deliver({ type: "session_update", session: mkSession({ state: "stale" }), agent_state: "stale" }),
-    );
-    expect(onEvent).toHaveBeenCalledTimes(1);
+    deliver(socket, { type: "session_update", session: mkSession({ state: "stale" }), agent_state: "stale" });
+    expect(onEvents).toHaveBeenCalledTimes(1);
     expect(useFleetStore.getState().lastSessionChange?.state).toBe("stale");
+  });
+
+  it("applies a burst across several runs in one render: every event, in order, and each run's newest state", async () => {
+    const onEvents = vi.fn();
+    let renders = 0;
+    renderHook(() => {
+      renders += 1;
+      return useFleet(onEvents);
+    });
+    await flush();
+    seedHeldRun();
+    const socket = FakeSocket.instances[0]!;
+    // The first update comes at once; the burst behind it waits.
+    const call = (id: string, run: string, tokens: number) => {
+      const event = mkEvent({ id, session_id: run });
+      act(() =>
+        socket.deliver({
+          type: "session_update",
+          session: mkSession({ session_id: run, agent_id: `agent-of-${run}`, tokens_used: tokens }),
+          last_event: event,
+        }),
+      );
+      return event;
+    };
+    const first = call("e0", "run-a", 1);
+    expect(onEvents.mock.calls).toEqual([[[first]]]);
+
+    const inTurn: string[] = [];
+    const stop = useFleetStore.subscribe((state, prev) => {
+      if (state.lastEvent !== prev.lastEvent) inTurn.push(state.lastEvent!.id);
+    });
+    const before = renders;
+    const burst = [call("e1", "run-a", 2), call("e2", "run-b", 5), call("e3", "run-a", 3)];
+    // The reaper's close of a run the page never loaded, and a message
+    // that is no JSON, are left out and hold nothing up.
+    act(() => {
+      socket.deliver({
+        type: "session_end",
+        session: mkSession({ session_id: "run-unloaded", agent_id: "agent-gone", state: "closed" }),
+        last_event: mkEvent({
+          id: "reaper-end",
+          session_id: "run-unloaded",
+          event_type: "session_end",
+          payload: { close_reason: "orphan_timeout" },
+        }),
+      });
+      socket.onmessage?.({ data: "{" } as MessageEvent);
+    });
+    burst.push(call("e4", "run-b", 6));
+    expect(onEvents).toHaveBeenCalledTimes(1);
+    expect(renders).toBe(before);
+
+    act(() => {
+      vi.advanceTimersByTime(LIVE_BATCH_MS);
+    });
+    stop();
+    expect(renders).toBe(before + 1);
+    expect(onEvents.mock.calls.slice(1)).toEqual([[burst]]);
+    expect(inTurn).toEqual(["e1", "e2", "e3", "e4"]);
+    expect(useFleetStore.getState().lastEvents).toEqual(burst);
+    const tokens = Object.fromEntries(
+      useFleetStore.getState().flavors.flatMap((f) => f.sessions.map((s) => [s.session_id, s.tokens_used])),
+    );
+    expect(tokens).toMatchObject({ "run-a": 3, "run-b": 6 });
+    expect(tokens).not.toHaveProperty("run-unloaded");
   });
 
   it("refetches the fleet once after the stream reconnects, a short delay after the last reopen", async () => {

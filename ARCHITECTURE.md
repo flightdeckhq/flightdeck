@@ -14388,11 +14388,12 @@ chart's series and axis lines, and the dot of an unknown state. No
 element gives it to text:
 `dashboard/tests/unit/secondary-text-colour.test.tsx` reads `src/` for
 each use of it and fails on one that is not on its list. It reaches text
-in one way, through a legend that draws its labels in their series'
-colours: in Token Usage Over Time and Estimated Cost, grouped by
-anything but the provider, every sixth series has this hue. The search
-palette's chip of an active run has the run drawer's state badge's tint
-and label colour.
+only in the charts, where recharts draws a legend's labels and a
+tooltip's lines in their series' colours unless told otherwise: the
+legends of Token Usage Over Time and Estimated Cost, grouped by anything
+but the provider (every sixth series has this hue), and the tooltip over
+a series that has it. The search palette's chip of an active run has the
+run drawer's state badge's tint and label colour.
 
 An event-type badge (`getBadge` in `lib/events.ts`: the type's hue as a
 15% tint and a 30% border) draws its label in the type's badge text

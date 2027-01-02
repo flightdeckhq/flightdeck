@@ -103,6 +103,9 @@ _KEY_ABORT_REASON = "abort_reason"
 _KEY_PARTIAL_CHUNKS = "partial_chunks"
 _KEY_PARTIAL_TOKENS_INPUT = "partial_tokens_input"
 _KEY_PARTIAL_TOKENS_OUTPUT = "partial_tokens_output"
+_KEY_PARTIAL_TOKENS_CACHE_READ = "partial_tokens_cache_read"
+_KEY_PARTIAL_TOKENS_CACHE_CREATION = "partial_tokens_cache_creation"
+_KEY_PARTIAL_TOKENS_CACHE_CREATION_1H = "partial_tokens_cache_creation_1h"
 
 
 # ------------------------------------------------------------------
@@ -2806,6 +2809,7 @@ class _GuardCore(HandedToCaller):
                 self._provider.get_model(self._kwargs),
                 int((self._failed_t - self._t0) * 1000),
                 billing_mode=_call_billing_mode(self._session, self._provider),
+                platform=self._provider.platform,
                 child=child,
             )
         except Exception as emit_exc:
@@ -2835,8 +2839,9 @@ class _GuardCore(HandedToCaller):
                 is_stream_error=saw_data,
                 partial=partial,
                 # The partial tokens are billed as the call would have
-                # been; the server prices them by this mode.
+                # been; the server prices them by this mode and platform.
                 billing_mode=_call_billing_mode(self._session, self._provider),
+                platform=self._provider.platform,
                 child=child,
             )
         except Exception as emit_exc:
@@ -2847,9 +2852,10 @@ class _GuardCore(HandedToCaller):
     ) -> tuple[dict[str, Any], SubagentScope | None | EllipsisType]:
         """The llm_error partial block for a failed stream: abort reason,
         chunks read, and the tokens the provider had already delivered
-        (which it bills, so they also count against the session). With it,
-        the child those tokens were counted on, which the llm_error is to
-        be built on (``...`` when none were)."""
+        (which it bills, so they also count against the session) with
+        their cache split, each count as a ``post_call`` reports it. With
+        it, the child those tokens were counted on, which the llm_error is
+        to be built on (``...`` when none were)."""
         child: SubagentScope | None | EllipsisType = ...
         partial: dict[str, Any] = {
             _KEY_ABORT_REASON: abort_reason,
@@ -2858,6 +2864,13 @@ class _GuardCore(HandedToCaller):
         if self._usage is not None and self._usage.total > 0:
             partial[_KEY_PARTIAL_TOKENS_INPUT] = self._usage.input_tokens
             partial[_KEY_PARTIAL_TOKENS_OUTPUT] = self._usage.output_tokens
+            partial[_KEY_PARTIAL_TOKENS_CACHE_READ] = self._usage.cache_read_tokens
+            partial[_KEY_PARTIAL_TOKENS_CACHE_CREATION] = self._usage.cache_creation_tokens
+            one_hour = _share(
+                self._usage.cache_creation_1h_tokens, self._usage.cache_creation_tokens
+            )
+            if one_hour is not None:
+                partial[_KEY_PARTIAL_TOKENS_CACHE_CREATION_1H] = one_hour
             with contextlib.suppress(Exception):
                 child = self._session.record_usage(self._usage).child
         return partial, child
@@ -4825,9 +4838,11 @@ def _emit_error(
     is_stream_error: bool = False,
     partial: dict[str, Any] | None = None,
     billing_mode: str | None = None,
+    platform: str | None = None,
     child: SubagentScope | None | EllipsisType = ...,
 ) -> None:
-    """See :func:`_enqueue_error_event` for ``child``."""
+    """See :func:`_enqueue_error_event` for ``billing_mode``, ``platform``
+    and ``child``."""
     _mark_reported(exc)
     try:
         provider_hint = getattr(provider, "name", None)
@@ -4865,6 +4880,7 @@ def _emit_error(
             model,
             latency_ms,
             billing_mode=billing_mode,
+            platform=platform,
             child=child,
         )
     except Exception as emit_exc:
@@ -4879,11 +4895,13 @@ def _enqueue_error_event(
     latency_ms: int | None,
     *,
     billing_mode: str | None = None,
+    platform: str | None = None,
     child: SubagentScope | None | EllipsisType = ...,
 ) -> None:
     """Build and enqueue the LLM_ERROR event around a finished ``error``
     sub-object, whether it came from an exception or a stop reason.
-    ``billing_mode`` is stamped top-level when given (a failed stream's
+    ``billing_mode`` is stamped top-level and ``platform`` under
+    ``provider_metadata``, as on a post_call, when given (a failed stream's
     llm_error, whose partial tokens the provider bills). ``child`` is the
     one the call's tokens were counted on, when they were: the event is
     built on it even if it has ended meanwhile, so that it names its own
@@ -4926,6 +4944,8 @@ def _enqueue_error_event(
     payload["terminal"] = terminal
     if billing_mode is not None:
         payload["billing_mode"] = billing_mode
+    if platform:
+        payload["provider_metadata"] = {"platform": platform}
     session.send(payload)
 
 

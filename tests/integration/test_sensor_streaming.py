@@ -34,6 +34,7 @@ from .conftest import (
     delete_flavor_data,
     wait_until,
 )
+from .test_failed_stream_tokens import _analytics
 from .test_sensor_e2e import (
     _force_reset_sensor,
     _query_events_for_flavor,
@@ -87,6 +88,7 @@ def _events_the_sdk_yields(events: list[tuple[str, dict[str, Any]]]) -> int:
 def _anthropic_events(
     fail_after: int | None = None,
     delta_usage: dict[str, int] | None = None,
+    start_usage: dict[str, Any] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     events: list[tuple[str, dict[str, Any]]] = [
         (
@@ -106,6 +108,7 @@ def _anthropic_events(
                         "output_tokens": 1,
                         "cache_read_input_tokens": 0,
                         "cache_creation_input_tokens": 0,
+                        **(start_usage or {}),
                     },
                 },
             },
@@ -424,6 +427,100 @@ def test_anthropic_error_event_mid_stream_lands_one_llm_error(
         assert err["tokens_total"] == billed
         assert err["billing_mode"] == (configured or "metered")
         assert (_query_session_for_flavor(flavor) or {}).get("tokens_used") == billed
+
+
+@pytest.mark.parametrize("platform", ["anthropic", "vertex"])
+def test_a_cut_stream_with_cached_input_costs_what_the_whole_one_does(
+    sensor_reset: None,
+    unique_flavor: str,
+    platform: str,
+) -> None:
+    """A stream that fails after the provider said what it bills (input read
+    from and written to the prompt cache, five-minute and one-hour writes)
+    is stored with the tokens, cache split, platform and billing mode of the
+    same stream read to its end, and costs the same."""
+    usage = {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 2000,
+        "cache_creation_input_tokens": 600,
+        "cache_creation": {
+            "ephemeral_5m_input_tokens": 200,
+            "ephemeral_1h_input_tokens": 400,
+        },
+    }
+    whole = _anthropic_events(start_usage=usage)
+    cut = _anthropic_events(start_usage=usage, fail_after=len(whole) - 1)
+    client: Any
+    if platform == "vertex":
+        client = anthropic.AnthropicVertex(
+            region="global", project_id="p", access_token="t", max_retries=0
+        )
+    else:
+        client = anthropic.Anthropic(api_key="test-key", max_retries=0)
+
+    def stream(events: list[tuple[str, dict[str, Any]]], flavor: str) -> None:
+        os.environ["AGENT_FLAVOR"] = flavor
+        with respx.mock(assert_all_called=False, assert_all_mocked=True) as rmock:
+            rmock.post(host__regex=r"(anthropic|googleapis)\.com$").mock(
+                return_value=_sse(events)
+            )
+            flightdeck_sensor.init(server=INGESTION_URL, token=TOKEN)
+            for _ in flightdeck_sensor.wrap(client).messages.create(
+                model="claude-sonnet-4-6",
+                messages=[{"role": "user", "content": "Hello"}],
+                max_tokens=50,
+                stream=True,
+            ):
+                pass
+
+    cut_flavor, whole_flavor = f"{unique_flavor}-cut", f"{unique_flavor}-whole"
+    try:
+        with pytest.raises(anthropic.APIError):
+            stream(cut, cut_flavor)
+        failed = _teardown_and_expect_one(cut_flavor, "llm_error")
+        _force_reset_sensor()
+        stream(whole, whole_flavor)
+        call = _teardown_and_expect_one(whole_flavor, "post_call")
+
+        def priced_by(event: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "one_hour": event["payload"].get("tokens_cache_creation_1h"),
+                **{
+                    column: event[column]
+                    for column in (
+                        "tokens_input",
+                        "tokens_output",
+                        "tokens_total",
+                        "tokens_cache_read",
+                        "tokens_cache_creation",
+                        "billing_mode",
+                        "platform",
+                        "provider",
+                        "model",
+                    )
+                },
+            }
+
+        assert priced_by(failed) == priced_by(call)
+        assert priced_by(failed) == {
+            "one_hour": 400,
+            "tokens_input": 2700,
+            "tokens_output": 5,
+            "tokens_total": 2705,
+            "tokens_cache_read": 2000,
+            "tokens_cache_creation": 600,
+            "billing_mode": "metered",
+            "platform": platform,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+        }
+        failed_cost = _analytics("estimated_cost", cut_flavor, "model")
+        call_cost = _analytics("estimated_cost", whole_flavor, "model")
+        assert failed_cost > 0
+        assert abs(failed_cost - call_cost) < 1e-9, (failed_cost, call_cost)
+    finally:
+        delete_flavor_data(cut_flavor)
+        delete_flavor_data(whole_flavor)
 
 
 def test_anthropic_rate_limit_on_stream_open_raises_at_create(

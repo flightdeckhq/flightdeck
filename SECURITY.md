@@ -85,12 +85,13 @@ v0.12.2 and earlier store a credential among the arguments with it, and the poli
 an entry as it was typed. Updating the server alone does not stop the first.
 Releases after v0.12.2 write `<redacted>` in its place: for the value of a header
 (`--header`, `-H`), of an option or a variable whose name says credential
-(`--token`, `--api-key=`, `API_KEY=`), for what follows `Bearer` or `Basic`, and for
-the user-info, the query's values and the fragment of a URL. Of a command that they
-cannot read for certain they store the program alone. Still stored is one
-that cannot be told from other arguments: one that stands by itself, in a URL's
-path, after an option whose name does not say so, or inside a larger value such as
-JSON. Put such a credential into the server's `env`, which is not sent.
+(`--token`, `--api-key=`, `API_KEY=`), and for the user-info, the query's values and
+the fragment of a URL. An argument with a space in it, such as a line for a shell
+(`sh -c "..."`), they do not read: when it seems to hold a credential, they store the
+program alone. Still stored is one that cannot be told from other arguments: one that
+stands by itself, in a URL's path, after an option whose name does not say so, or
+inside a larger value without a space, such as JSON. Put such a credential into the
+server's `env`, which is not sent.
 
 Runs of agent frameworks that a server of v0.9.0 to v0.12.1 received over
 OpenTelemetry, with their content captured, can hold the credentials of a

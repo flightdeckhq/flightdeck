@@ -13383,9 +13383,11 @@ the run, its own or the other drawer's, and a read that arrives after
 one started later than it is not shown, so a run one of them has shown
 as closed does not go back to active. Every drawer on a run lists the same
 loaded events, so "Show older events" is there in each until the run's
-whole history is loaded: a page came back short of its size, the button
-reached the run's first event, or the per-agent modal read the run whole.
-While a drawer is open, the fleet
+whole history is loaded: a page came back short of its size, the button or
+the look-up behind an event link reached the run's first event, or the run
+was read without a limit (by a Fleet row that first mounted with nothing of
+the run loaded, by the per-agent modal, or by the event drawer for an event
+without content). While a drawer is open, the fleet
 store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when the
 store's `lastSessionChange` reports the run in a `state` or with an
@@ -13649,7 +13651,7 @@ in the box every call does, by the tool's name; a call of a tool Google hosts
 (`google_search_call`, `url_context_call`, ...) shows its arguments as
 fields. A result step names the tool it answers (its `name`, else the call
 its `call_id` names) over its `result`, or says `(no result)`. A field no
-other place shows follows as a labelled field (`server_name`, `search_type`,
+other place shows appears as a labelled field (`server_name`, `search_type`,
 a true `is_error`, a step's `error`), a `signature` is marked `signature ·
 opaque bytes, in JSON`, and a step of a type the viewer does not know is its
 JSON. Under the steps, or `(no steps)`, stand the `status` when it is not

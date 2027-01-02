@@ -6836,9 +6836,10 @@ an element of an unexpected type.
 
 LLM events (`post_call`, `embeddings`) carry these fields; every one is
 optional on the wire, so an older client's events stay valid. The
-`llm_error` of a stream that fails also carries `billing_mode` and
-`provider_metadata.platform`, and its token counts in its `error` object
-(see `llm_error`). What each feeds is described under Cost estimation.
+`llm_error` of a stream that fails once open also carries `billing_mode`
+and, except through litellm, `provider_metadata.platform`, and its token
+counts in its `error` object (see `llm_error`). What each feeds is
+described under Cost estimation.
 
 | Field | Stored in | Meaning |
 |---|---|---|
@@ -7844,8 +7845,8 @@ with `request_status` when the reply did not arrive whole:
 | any other value | `other` | absent |
 
 Each stays a `post_call`, unlike a broken stream the sensor sees, which is
-an `llm_error` alone: the record carries the cache split and Claude Code's
-own cost, which an `llm_error` cannot, and when Claude Code gives up on the
+an `llm_error` alone: the record reports one attempt, with its tokens, their
+cache split and Claude Code's own cost, and when Claude Code gives up on the
 request it sends an `api_error` of its own, without tokens. So a billed
 token is on one event and a failure is counted once. On an aborted call
 `tokens_output` can be Claude Code's estimate.
@@ -15168,7 +15169,7 @@ the failure) and, when the stream had delivered usage, the
 | `partial_tokens_output` | `tokens_output` |
 | `partial_tokens_cache_read` | `tokens_cache_read` (0 when the provider reported none) |
 | `partial_tokens_cache_creation` | `tokens_cache_creation` (0 when the provider reported none) |
-| `partial_tokens_cache_creation_1h` | `tokens_cache_creation_1h`, left out when the provider reported no such share |
+| `partial_tokens_cache_creation_1h` | `tokens_cache_creation_1h`, left out when the provider reported no such share, and for a call through litellm, whose `post_call` has none either |
 
 The event of a stream that failed under the sensor also carries what
 prices those tokens, in the fields a `post_call` uses: the call's

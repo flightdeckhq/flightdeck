@@ -1,4 +1,4 @@
-"""A stream that fails partway costs what the provider bills for it.
+"""A stream that fails partway is priced as a ``post_call`` of its tokens.
 
 Real calls whose answer is cut: the SDK's own HTTP client passes the
 provider's events on as they arrive and then raises the error a dropped
@@ -11,9 +11,10 @@ google-genai when ``GEMINI_API_KEY`` is set. Each path streams one long
 prompt the provider caches: once to fill the cache, once cut, once whole.
 
 Asserts the cut stream lands one ``llm_error`` and no ``post_call``, with the
-tokens, cache split, billing mode and platform the provider's own events
-said, and that the API prices it as it prices the whole stream's
-``post_call`` of the same tokens.
+tokens and cache split the provider's own events said (through litellm
+without the one-hour share, which its calls do not carry), the billing mode
+and the client's platform, and that the API prices it as it prices the whole
+stream's ``post_call`` of the same tokens.
 """
 
 from __future__ import annotations
@@ -397,7 +398,7 @@ def main() -> None:
             print(f"  SKIP  {name}: GEMINI_API_KEY is not set")
             continue
         _check_path(name, path)
-    print("\nPASS: every cut stream is stored and priced as the provider bills it")
+    print("\nPASS: every cut stream is stored and priced as a post_call of its tokens")
 
 
 if __name__ == "__main__":

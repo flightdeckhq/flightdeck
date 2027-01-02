@@ -6,9 +6,34 @@ import {
   CLIENT_TYPE_LABEL,
   ClientType,
 } from "@/lib/agent-identity";
-import { BADGE_ROW_SURFACES, TEXT_SAFE_FLOOR, THEMES, labelRatio, readThemeTokens, resolveColor, type Rgba } from "./support/theme-contrast";
+import {
+  BADGE_ROW_SURFACES,
+  CHILD_LABEL_SURFACES,
+  CHILD_ROW_TINT,
+  TEXT_SAFE_FLOOR,
+  THEMES,
+  labelRatio,
+  readThemeTokens,
+  resolveColor,
+  type BadgeRowSurface,
+  type Rgba,
+} from "./support/theme-contrast";
 
 const TOKENS = readThemeTokens();
+
+/** Every row a client pill sits in: a row at rest, hovered, focused or
+ *  selected, on the page, a card or a raised surface (Fleet, its sidebar, the
+ *  Events and Agents lists and filters, the palette, the agent drawer); a
+ *  sub-agent's row in the Agents list, which has its tint once; and its
+ *  swimlane label on Fleet and in the per-agent modal, which has it twice. */
+const PILL_ROWS: readonly BadgeRowSurface[] = [
+  ...BADGE_ROW_SURFACES,
+  ...CHILD_LABEL_SURFACES.map(({ layers }) => ({
+    name: `a sub-agent's list row over ${layers[0]}`,
+    layers,
+  })),
+  ...CHILD_LABEL_SURFACES.map(({ name, layers }) => ({ name, layers: [...layers, CHILD_ROW_TINT] })),
+];
 
 /** A colour's hue, in degrees. */
 function hueOf({ r, g, b }: Rgba): number {
@@ -82,14 +107,9 @@ describe("ClientTypePill", () => {
     "the %s label reads on its tint on every row a pill sits in, in both themes",
     (clientType) => {
       const { fg, bg } = CLIENT_TYPE_COLOR[clientType];
-      // A sub-agent's swimlane row, whose tint lies over the page or a card.
-      const childRows = ["var(--bg)", "var(--surface)"].map((under) => ({
-        name: `a sub-agent's row over ${under}`,
-        layers: [under, "var(--swimlane-row-child-bg)"],
-      }));
       const failures: string[] = [];
       for (const theme of THEMES) {
-        for (const row of [...BADGE_ROW_SURFACES, ...childRows]) {
+        for (const row of PILL_ROWS) {
           const ratio = labelRatio(TOKENS[theme], fg, bg, row);
           if (ratio < TEXT_SAFE_FLOOR) failures.push(`${theme}, ${row.name}: ${ratio.toFixed(3)}:1`);
         }
@@ -97,6 +117,15 @@ describe("ClientTypePill", () => {
       expect(failures).toEqual([]);
     },
   );
+
+  it("the contrast test reads a tint mixed into a colour as a browser mixes it", () => {
+    const tokens = new Map([["--ground", "#ffffff"]]);
+    expect(resolveColor(tokens, "color-mix(in srgb, #ff0000 20%, var(--ground))")).toEqual({ r: 255, g: 204, b: 204, a: 1 });
+    // A translucent side counts by its opacity too.
+    expect(resolveColor(tokens, "color-mix(in srgb, #ff0000 50%, rgba(0, 0, 255, 0.5))")).toEqual({ r: 170, g: 0, b: 85, a: 0.75 });
+    expect(resolveColor(tokens, "color-mix(in srgb, #ff0000 20%, transparent)")).toEqual({ r: 255, g: 0, b: 0, a: 0.2 });
+    expect(() => resolveColor(tokens, "color-mix(in srgb, #ff0000 20%, rebeccapurple)")).toThrow("cannot read the colour");
+  });
 
   it("honours the testId prop for sidebar / table callers", () => {
     const { getByTestId } = render(

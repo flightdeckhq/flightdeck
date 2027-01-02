@@ -141,9 +141,11 @@ export const CLIENT_TYPE_LABEL = Object.fromEntries(
  *                         CODING badge that OpenCode's rows carry. The
  *                         tint and the border are an event type's hue
  *                         and the label is that hue's badge text,
- *                         which reads at 4.6:1 or better in both
- *                         themes on every row a pill sits in, where
- *                         the hue itself does not.
+ *                         since the hue itself is too faint as text in
+ *                         one theme or both. The tint is mixed into
+ *                         ``--surface``, so the label reads at 5.6:1 or
+ *                         better in both themes whatever row the pill
+ *                         sits in.
  *
  *   every other type    → the muted ``--text-secondary`` treatment:
  *                         ``codex``, ``copilot``, ``gemini_cli`` and
@@ -173,10 +175,12 @@ const RESERVED_CLIENT_COLOR: ClientTypeColor = {
 };
 
 /** A pill in the hue ``token``, its label in ``text``, that hue's shade for
- *  text on its tint. */
+ *  text on its tint. The tint is mixed into the surface colour, not laid
+ *  over the row: a sub-agent's row is tinted itself, and the label of a
+ *  translucent pill would fall under 4.5:1 there. */
 function tintedPill(token: string, text: string): ClientTypeColor {
   return {
-    bg: `color-mix(in srgb, ${token} 15%, transparent)`,
+    bg: `color-mix(in srgb, ${token} 15%, var(--surface))`,
     fg: text,
     border: `color-mix(in srgb, ${token} 35%, transparent)`,
   };

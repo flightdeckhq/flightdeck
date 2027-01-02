@@ -55,8 +55,9 @@ function hex(value: string): Rgba | null {
 
 /** A CSS colour as the themes write it, resolved in ``theme``: a hex, a
  *  var() of a token, rgb()/rgba(), ``transparent``, or color-mix(in
- *  srgb, X N%, transparent) (X at N% opacity). Anything else throws, so
- *  a colour the test cannot read fails it rather than passing it. */
+ *  srgb, X N%, Y), X and Y any of these (with Y ``transparent``, X at N%
+ *  opacity). Anything else throws, so a colour the test cannot read fails
+ *  it rather than passing it. */
 export function resolveColor(tokens: Map<string, string>, value: string, depth = 0): Rgba {
   if (depth > 10) throw new Error(`var() chain too deep at ${value}`);
   const v = value.trim();
@@ -72,10 +73,17 @@ export function resolveColor(tokens: Map<string, string>, value: string, depth =
   }
   const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/.exec(v);
   if (rgb) return { r: +rgb[1]!, g: +rgb[2]!, b: +rgb[3]!, a: rgb[4] === undefined ? 1 : +rgb[4] };
-  const mix = /^color-mix\(in srgb,\s*(.+?)\s+(\d+(?:\.\d+)?)%,\s*transparent\)$/.exec(v);
+  const mix = /^color-mix\(in srgb,\s*(.+?)\s+(\d+(?:\.\d+)?)%,\s*(.+)\)$/.exec(v);
   if (mix) {
-    const c = resolveColor(tokens, mix[1]!, depth + 1);
-    return { ...c, a: c.a * (+mix[2]! / 100) };
+    const x = resolveColor(tokens, mix[1]!, depth + 1);
+    const y = resolveColor(tokens, mix[3]!, depth + 1);
+    // Each colour counts by its share and its opacity, as CSS mixes them.
+    const share = +mix[2]! / 100;
+    const [wx, wy] = [x.a * share, y.a * (1 - share)];
+    const a = wx + wy;
+    if (a === 0) return { r: 0, g: 0, b: 0, a: 0 };
+    const ch = (p: number, q: number) => (p * wx + q * wy) / a;
+    return { r: ch(x.r, y.r), g: ch(x.g, y.g), b: ch(x.b, y.b), a };
   }
   throw new Error(`cannot read the colour ${value}`);
 }

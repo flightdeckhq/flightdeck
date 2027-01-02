@@ -39,6 +39,10 @@ Write a server's URL as `https://host/path`, or its command as the agent starts 
 
 The Claude Code plugin does not use such entries. The name in Claude Code's configuration is not a reported one.
 
+`named://` also takes `claude.ai`, `claude-code`, `litellm` and `openai` in the place of `unidentified`. No client reports a server under those names today, so such an entry can be saved and blocks nothing.
+
+Flightdeck does not guess at a URL that programs read differently: one with a backslash, a missing slash, a host written with escapes or in Unicode, `127.1`. An entry with such a URL cannot be saved. An agent's server with one gets the strictest decision the policy holds: any deny entry for a URL applies to it, no allow entry does, and in allowlist mode the Claude Code plugin asks about it at every call. The refusal says how to write the URL. The same goes for a server's URL in which a variable in the user name or the password leads to another host than the one that is written after the `@`, whatever other variables the URL has.
+
 ### A credential in a command
 
 An address is stored with every MCP event and shown in the dashboard, so Flightdeck replaces a credential among a command's arguments, in events and in entries alike. `npx mcp-remote https://host/mcp --header "Authorization: Bearer abc123"` is stored as `npx mcp-remote https://host/mcp --header Authorization: <redacted>`, and an entry for it applies whatever the credential is. To write one, type the command with quotes around each argument that has a space in it, or copy the address from a session's **MCP SERVERS** panel. The dialog's live preview shows the address that the entry is for.
@@ -54,10 +58,6 @@ Two things follow:
 
 - **Some credentials are not found:** one that stands by itself (`npx srv abc123`), in the path of a URL, after an option whose name does not say so (`-p abc`, `--user name:abc`), or inside a larger value, such as JSON (`--config {"apiKey":"abc"}`) or a connection string. Put such a credential into the server's `env`, which is not sent, or write a reference, `${NAME}`, which is kept as it is.
 - **Some other values are replaced too,** such as an ordinary header or `?project=one`. Two servers that differ in nothing else have one address, so one entry applies to both.
-
-`named://` also takes `claude.ai`, `claude-code`, `litellm` and `openai` in the place of `unidentified`. No client reports a server under those names today, so such an entry can be saved and blocks nothing.
-
-Flightdeck does not guess at a URL that programs read differently: one with a backslash, a missing slash, a host written with escapes or in Unicode, `127.1`. An entry with such a URL cannot be saved. An agent's server with one gets the strictest decision the policy holds: any deny entry for a URL applies to it, no allow entry does, and in allowlist mode the Claude Code plugin asks about it at every call. The refusal says how to write the URL. The same goes for a server's URL in which a variable in the user name or the password leads to another host than the one that is written after the `@`, whatever other variables the URL has.
 
 ### Entries saved with a credential in a command
 

@@ -1078,8 +1078,10 @@ function EventRow({
           identity chrome (client_type pill + agent_type badge),
           matching the Fleet swimlane label strip. UI font on the
           cell; the flavor span keeps its mono treatment because
-          flavors are identifier-style strings. */}
-      <TableCell className="max-w-[320px]">
+          flavors are identifier-style strings. A window under
+          1400 px keeps the lower cap: at 1280 px the wider one
+          pushes a full list's last column out of the window. */}
+      <TableCell className="max-w-[280px] min-[1400px]:max-w-[320px]">
         <div className="flex items-center gap-1.5 min-w-0">
           <TruncatedText
             text={event.flavor}

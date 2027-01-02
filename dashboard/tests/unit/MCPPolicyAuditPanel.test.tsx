@@ -6,10 +6,11 @@ vi.mock("@/lib/api", async () => {
   return {
     ...actual,
     listMCPPolicyAuditLog: vi.fn(),
+    fetchAccessTokens: vi.fn(),
   };
 });
 
-import { listMCPPolicyAuditLog } from "@/lib/api";
+import { fetchAccessTokens, listMCPPolicyAuditLog } from "@/lib/api";
 import { MCPPolicyAuditPanel } from "@/components/policy/MCPPolicyAuditPanel";
 import {
   contrastRatio,
@@ -23,9 +24,12 @@ import {
 } from "./support/theme-contrast";
 
 const listMock = listMCPPolicyAuditLog as unknown as Mock;
+const tokensMock = fetchAccessTokens as unknown as Mock;
 
 beforeEach(() => {
   listMock.mockReset();
+  tokensMock.mockReset();
+  tokensMock.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -64,9 +68,67 @@ describe("MCPPolicyAuditPanel", () => {
     await waitFor(() => {
       const row = screen.getByTestId(`mcp-policy-audit-row-${ROW_A.id}`);
       expect(row.textContent).toContain("policy_updated");
-      expect(row.textContent).toContain("0 entries");
-      expect(row.textContent).toContain("mode=blocklist");
+      expect(row.textContent).toContain(
+        "Policy updated: the policy has no entries in blocklist mode, and block on uncertainty is off.",
+      );
     });
+  });
+
+  it.each([
+    [
+      "a created flavor policy, which has no mode of its own",
+      { event_type: "policy_created", payload: { entry_count: 1, block_on_uncertainty: true } },
+      "Policy created: the policy has 1 entry, and block on uncertainty is on.",
+    ],
+    [
+      "an applied template",
+      {
+        event_type: "policy_updated",
+        payload: { entry_count: 3, block_on_uncertainty: true, applied_template: "strict-with-common-allows" },
+      },
+      "Template strict-with-common-allows applied: the policy has 3 entries, and block on uncertainty is on.",
+    ],
+    [
+      "a deleted policy, whose counts are blanks",
+      { event_type: "policy_deleted", payload: { entry_count: 0, block_on_uncertainty: false, flavor: "checkout" } },
+      "Policy deleted.",
+    ],
+    ["a mode change", { event_type: "mode_changed", payload: { mode: "allowlist" } }, "Mode changed: the policy is in allowlist mode."],
+    ["a record with no details", { event_type: "entry_added", payload: {} }, "Entry added."],
+  ])("says %s in a sentence", async (_name, over, sentence) => {
+    listMock.mockResolvedValue([{ ...ROW_A, ...over }]);
+    render(<MCPPolicyAuditPanel flavorOrGlobal="global" scopeKey="global" />);
+    const row = await screen.findByTestId(`mcp-policy-audit-row-${ROW_A.id}`);
+    expect(row.lastElementChild).toHaveTextContent(sentence, { normalizeWhitespace: false });
+  });
+
+  it("names the actor by its access token, with the id on hover", async () => {
+    listMock.mockResolvedValue([ROW_A]);
+    tokensMock.mockResolvedValue([{ id: ROW_A.actor, name: "ci-deploy", prefix: "ftd_aaaa", created_at: "", last_used_at: null }]);
+    render(<MCPPolicyAuditPanel flavorOrGlobal="global" scopeKey="global" />);
+    const actor = await screen.findByTestId(`mcp-policy-audit-row-actor-${ROW_A.id}`);
+    await waitFor(() => expect(actor).toHaveTextContent(/^ci-deploy$/));
+    expect(actor).toHaveAttribute("title", `Access token ${ROW_A.actor}`);
+  });
+
+  it.each([
+    ["does not hold it", () => tokensMock.mockResolvedValue([])],
+    ["cannot be read", () => tokensMock.mockRejectedValue(new Error("API 500"))],
+  ])("marks the actor's id as an id when the token list %s", async (_name, answer) => {
+    answer();
+    listMock.mockResolvedValue([ROW_A]);
+    render(<MCPPolicyAuditPanel flavorOrGlobal="global" scopeKey="global" />);
+    const actor = await screen.findByTestId(`mcp-policy-audit-row-actor-${ROW_A.id}`);
+    await waitFor(() => expect(tokensMock).toHaveBeenCalled());
+    expect(actor).toHaveTextContent(/^token id ffeeddcc…$/);
+  });
+
+  it("asks for no token list when no row has an actor", async () => {
+    listMock.mockResolvedValue([{ ...ROW_A, actor: null }]);
+    render(<MCPPolicyAuditPanel flavorOrGlobal="global" scopeKey="global" />);
+    const actor = await screen.findByTestId(`mcp-policy-audit-row-actor-${ROW_A.id}`);
+    expect(actor).toHaveTextContent(/^—$/);
+    expect(tokensMock).not.toHaveBeenCalled();
   });
 
   it("expands the row to show the raw payload JSON when toggled", async () => {

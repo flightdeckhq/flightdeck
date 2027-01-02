@@ -17462,8 +17462,14 @@ deep-links and browser back/forward survive.
   what the preview leaves out: a deny entry for the name a server
   reports, which the sensor applies too (see Identity model).
 - **Audit trail.** Calls `GET /:flavor/audit-log`. Paginated
-  table with filters by event_type, actor, date range. Each
-  row expands to reveal the full payload JSON.
+  table with filters by event_type, actor, date range. The record
+  holds the actor's access token by id alone, so the Actor column
+  takes the token's name from `GET /v1/access-tokens`, and shows
+  `token id` and the id's first eight characters when that list does
+  not answer or does not hold it; a change whose token was revoked
+  since has no actor left in the record and shows a dash. The
+  Summary column says the change, and what the policy holds since,
+  in a sentence. Each row expands to reveal the full payload JSON.
 
 #### MCP server policy decision rendering (SessionDrawer)
 

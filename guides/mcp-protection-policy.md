@@ -20,7 +20,7 @@ Server identity is the canonical URL (or stdio command): entries match on it wha
 
 ## Writing an entry's address
 
-Write a server's URL as `https://host/path`, or its command as the agent starts it (`npx -y my-mcp-server`). Small differences do not matter: the case of the host, the default port, a trailing dot, escaped characters, `..` in the path. A user name, a password, a query and a fragment are dropped, so one entry covers every key a URL is used with. In a command `<redacted>` stands for a credential among the arguments (see [below](#a-credential-in-a-command)). The default of a variable in a URL, the part after `:-` in `${BASE_URL:-https://host/path}`, is kept as typed and shown to everyone who can read the policy, so put no credential there.
+Write a server's URL as `https://host/path`, or its command as the agent starts it (`npx -y my-mcp-server`). Small differences do not matter: the case of the host, the default port, a trailing dot, escaped characters, `..` in the path. A user name, a password, a query and a fragment are dropped, so one entry covers every key a URL is used with. In a command `<redacted>` stands for a credential among the arguments (see [below](#a-credential-in-a-command)). The default of a variable, the part after `:-` in `${BASE_URL:-https://host/path}`, is kept as typed and shown to everyone who can read the policy, so put no credential there.
 
 | Server | Entry |
 |---|---|
@@ -51,7 +51,7 @@ What is replaced:
 
 - the value of a header: after `--header` or `-H`, or any option that ends in `header`, what follows the colon;
 - the value of an option or a variable whose name says credential: `--token`, `--api-key`, `--password`, `--client-secret`, `--auth` and the like, as `--token abc` or `--token=abc`, and `API_KEY=abc`;
-- what follows `Bearer`, and `Basic`, anywhere;
+- what follows `Bearer`, and the Base64 that follows `Basic`, anywhere;
 - in a URL, `postgres://` and others included, the user name and the password, the values of the query, and the fragment.
 
 Two things follow:
